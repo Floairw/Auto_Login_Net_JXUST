@@ -270,6 +270,7 @@ public sealed class WindowsDnsParsingTests
     public void DnsPair_ToString_IncludesSource()
     {
         Assert.AreEqual("手动设置：1.1.1.1 / 1.0.0.1", new DnsPair("1.1.1.1", "1.0.0.1").ToString());
+        Assert.AreEqual("手动设置：1.1.1.1", new DnsPair("1.1.1.1", string.Empty).ToString());
         Assert.AreEqual("自动获取(DHCP)：10.0.0.1", new DnsPair("10.0.0.1", string.Empty, IsStatic: false).ToString());
     }
 }

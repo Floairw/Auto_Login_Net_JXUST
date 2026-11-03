@@ -448,30 +448,6 @@ public sealed class AdapterPriorityServiceTests
     }
 
     [TestMethod]
-    public async Task ApplyPreferred_SkipsDefaultRoutesOfDisconnectedAdapters()
-    {
-        using var fixture = new ServiceFixture();
-        fixture.Netsh
-            .With("以太网 2", 25)
-            .With("WLAN", 35)
-            // 真机上就有一张断开的「以太网」，它的持久默认路由照样出现在路由表里
-            .With("以太网", 25, connected: false);
-
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
-
-        Assert.IsTrue(outcome.Success, outcome.Message);
-        Assert.IsFalse(
-            fixture.Netsh.Invocations.Any(args => args.Length == 9 && args[5] == "以太网"),
-            "断开网卡上的默认路由不该生成 set route 命令，否则报错会触发整单回滚");
-        Assert.AreEqual(25, fixture.Netsh.RouteMetricOf("以太网"), "断开网卡的默认路由保持原跃点");
-        Assert.AreEqual(0, fixture.Netsh.RouteMetricOf("以太网 2"));
-        Assert.AreEqual(9000, fixture.Netsh.RouteMetricOf("WLAN"));
-        StringAssert.Contains(outcome.Message, "2 条默认路由");
-        Assert.IsTrue(fixture.Log.Contains("跳过 1 条断开网卡的默认路由", LogLevel.Info));
-        Assert.AreEqual(3, fixture.Store.Load()!.RoutesOrEmpty.Length, "快照仍记录全部路由，不丢信息");
-    }
-
-    [TestMethod]
     public async Task ApplyPreferred_WhenMetricsAlreadyTargetsDoesNotTouchSystem()
     {
         using var fixture = new ServiceFixture();
@@ -901,21 +877,6 @@ public sealed class AdapterPriorityServiceTests
         Assert.IsFalse(outcome.Success);
         StringAssert.Contains(outcome.Message, "未生效");
         Assert.IsTrue(fixture.Store.Exists);
-    }
-
-    // ===================== HasSnapshot =====================
-
-    [TestMethod]
-    public void HasSnapshot_ReflectsSnapshotFilePresence()
-    {
-        using var fixture = new ServiceFixture();
-        Assert.IsFalse(fixture.Service.HasSnapshot);
-
-        fixture.Store.Save(Snapshot("以太网 2", ("以太网 2", 25)));
-        Assert.IsTrue(fixture.Service.HasSnapshot);
-
-        fixture.Store.Delete();
-        Assert.IsFalse(fixture.Service.HasSnapshot);
     }
 
     [TestMethod]

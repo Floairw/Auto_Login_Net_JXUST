@@ -108,7 +108,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ Infrastructure/     # 主题、界面设置、托盘图标、网卡切换、单实例守卫、Shell 辅助
 └─ Mvvm/               # 轻量 MVVM 基类（无第三方依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest，200 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest，274 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见「构建」）
                        #   AutoLoginNet.Setup.wixproj：接进解决方案，VS / 命令行一键出 MSI
@@ -346,7 +346,7 @@ IPv4 接口跃点与默认路由跃点（未提权时弹 UAC——菜单是用�
 dotnet test Auto_Login_Net_JXUST.sln -c Release
 ```
 
-181 个用例，覆盖认证响应解析、凭据加解密、日志脱敏、配置校验与回退、网络判定、hosts 托管块生成与写入（含「原地写入不替换文件」的回归断言）。
+274 个用例，覆盖认证响应解析、凭据加解密、日志脱敏、配置校验与回退、网络判定、hosts 托管块生成与写入（含「原地写入不替换文件」的回归断言）、系统首选网卡的跃点计划与回滚。
 
 ---
 

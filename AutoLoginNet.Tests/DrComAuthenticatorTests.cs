@@ -23,7 +23,7 @@ public sealed class DrComAuthenticatorTests
         Uri? seenUri = null;
         string? seenBody = null;
 
-        var handler = new StubHandler(async request =>
+        var handler = new StubHttpHandler(async request =>
         {
             seenUri = request.RequestUri;
             seenBody = request.Content is null ? null : await request.Content.ReadAsStringAsync();
@@ -83,7 +83,7 @@ public sealed class DrComAuthenticatorTests
     public async Task LoginAsync_AlreadyOnlineResponse_IsTreatedAsSuccess()
     {
         // 本校园网的真实返回：result=0 但 ret_code=2 且消息为「IP 已经在线」
-        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        var handler = new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(
                 "dr1003({\"result\":0,\"msg\":\"IP: 10.22.187.75 已经在线！\",\"ret_code\":\"2\"});",
@@ -106,7 +106,7 @@ public sealed class DrComAuthenticatorTests
     public async Task LoginAsync_MissingAccountResponse_IsReportedAsServerRejection()
     {
         // 之前登录失败时服务器给出的真实响应
-        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        var handler = new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(
                 "dr1003({\"result\":0,\"msg\":\"无法获取用户认证账号！\",\"ret_code\":\"\"});",
@@ -131,7 +131,7 @@ public sealed class DrComAuthenticatorTests
     public async Task LoginAsync_PostsToConfiguredEndpoint()
     {
         Uri? seenUri = null;
-        var handler = new StubHandler(request =>
+        var handler = new StubHttpHandler(request =>
         {
             seenUri = request.RequestUri;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
@@ -158,7 +158,7 @@ public sealed class DrComAuthenticatorTests
     [TestMethod]
     public async Task LoginAsync_HttpFailure_ReturnsNetworkError()
     {
-        var handler = new StubHandler(_ => throw new HttpRequestException("目标主机不可达"));
+        var handler = new StubHttpHandler(_ => throw new HttpRequestException("目标主机不可达"));
         using var http = new HttpClient(handler);
         var options = new AppOptions();
         options.Normalize();
@@ -174,7 +174,7 @@ public sealed class DrComAuthenticatorTests
     public async Task LoginAsync_EmptyPassword_IsRejectedWithoutHttpCall()
     {
         bool called = false;
-        var handler = new StubHandler(_ =>
+        var handler = new StubHttpHandler(_ =>
         {
             called = true;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
@@ -195,7 +195,7 @@ public sealed class DrComAuthenticatorTests
     public async Task LoginAsync_DoesNotLogPlainPassword()
     {
         var log = new RecordingLogService();
-        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        var handler = new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("dr1003({\"result\":\"1\",\"msg\":\"ok\"})"),
         }));
@@ -209,16 +209,5 @@ public sealed class DrComAuthenticatorTests
         Assert.IsFalse(
             log.Entries.Any(e => e.Message.Contains("SuperSecret123", StringComparison.Ordinal)),
             "明文密码绝不能出现在日志中");
-    }
-
-    /// <summary>可注入响应的 HttpClient 处理器。</summary>
-    private sealed class StubHandler : HttpMessageHandler
-    {
-        private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _handler;
-
-        public StubHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) => _handler = handler;
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => _handler(request);
     }
 }

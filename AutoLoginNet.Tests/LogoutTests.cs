@@ -18,30 +18,12 @@ public sealed class DrComLogoutResponseParserTests
         "<html><head> <script language=\"javascript\"><!--Dr.COMWebLoginID_2.htm--> </script></head> <body> Logout failed. </body> </html>";
 
     [TestMethod]
-    public void Parse_SucceedText_IsSuccess()
-    {
-        LogoutResult result = DrComLogoutResponseParser.Parse(SuccessHtml);
-
-        Assert.AreEqual(LogoutStatus.Success, result.Status);
-        Assert.IsTrue(result.IsSuccess);
-    }
-
-    [TestMethod]
     public void Parse_SameMarkerButFailedText_IsRejected()
     {
         // 关键回归防护（来自实测）：成功与失败的响应标记**都是 _2**，
         // 标记对注销没有区分能力。若改回以标记判定，这两条会一起判错。
         Assert.AreEqual(LogoutStatus.Success, DrComLogoutResponseParser.Parse(SuccessHtml).Status);
         Assert.AreEqual(LogoutStatus.Rejected, DrComLogoutResponseParser.Parse(FailureHtml).Status);
-    }
-
-    [TestMethod]
-    public void Parse_FailedText_IsNotMistakenForSuccess()
-    {
-        // 「Logout failed.」若判定顺序写反（先判断包含 "Logout" 或后判 failed）会被当成成功
-        LogoutResult result = DrComLogoutResponseParser.Parse(FailureHtml);
-
-        Assert.AreNotEqual(LogoutStatus.Success, result.Status);
     }
 
     [TestMethod]
@@ -143,7 +125,7 @@ public sealed class DrComLogoutServiceTests
     public async Task LogoutAsync_UsesPortalDeclaredEndpoint()
     {
         Uri? seenUri = null;
-        var handler = new StubHandler(request =>
+        var handler = new StubHttpHandler(request =>
         {
             seenUri = request.RequestUri;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
@@ -175,7 +157,7 @@ public sealed class DrComLogoutServiceTests
     [TestMethod]
     public async Task LogoutAsync_HttpFailure_ReturnsNetworkError()
     {
-        var handler = new StubHandler(_ => throw new HttpRequestException("目标主机不可达"));
+        var handler = new StubHttpHandler(_ => throw new HttpRequestException("目标主机不可达"));
         var options = new AppOptions();
         options.Normalize();
 
@@ -198,15 +180,5 @@ public sealed class DrComLogoutServiceTests
         Assert.AreEqual(
             "http://10.17.8.18:801/eportal/?c=ACSetting&a=Logout&ver=1.0",
             service.BuildLogoutUri().ToString());
-    }
-
-    private sealed class StubHandler : HttpMessageHandler
-    {
-        private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _handler;
-
-        public StubHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) => _handler = handler;
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => _handler(request);
     }
 }

@@ -32,6 +32,7 @@ public sealed class DnsResultFileProtocolTests
         Assert.AreEqual("automatic", loaded.Action);
         Assert.AreEqual(completedAt, loaded.CompletedAt, "完成时间应原样往返");
         Assert.AreEqual(completedAt.Offset, loaded.CompletedAt.Offset, "时区偏移也是协议的一部分，不能被归一化成 UTC");
+        Assert.AreEqual(0, Directory.GetFiles(dir.Path, "*.tmp").Length, "原子写入的临时文件应已被移动");
     }
 
     [TestMethod]
@@ -66,6 +67,7 @@ public sealed class DnsResultFileProtocolTests
         Assert.IsTrue(
             Regex.IsMatch(Path.GetFileName(path), "^dns-result-[0-9a-f]{32}\\.json$"),
             $"结果文件名应为 dns-result-{{32 位十六进制}}.json，实际为 {Path.GetFileName(path)}");
+        Assert.AreNotEqual(path, DnsResultFile.CreatePath(), "并发操作需要互不覆盖的结果文件");
     }
 
     [TestMethod]
@@ -100,6 +102,8 @@ public sealed class DnsResultFileProtocolTests
     public void ReadFrom_EmptyOrNonObjectJson_ReturnsNull()
     {
         using var dir = new TempDirectory();
+
+        Assert.IsNull(DnsOperationResult.ReadFrom(dir.File("missing.json")), "文件不存在应读成 null");
 
         string empty = dir.File("empty.json");
         File.WriteAllText(empty, string.Empty);

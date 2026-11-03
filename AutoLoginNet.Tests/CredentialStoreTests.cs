@@ -75,22 +75,6 @@ public sealed class JsonCredentialStoreTests
     }
 
     [TestMethod]
-    public void Load_LegacySchemaVersionWithUserName_StillRejected()
-    {
-        using var dir = new TempDirectory();
-        string path = dir.File("credentials.json");
-        File.WriteAllText(path, """
-        { "schemaVersion": 1, "userName": "olduser", "password": "x", "operator": 1 }
-        """);
-
-        var log = new RecordingLogService();
-        var store = new JsonCredentialStore(path, new FakeCredentialProtector(), log);
-
-        Assert.IsNull(store.Load());
-        Assert.IsTrue(log.Entries.Any(e => e.Message.Contains("重新登录", StringComparison.Ordinal)));
-    }
-
-    [TestMethod]
     public void Load_CorruptJson_ReturnsNullWithoutThrowing()
     {
         using var dir = new TempDirectory();

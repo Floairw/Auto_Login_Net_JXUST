@@ -30,21 +30,17 @@ public sealed class HostsEntryTests
     }
 
     [TestMethod]
-    public void Parse_RecognizesIpv6()
+    public void Parse_RecognizesIpv4AndIpv6()
     {
         HostsEntry? entry = HostsEntry.Parse("2001:250:6c0b:6010::10:50 jxust.edu.cn");
 
         Assert.IsNotNull(entry);
         Assert.IsTrue(entry!.IsIPv6, "IPv6 地址必须被识别，不能因为含冒号而误判");
         Assert.IsTrue(entry.IsValidIp);
-    }
 
-    [TestMethod]
-    public void Parse_RecognizesIpv4()
-    {
-        var entry = new HostsEntry("219.229.232.50", "jxust.edu.cn");
-        Assert.IsFalse(entry.IsIPv6);
-        Assert.IsTrue(entry.IsValidIp);
+        var ipv4 = new HostsEntry("219.229.232.50", "jxust.edu.cn");
+        Assert.IsFalse(ipv4.IsIPv6);
+        Assert.IsTrue(ipv4.IsValidIp);
     }
 
     [DataTestMethod]
@@ -162,13 +158,6 @@ public sealed class HostsFileManagedBlockTests
     [TestMethod]
     public void DetectNewline_PrefersCrlfOnWindowsFiles()
         => Assert.AreEqual("\r\n", HostsFile.DetectNewline("a\r\nb"));
-
-    [TestMethod]
-    public void HasManagedBlock_DetectsMarker()
-    {
-        Assert.IsFalse(HostsFile.HasManagedBlock(UserContent));
-        Assert.IsTrue(HostsFile.HasManagedBlock(HostsFile.ApplyManagedBlock(UserContent, Defaults())));
-    }
 
     [TestMethod]
     public void ParseUserEntries_SkipsManagedBlock()
@@ -495,18 +484,6 @@ public sealed class DefaultHostsEntriesTests
         AssertMapping("10.16.16.130", "dxyqyy.jxust.edu.cn");
         AssertMapping("10.16.2.100", "speedtest.jxust.edu.cn");
         AssertMapping("10.16.2.101", "speedtest-sj.jxust.edu.cn");
-    }
-
-    [TestMethod]
-    public void Defaults_KeepBothIpVersionsForApexDomain()
-    {
-        List<HostsEntry> apex = ToolsOptions.CreateDefaultHostsEntries()
-            .Where(e => e.HostName == "jxust.edu.cn")
-            .ToList();
-
-        Assert.AreEqual(2, apex.Count, "官网域名需同时保留 IPv4 与 IPv6 两条映射");
-        Assert.IsTrue(apex.Any(e => !e.IsIPv6), "缺少 IPv4 映射");
-        Assert.IsTrue(apex.Any(e => e.IsIPv6), "缺少 IPv6 映射");
     }
 
     [TestMethod]

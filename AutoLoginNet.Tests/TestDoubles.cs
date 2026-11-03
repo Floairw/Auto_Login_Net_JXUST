@@ -51,6 +51,17 @@ internal sealed class FakeCredentialProtector : ICredentialProtector
     }
 }
 
+/// <summary>可注入响应的 HttpClient 处理器：认证与注销服务测试共用。</summary>
+internal sealed class StubHttpHandler : HttpMessageHandler
+{
+    private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _handler;
+
+    public StubHttpHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> handler) => _handler = handler;
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        => _handler(request);
+}
+
 /// <summary>测试用临时目录，析构时自动清理。</summary>
 internal sealed class TempDirectory : IDisposable
 {
