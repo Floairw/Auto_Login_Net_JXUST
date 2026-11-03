@@ -315,14 +315,14 @@ IPv4 接口跃点与默认路由跃点（未提权时弹 UAC——菜单是用�
 | `%AppData%\AutologinForDrcom\appsettings.json` | 运行配置 |
 | `%AppData%\AutologinForDrcom\ui-settings.json` | 界面偏好（主题等） |
 | `%AppData%\AutologinForDrcom\autologin.log` | 日志（按大小滚动，自动脱敏） |
-| `%AppData%\AutologinForDrcom\hosts.backup.yyyyMMdd-HHmmss.txt` | 写入 hosts 前的原文备份（保留最近 10 份） |
+| `%AppData%\AutologinForDrcom\hosts.backup.yyyyMMdd-HHmmss.txt` | 写入 hosts 前的原文备份（内容没变化不备份、相同内容复用；保留最近 10 份） |
 | `%AppData%\AutologinForDrcom\adapter-priority.json` | 系统首选网卡的恢复记录（改前原值，恢复成功后删除） |
 | `%AppData%\AutologinForDrcom\adapter-priority-result-*.json` 等 | 提权子进程的结果文件（主进程读完即删；取消 UAC / 超时的残留由定时清理删除） |
 
 **数据目录会自己清理**：程序启动时清一次，之后每 24 小时一次（`AutoLoginNet.Core\DataDirectoryCleaner.cs` +
 `AutoLoginNet.App\Infrastructure\DataCleanupScheduler.cs`）。策略保守、只动下面两类文件：
 
-- `hosts.backup.*.txt`：按备份时间保留最近 10 份，更早的删除（每次写 hosts 都会生成一份，不回收会累积成百上千个）；
+- `hosts.backup.*.txt`：按备份时间保留最近 10 份，更早的删除（只有内容变化时才生成备份，内容相同会复用旧文件；不回收仍会慢慢累积）；
 - 提权结果文件（`adapter-priority-result-*.json` / `dns-result-*.json` / `hosts-result-*.json`）：只删超过 1 天的，
   避免误删正在进行的提权操作刚写出的结果。
 

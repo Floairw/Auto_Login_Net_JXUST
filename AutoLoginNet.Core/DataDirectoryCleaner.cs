@@ -47,7 +47,8 @@ public sealed record DataCleanupReport(int DeletedHostsBackups, int DeletedResul
 /// 数据目录（<see cref="AppPaths.DataDirectory"/>）里有两类「只增不减」的文件：
 /// </para>
 /// <list type="bullet">
-/// <item>hosts 备份：每次写入/移除托管块都会生成 <c>hosts.backup.yyyyMMdd-HHmmss.txt</c>；</item>
+/// <item>hosts 备份：写入/移除托管块且内容有变化时生成 <c>hosts.backup.yyyyMMdd-HHmmss.txt</c>
+/// （同秒多次写入带 <c>-2</c> 后缀；内容没变化不备份，已存在相同内容则复用）；</item>
 /// <item>提权结果文件：子进程写、主进程读后删除，取消 UAC 或等待超时就会残留
 /// <c>adapter-priority-result-*.json</c> / <c>dns-result-*.json</c> / <c>hosts-result-*.json</c>。</item>
 /// </list>
@@ -204,6 +205,14 @@ public sealed class DataDirectoryCleaner
         }
 
         string stamp = name[HostsBackupPrefix.Length..];
+
+        // 同一秒内的多份备份会带 -2、-3 后缀（hosts.backup.20261103-202413-2.txt），
+        // 排序时只看时间戳部分；真正同秒的几份由 LastWriteTimeUtc 决定先后。
+        if (stamp.Length > HostsBackupTimeFormat.Length)
+        {
+            stamp = stamp[..HostsBackupTimeFormat.Length];
+        }
+
         return DateTime.TryParseExact(
             stamp,
             HostsBackupTimeFormat,

@@ -10,7 +10,7 @@ namespace AutoLoginNet.Windows;
 /// <para>
 /// 安全约束（改坏 hosts 会影响整机域名解析，因此格外保守）：
 /// 1) 只维护带哨兵注释的托管区块，<b>绝不触碰用户手写的任何条目</b>；
-/// 2) 每次写入前先把原文件备份到数据目录，文件名带时间戳；
+/// 2) 内容有变化时先把原文件备份到数据目录，文件名带时间戳；内容没变化既不写也不备份，与已有备份相同则复用旧备份；
 /// 3) 写入后读回校验，校验不过立刻用原内容回滚；
 /// 4) 保留原文件的换行风格与无 BOM 编码。
 /// </para>
@@ -27,14 +27,29 @@ public sealed class WindowsHostsFileService : IHostsFileService
         Environment.GetFolderPath(Environment.SpecialFolder.System),
         @"drivers\etc\hosts");
 
+    /// <summary>备份文件名前缀，与 <see cref="DataDirectoryCleaner"/> 的清理规则一致。</summary>
+    private const string BackupFilePrefix = "hosts.backup.";
+
+    /// <summary>去重比对的最大份数；更早的备份交给 <see cref="DataDirectoryCleaner"/> 回收，不必逐份读取。</summary>
+    private const int MaxBackupComparison = 50;
+
     private readonly AppOptions _options;
     private readonly ILogService _log;
+    private readonly string _backupDirectory;
 
-    public WindowsHostsFileService(AppOptions options, ILogService log, string? hostsPath = null)
+    /// <param name="backupDirectory">
+    /// 备份目录，默认应用数据目录；测试与便携部署可指向别处，避免污染真实数据。
+    /// </param>
+    public WindowsHostsFileService(
+        AppOptions options,
+        ILogService log,
+        string? hostsPath = null,
+        string? backupDirectory = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _log = log ?? throw new ArgumentNullException(nameof(log));
         FilePath = string.IsNullOrWhiteSpace(hostsPath) ? DefaultHostsPath : hostsPath;
+        _backupDirectory = string.IsNullOrWhiteSpace(backupDirectory) ? AppPaths.DataDirectory : backupDirectory;
     }
 
     public string FilePath { get; }
@@ -131,6 +146,15 @@ public sealed class WindowsHostsFileService : IHostsFileService
             string original = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
             string updated = transform(original);
 
+            // 内容本来就一致：既不需要备份，也不需要重写文件。
+            // 否则用户每次点「开启/关闭」都会堆一份内容相同的备份。
+            if (string.Equals(updated, original, StringComparison.Ordinal))
+            {
+                _log.Info($"{action} hosts 托管块：内容没有变化，跳过写入与备份", "HOSTS");
+                (HostsState current, _) = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+                return new HostsApplyResult(true, current, "hosts 内容没有变化，未重复写入，也没有新增备份");
+            }
+
             // 写入前备份，便于人工回滚
             string backupPath = Backup(original);
 
@@ -212,15 +236,33 @@ public sealed class WindowsHostsFileService : IHostsFileService
         }
     }
 
-    /// <summary>把当前 hosts 备份到应用数据目录；失败不影响主流程。</summary>
+    /// <summary>
+    /// 把当前 hosts 备份到备份目录；失败不影响主流程。
+    /// <para>
+    /// 已经存在内容完全相同的备份时直接复用，不再写新文件——反复「开启/关闭」会交替出现同样的内容，
+    /// 每一轮都新建一份毫无意义的重复备份。
+    /// </para>
+    /// </summary>
     private string Backup(string content)
     {
         try
         {
-            AppPaths.EnsureDataDirectory();
-            string path = Path.Combine(
-                AppPaths.DataDirectory,
-                $"hosts.backup.{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            Directory.CreateDirectory(_backupDirectory);
+
+            string? identical = FindIdenticalBackup(content);
+            if (identical is not null)
+            {
+                _log.Info($"hosts 内容与已有备份一致，复用旧备份（{identical}）", "HOSTS");
+                return identical;
+            }
+
+            // 文件名精确到秒：同一秒内多次写入会撞名，加 -2、-3 后缀区分（清理器解析时会忽略后缀）
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            string path = Path.Combine(_backupDirectory, $"{BackupFilePrefix}{stamp}.txt");
+            for (int suffix = 2; File.Exists(path); suffix++)
+            {
+                path = Path.Combine(_backupDirectory, $"{BackupFilePrefix}{stamp}-{suffix}.txt");
+            }
 
             File.WriteAllText(path, content, new UTF8Encoding(false));
             return path;
@@ -230,6 +272,44 @@ public sealed class WindowsHostsFileService : IHostsFileService
             _log.Warn($"备份 hosts 失败（不影响写入）：{ex.Message}", "HOSTS");
             return string.Empty;
         }
+    }
+
+    /// <summary>在已有备份里找内容完全相同的一份；找不到返回 null。</summary>
+    private string? FindIdenticalBackup(string content)
+    {
+        try
+        {
+            if (!Directory.Exists(_backupDirectory))
+            {
+                return null;
+            }
+
+            int byteCount = Encoding.UTF8.GetByteCount(content);
+            IEnumerable<FileInfo> candidates = new DirectoryInfo(_backupDirectory)
+                .GetFiles(BackupFilePrefix + "*.txt")
+                .OrderByDescending(file => file.Name, StringComparer.Ordinal)
+                .Take(MaxBackupComparison);
+
+            foreach (FileInfo file in candidates)
+            {
+                if (file.Length != byteCount)
+                {
+                    continue; // 长度不同直接跳过，省一次读取
+                }
+
+                if (string.Equals(File.ReadAllText(file.FullName), content, StringComparison.Ordinal))
+                {
+                    return file.FullName;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // 去重只是优化：读不到已有备份就照常新建，不影响主流程
+            _log.Warn($"比对已有 hosts 备份失败（不影响新建备份）：{ex.Message}", "HOSTS");
+        }
+
+        return null;
     }
 
     /// <summary>取出托管块内的映射规则。</summary>

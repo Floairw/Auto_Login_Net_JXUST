@@ -6,6 +6,26 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 
 ---
 
+## 2026-11-03
+
+**hosts 备份去重：内容没变化不再重写文件、也不再备份；与已有备份内容相同时复用旧文件。**
+
+### hosts 备份不再重复
+
+- **现象与根因**：数据目录里连续出现内容相同的 `hosts.backup.*.txt`。
+  `WindowsHostsFileService` 每次 `ApplyAsync` / `RestoreAsync` 都无条件「备份原文 + 重写整份文件」，
+  即使算出来的内容与原文件完全一致也不跳过；而且文件名只精确到秒，同一秒内的两次操作会撞名互相覆盖。
+- **内容没变化就什么都不做**：`WriteAsync` 在生成新内容后先与原文逐字符比较，相同则记一条
+  「内容没有变化，跳过写入与备份」日志并直接返回成功——不备份、不写文件、不改文件时间戳。
+- **备份去重**：新增 `FindIdenticalBackup`，新建备份前在最近 50 份 `hosts.backup.*.txt` 里
+  先比长度再读全文，找到完全相同的就复用旧路径（日志「hosts 内容与已有备份一致，复用旧备份」）。
+- **同秒撞名加后缀**：备份名仍是 `hosts.backup.yyyyMMdd-HHmmss.txt`，若已存在则依次尝试
+  `-2`、`-3`；`DataDirectoryCleaner.BackupTime` 解析时只取前 15 位时间戳，同秒的几份仍按
+  写入时间排序，`hosts.backup.probe.txt` 这类不符合约定的名字仍视为最旧。
+- **测试隔离**：`WindowsHostsFileService` 增加可选 `backupDirectory` 参数，`AutoLoginNet.Tests/HostsTests.cs`
+  的 8 处构造全部传临时目录，测试不再往真实 `%AppData%` 写备份；新增「重复 Apply 不写不备份」
+  「Apply→Restore→Apply 复用同一份备份」两个用例，清理器新增同秒后缀解析用例。全量 277 通过。
+
 ## 2026-10-18
 
 **本日六件事：让「上网网卡」真正决定系统选路（连默认路由跃点一起改，并修好中文系统的解析）、

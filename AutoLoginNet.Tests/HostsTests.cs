@@ -258,7 +258,7 @@ public sealed class WindowsHostsFileServiceTests
 
         var options = new AppOptions();
         options.Normalize();
-        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath);
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
 
         // 初始：未注入
         (HostsState initial, _) = await service.GetStateAsync();
@@ -305,7 +305,7 @@ public sealed class WindowsHostsFileServiceTests
 
         var options = new AppOptions();
         options.Normalize();
-        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath);
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
 
         (HostsState state, _) = await service.GetStateAsync();
 
@@ -316,7 +316,7 @@ public sealed class WindowsHostsFileServiceTests
     public async Task GetState_MissingFile_ReportsUnknown()
     {
         using var dir = new TempDirectory();
-        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), dir.File("nope"));
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), dir.File("nope"), dir.Path);
 
         (HostsState state, _) = await service.GetStateAsync();
 
@@ -331,7 +331,7 @@ public sealed class WindowsHostsFileServiceTests
         const string original = "# 原始内容\r\n127.0.0.1 localhost\r\n";
         await File.WriteAllTextAsync(hostsPath, original);
 
-        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath);
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
         HostsApplyResult result = await service.ApplyAsync();
 
         Assert.IsTrue(result.Success);
@@ -354,7 +354,7 @@ public sealed class WindowsHostsFileServiceTests
 
         var options = new AppOptions();
         options.Normalize();
-        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath);
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
 
         HostsApplyResult applied = await service.ApplyAsync();
         Assert.IsTrue(applied.Success, applied.Message);
@@ -382,7 +382,7 @@ public sealed class WindowsHostsFileServiceTests
 
         var options = new AppOptions();
         options.Normalize();
-        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath);
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
 
         HostsApplyResult applied = await service.ApplyAsync();
 
@@ -422,7 +422,7 @@ public sealed class WindowsHostsFileServiceTests
 
         var options = new AppOptions();
         options.Normalize();
-        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath);
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
 
         HostsStatusInfo info = await service.GetStatusInfoAsync();
 
@@ -440,13 +440,56 @@ public sealed class WindowsHostsFileServiceTests
         string hostsPath = dir.File("hosts");
         await File.WriteAllTextAsync(hostsPath, "# 空\r\n");
 
-        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath);
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
         await service.ApplyAsync();
 
         HostsStatusInfo info = await service.GetStatusInfoAsync();
 
         Assert.AreEqual(HostsState.Applied, info.State);
         Assert.AreEqual(0, info.AlreadyMappedCount, "已注入时不应把托管块算作用户条目");
+    }
+
+    [TestMethod]
+    public async Task Apply_WhenContentAlreadyUpToDate_SkipsWriteAndBackup()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
+
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
+
+        HostsApplyResult first = await service.ApplyAsync();
+        Assert.IsTrue(first.Success, first.Message);
+        Assert.AreEqual(1, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length);
+
+        DateTime writtenAt = File.GetLastWriteTimeUtc(hostsPath);
+
+        HostsApplyResult second = await service.ApplyAsync();
+
+        Assert.IsTrue(second.Success, second.Message);
+        Assert.AreEqual(HostsState.Applied, second.State);
+        Assert.AreEqual(string.Empty, second.BackupPath, "内容没变化时不应再生成备份");
+        Assert.AreEqual(1, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length, "重复点击不应堆备份");
+        Assert.AreEqual(writtenAt, File.GetLastWriteTimeUtc(hostsPath), "内容没变化时不应重写文件");
+    }
+
+    [TestMethod]
+    public async Task ApplyAfterRestore_ReusesIdenticalBackup()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
+
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
+
+        HostsApplyResult firstApply = await service.ApplyAsync();
+        Assert.IsTrue(firstApply.Success, firstApply.Message);
+        await service.RestoreAsync();
+        HostsApplyResult secondApply = await service.ApplyAsync();
+
+        Assert.IsTrue(secondApply.Success, secondApply.Message);
+        Assert.AreEqual(firstApply.BackupPath, secondApply.BackupPath, "内容相同的备份应复用，而不是再写一份");
+        Assert.AreEqual(2, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length, "只有原文与注入后内容两份备份");
     }
 }
 

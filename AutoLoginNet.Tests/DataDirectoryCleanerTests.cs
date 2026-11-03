@@ -80,6 +80,25 @@ public sealed class DataDirectoryCleanerTests
     }
 
     [TestMethod]
+    public void Run_ParsesSameSecondSuffixAsSameTime()
+    {
+        using var dir = new TempDirectory();
+        DateTime stamp = Start.AddMinutes(5);
+        string plain = BackupPath(dir, stamp);
+        string suffixed = dir.File($"hosts.backup.{stamp:yyyyMMdd-HHmmss}-2.txt");
+        File.WriteAllText(plain, "old");
+        File.WriteAllText(suffixed, "new");
+        File.SetLastWriteTimeUtc(plain, new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(suffixed, new DateTime(2026, 10, 2, 0, 0, 0, DateTimeKind.Utc));
+
+        DataCleanupReport report = Create(dir, options: new DataCleanupOptions { KeepHostsBackups = 1 }).Run();
+
+        Assert.AreEqual(1, report.DeletedHostsBackups);
+        Assert.IsTrue(File.Exists(suffixed), "同秒后缀应被当作同一时刻，由写入时间决定先后");
+        Assert.IsFalse(File.Exists(plain), "较早写入的同秒备份应被删除");
+    }
+
+    [TestMethod]
     public void Run_DeletesStaleResultFiles()
     {
         using var dir = new TempDirectory();
