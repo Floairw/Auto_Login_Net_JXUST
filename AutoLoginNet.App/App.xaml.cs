@@ -14,6 +14,9 @@ public partial class App : Application
     /// <summary>窗口创建前收到的「第二次启动」置前请求，待窗口就绪后补做。</summary>
     private volatile bool _pendingForegroundRequest;
 
+    /// <summary>数据目录定时清理（hosts 备份、提权结果文件残留）。</summary>
+    private DataCleanupScheduler? _cleanupScheduler;
+
     public App()
     {
         InitializeComponent();
@@ -59,6 +62,7 @@ public partial class App : Application
 
         // 正常启动：构造服务并显示主窗口
         Services = new AppServices();
+        StartDataCleanup();
         MainWindow = new MainWindow();
         MainWindow.Activate();
         FlushPendingForegroundRequest();
@@ -117,6 +121,7 @@ public partial class App : Application
     private void RunAutoStartWithInterface()
     {
         Services = new AppServices();
+        StartDataCleanup();
 
         int exitCode;
         try
@@ -142,6 +147,26 @@ public partial class App : Application
         }
 
         FlushPendingForegroundRequest();
+    }
+
+    /// <summary>
+    /// 启动数据目录的定时清理：启动先清一次，之后每 24 小时一次。
+    /// <para>
+    /// 清理失败的代价远小于启动失败，所以这里整体兜底：只记日志，绝不向外抛。
+    /// </para>
+    /// </summary>
+    private void StartDataCleanup()
+    {
+        try
+        {
+            var cleaner = new DataDirectoryCleaner(AppPaths.DataDirectory, Services.Log);
+            _cleanupScheduler = new DataCleanupScheduler(cleaner, Services.Log);
+            _cleanupScheduler.Start();
+        }
+        catch (Exception ex)
+        {
+            Services.Log.Warn($"启动数据目录清理失败：{ex.Message}", "维护");
+        }
     }
 
     /// <summary>把未处理异常写入日志，避免应用静默崩溃且不留线索。</summary>

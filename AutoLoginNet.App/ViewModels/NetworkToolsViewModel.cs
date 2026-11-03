@@ -22,6 +22,9 @@ public sealed class NetworkToolsViewModel : ObservableObject
     /// <summary>上网网卡偏好：托盘菜单与这里共用同一份设置。</summary>
     private readonly AdapterSwitcher _adapterSwitcher;
 
+    /// <summary>系统首选网卡的统一入口：与托盘右键菜单走同一条链路。</summary>
+    private readonly AdapterPriorityLauncher _priorityLauncher;
+
     private AdapterInfo? _adapter;
     private string _adapterText = "正在解析活动网卡…";
     private string _currentDnsText = "—";
@@ -39,6 +42,7 @@ public sealed class NetworkToolsViewModel : ObservableObject
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _adapterSwitcher = new AdapterSwitcher(services);
+        _priorityLauncher = new AdapterPriorityLauncher(services);
 
         foreach (DnsProvider provider in services.DnsService.Providers)
         {
@@ -535,104 +539,33 @@ public sealed class NetworkToolsViewModel : ObservableObject
 
         AdapterInfo adapter = _adapter.Value;
 
-        if (ShellHelper.IsElevated())
-        {
-            AdapterPriorityStatus = "正在设置系统首选网卡…";
-            AdapterPriorityOutcome outcome = await _services.AdapterPriority.ApplyPreferredAsync(adapter.Name);
-            AdapterPriorityStatus = BuildAdapterPriorityText(outcome, adapter.Display);
-            LogAdapterPriority("设置系统首选网卡", adapter.Name, outcome);
-            OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
-            return;
-        }
+        // 已提权就直接改；否则提示等待 UAC，实际提权由 launcher 负责
+        AdapterPriorityStatus = AdapterPriorityLauncher.RequiresElevation
+            ? ElevationPendingText
+            : "正在设置系统首选网卡…";
 
-        await RunElevatedAdapterPriorityAsync(AdapterPriorityPlanner.ApplyAction, adapter.Name);
+        AdapterPriorityRunResult result = await _priorityLauncher.ApplyAsync(adapter.Name, adapter.Display);
+        AdapterPriorityStatus = result.Message;
+        OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
     }
 
     /// <summary>按应用前快照恢复原跃点；没有快照时说明原因而不是静默返回。</summary>
     public async Task RestoreAdapterPriorityAsync()
     {
-        if (!_services.AdapterPriority.HasSnapshot)
+        if (!_priorityLauncher.HasSnapshot)
         {
             AdapterPriorityStatus = "没有可恢复的跃点记录（接口跃点与默认路由跃点），系统当前按默认跃点选路。";
             OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
             return;
         }
 
-        if (ShellHelper.IsElevated())
-        {
-            AdapterPriorityStatus = "正在恢复系统自动跃点…";
-            AdapterPriorityOutcome outcome = await _services.AdapterPriority.RestoreAsync();
-            AdapterPriorityStatus = BuildAdapterPriorityText(outcome, null);
-            LogAdapterPriority("恢复系统自动跃点", null, outcome);
-            OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
-            return;
-        }
+        AdapterPriorityStatus = AdapterPriorityLauncher.RequiresElevation
+            ? ElevationPendingText
+            : "正在恢复系统自动跃点…";
 
-        await RunElevatedAdapterPriorityAsync(AdapterPriorityPlanner.RestoreAction, null);
-    }
-
-    /// <summary>通过提权子进程应用或恢复跃点，并回读约定文件里的真实结果。</summary>
-    private async Task RunElevatedAdapterPriorityAsync(string action, string? adapterName)
-    {
-        string resultPath = AdapterPriorityResultFile.CreatePath();
-
-        var arguments = new List<string>
-        {
-            ElevatedCommands.AdapterPriorityAction,
-            action,
-            AdapterPriorityResultFile.ResultPathArgument,
-            resultPath,
-        };
-
-        // 带上界面选中的网卡名字：子进程按名字定位，与界面看到的必须是同一张网卡
-        if (!string.IsNullOrWhiteSpace(adapterName))
-        {
-            arguments.Add(ElevatedCommands.AdapterNameOption);
-            arguments.Add(adapterName);
-        }
-
-        AdapterPriorityStatus = ElevationPendingText;
-
-        AdapterPriorityOperationResult? result = await RunElevatedAsync(
-            arguments.ToArray(),
-            resultPath,
-            AdapterPriorityOperationResult.ReadFrom);
-
-        AdapterPriorityStatus = result switch
-        {
-            null => "提权被取消，或已授权但未收到执行结果；请点击「刷新网卡与 DNS」确认。",
-            { Success: true } => BuildAdapterPriorityText(result),
-            _ => result.Message,
-        };
-
-        _services.Log.Info($"系统首选网卡（{action}）结果：{AdapterPriorityStatus}", "网络");
+        AdapterPriorityRunResult result = await _priorityLauncher.RestoreAsync();
+        AdapterPriorityStatus = result.Message;
         OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
-    }
-
-    /// <summary>结果文件里的展示名可能为空（恢复时），为空就只显示结论。</summary>
-    private static string BuildAdapterPriorityText(AdapterPriorityOperationResult result)
-        => string.IsNullOrWhiteSpace(result.AdapterDisplay)
-            ? result.Message
-            : $"{result.Message}（{result.AdapterDisplay}）";
-
-    /// <summary>成功且知道网卡名时补上展示名，让用户确认改的是哪张网卡。</summary>
-    private static string BuildAdapterPriorityText(AdapterPriorityOutcome outcome, string? adapterDisplay)
-        => outcome.Success && !string.IsNullOrWhiteSpace(adapterDisplay)
-            ? $"{outcome.Message}（{adapterDisplay}）"
-            : outcome.Message;
-
-    private void LogAdapterPriority(string action, string? adapterName, AdapterPriorityOutcome outcome)
-    {
-        string target = string.IsNullOrWhiteSpace(adapterName) ? "全部网卡" : $"「{adapterName}」";
-        string message = $"{action}{target}：{outcome.Message}";
-        if (outcome.Success)
-        {
-            _services.Log.Info(message, "网络");
-        }
-        else
-        {
-            _services.Log.Error(message, "网络");
-        }
     }
 
     /// <summary>重新读取当前网卡的 DNS 状态并刷新界面。</summary>

@@ -8,8 +8,9 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 
 ## 2026-10-18
 
-**本日四件事：让「上网网卡」真正决定系统选路（连默认路由跃点一起改，并修好中文系统的解析）、
-DNS 优选只测只改指定网卡、Windows 11 下把托盘图标放到任务栏上、安装包只出 MSI 并把版本升到 2.0.9.5.dev。**
+**本日六件事：让「上网网卡」真正决定系统选路（连默认路由跃点一起改，并修好中文系统的解析）、
+DNS 优选只测只改指定网卡、Windows 11 下把托盘图标放到任务栏上、托盘切换网卡与网络工具页一样提权生效、
+数据目录定时清理、安装包只出 MSI 并把版本升到 2.0.9.5.dev。**
 
 ### 安装包只出 MSI：去掉便携 ZIP，框架依赖版不再带 -fd 后缀
 
@@ -128,6 +129,52 @@ DNS 优选只测只改指定网卡、Windows 11 下把托盘图标放到任务�
   `Shell_NotifyIcon` 直接失败——这类情况现在一眼能在日志里看到。
 - 文档：README「托盘图标与退出」补 Windows 11 折叠原理、条目懒创建与轮询、首次最小化提示；
   故障排查新增两行（只在「^」里看到图标 / 日志说托盘图标不可用）。
+
+### 托盘切换上网网卡：与网络工具页走同一条提权链路
+
+- **问题**（用户反馈「最小化托盘右键选择上网网卡应该提权，功能和网络工具箱里改变上网网卡功能一致」）：
+  托盘菜单的 `OnTrayAdapterSelected` 只调用 `AdapterSwitcher.Select(name)`，即把网卡名写进
+  `ui-settings.json`、记一条「上网网卡改为「X」」日志——**完全不动系统**。真正改跃点的只有网络工具页的
+  「设为系统首选网卡」按钮。于是同样叫「切换上网网卡」，界面点完系统选路会变，托盘点完不变。
+- **修复：抽一个共用入口**。新增 `AutoLoginNet.App\Infrastructure\AdapterPriorityLauncher.cs`：
+  `ApplyAsync(adapterName, adapterDisplay)` / `RestoreAsync()` 返回统一的 `AdapterPriorityRunResult(Success, Message)`；
+  进程已提权时直接调 `IAdapterPriorityService`，否则 `ShellHelper.RunElevated` 起自己的
+  `--adapter-priority apply|restore --adapter-name <网卡名>` 子命令，等结果文件（45 秒上限）再读回，
+  日志分类「网络」。`NetworkToolsViewModel` 改为调用它，删掉重复的 `RunElevatedAdapterPriorityAsync`、
+  两个 `BuildAdapterPriorityText` 与 `LogAdapterPriority`（同一套文案与日志从此只有一份）。
+- **托盘行为**（`MainWindow.OnTrayAdapterSelected` 改 `async`）：先 `AdapterSwitcher.Select(name)` 保存偏好，
+  再对具体网卡调 `ApplyAsync`；「自动选择」等价于「恢复系统自动跃点」——有恢复记录就 `RestoreAsync`，
+  没有就只保存偏好。菜单是用户主动点的，**UAC 弹窗本身就是确认步骤**，不再额外弹确认框；
+  用 `Interlocked` 防连点叠出多个 UAC。失败/取消时窗口若正藏在托盘里，先 `ShowFromTray()` 再弹提示
+  （藏着的窗口弹不出自己的对话框），成功只写日志、由托盘菜单的勾选状态体现。
+- **刻意不做**：不给托盘单独加「恢复系统自动跃点」菜单项——「自动选择」已经承担这个语义，
+  多一个入口反而让用户分不清「只是偏好」还是「改了系统」。也不在托盘切换时改「上网网卡」偏好之外的东西。
+- **验证**：`dotnet build AutoLoginNet.App`（输出到临时 OutputPath 避开运行中进程的锁）0 警告 0 错误；
+  全量测试 288/288（launcher 本身是提权壳，逻辑由服务层与计划器用例覆盖）。
+
+### 数据目录定时清理：hosts 备份与提权结果文件不再越积越多
+
+- **问题**（用户反馈「数据文件要定时清理，现在存在的问题是存在多份备份文件」）：实测
+  `%AppData%\AutologinForDrcom` 下有 22 个 `adapter-priority-result-<32hex>.json`、3 个
+  `dns-result-<32hex>.json`、约 110 个 `hosts.backup.yyyyMMdd-HHmmss.txt`（10 月 11 日–29 日，最大 7 KB）。
+  前者是「取消 UAC / 等待超时」后没人读的结果文件，后者每次写 hosts 都生成一份（无论内容是否变化），
+  谁都不会回收。
+- **清理策略**（`AutoLoginNet.Core\DataDirectoryCleaner.cs`，新增 `DataCleanupOptions` / `DataCleanupReport`）：
+  hosts 备份按文件名时间戳排序，**保留最近 10 份**，更早的删除；提权结果文件（`adapter-priority-result-*` /
+  `dns-result-*` / `hosts-result-*`）只删 **超过 1 天**的——正常流程主进程读完即删，留在盘上的都是残留，
+  留一天是为了不误删正在进行的提权刚写出的结果。配置、凭据、日志、恢复记录一概不碰；
+  单个文件删不掉（占用/只读）只记 Warn 并计数，继续清理其余文件；文件名解析不出时间戳的（如历史的
+  `hosts.backup.probe.txt`）排在最旧。每次清理写一条日志（分类「维护」），无文件可删时只记 Debug。
+- **调度**（`AutoLoginNet.App\Infrastructure\DataCleanupScheduler.cs`）：`Task.Run` 后台循环，
+  启动先清一次、之后每 24 小时一次；任何异常只记日志，不影响启动与登录。`App.xaml.cs` 在**正常启动**与
+  **自启常驻**两条路径都调用 `StartDataCleanup()`。
+- **测试**：新增 `AutoLoginNet.Tests\DataDirectoryCleanerTests.cs` 11 个用例（只保留最新 10 份、未超限不删、
+  无法解析的文件名按最旧处理、删除三类过期结果文件、保留 1 天内的结果文件、注入时钟、无关文件不动、
+  目录不存在返回空结果、只读文件计失败但不抛、删除后写 Info 日志、`KeepHostsBackups=0` 全删），
+  全量测试 288/288 通过。
+- **文档**：README「数据与安全」纠正了 hosts 备份的真实位置（在数据目录，不是 `System32\drivers\etc\hosts.bak.*`），
+  补恢复记录与结果文件两行、清理策略说明；故障排查新增两行（托盘切换失败、为什么只剩 10 份备份）；
+  命令行参数表补 `--adapter-priority`。
 
 ## 2026-10-17
 

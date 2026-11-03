@@ -36,6 +36,12 @@ public sealed partial class MainWindow : Window
     /// <summary>上网网卡选择（托盘菜单与网络页共用同一份偏好）。</summary>
     private readonly AdapterSwitcher _adapterSwitcher;
 
+    /// <summary>系统首选网卡的统一入口：托盘与网络工具页走同一条提权链路。</summary>
+    private readonly AdapterPriorityLauncher _adapterPriorityLauncher;
+
+    /// <summary>托盘网卡切换是否正在进行（1 表示进行中）：防止连点叠出多个 UAC 窗口。</summary>
+    private int _adapterSwitchRunning;
+
     /// <summary>
     /// 把托盘图标设为任务栏常驻的重试间隔。系统是懒创建 NotifyIconSettings 条目的
     /// （用户第一次打开「^」之后才出现），所以只能轮询。
@@ -81,6 +87,7 @@ public sealed partial class MainWindow : Window
         Navigate("dashboard");
 
         _adapterSwitcher = new AdapterSwitcher(App.Services);
+        _adapterPriorityLauncher = new AdapterPriorityLauncher(App.Services);
 
         // 托盘：左键/双击还原窗口，右键菜单可还原、切换上网网卡或退出
         _tray = enableTray
@@ -559,8 +566,76 @@ public sealed partial class MainWindow : Window
         return new TrayAdapterMenu(items, _adapterSwitcher.PreferredName);
     }
 
-    /// <summary>托盘菜单切换上网网卡：只保存偏好，DNS 检测与应用在下次刷新时按新网卡解析。</summary>
-    private void OnTrayAdapterSelected(string? name) => _adapterSwitcher.Select(name);
+    /// <summary>
+    /// 托盘菜单切换上网网卡。
+    /// <para>
+    /// 与网络工具页的「设为系统首选网卡」完全一致：先保存偏好，再真正修改系统跃点；
+    /// 进程未提权时会弹出 UAC（菜单是用户主动点的，UAC 本身就是确认步骤，不再多弹一个对话框）。
+    /// </para>
+    /// <para>
+    /// 「自动选择」等价于「恢复系统自动跃点」：有快照就恢复，没有快照就只保存偏好。
+    /// 失败或取消必须给出可见反馈——否则用户会以为已经切过去了，而认证其实仍走旧网卡。
+    /// </para>
+    /// </summary>
+    private async void OnTrayAdapterSelected(string? name)
+    {
+        if (Interlocked.Exchange(ref _adapterSwitchRunning, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            // 先落偏好：即使系统跃点没改成功，认证解析也按用户刚点的网卡走
+            _adapterSwitcher.Select(name);
+
+            AdapterPriorityRunResult? result = null;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                result = await _adapterPriorityLauncher.ApplyAsync(name, name);
+            }
+            else if (_adapterPriorityLauncher.HasSnapshot)
+            {
+                result = await _adapterPriorityLauncher.RestoreAsync();
+            }
+
+            Log(result is null
+                ? "托盘切换上网网卡：已设为自动选择（没有可恢复的跃点记录）"
+                : $"托盘切换上网网卡：{result.Message}");
+
+            if (result is { Success: false })
+            {
+                await ShowTrayAdapterMessageAsync("切换上网网卡失败", result.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"托盘切换上网网卡异常：{ex}");
+            await ShowTrayAdapterMessageAsync("切换上网网卡失败", ex.Message);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _adapterSwitchRunning, 0);
+        }
+    }
+
+    /// <summary>托盘操作的结果提示：窗口正藏在托盘里时先还原，否则对话框根本看不见。</summary>
+    private async Task ShowTrayAdapterMessageAsync(string title, string message)
+    {
+        try
+        {
+            if (_hiddenToTray)
+            {
+                ShowFromTray();
+            }
+
+            await ShellHelper.ShowMessageAsync(RootGrid.XamlRoot, title, message);
+        }
+        catch (Exception ex)
+        {
+            Log($"托盘操作提示显示失败：{ex.Message}");
+        }
+    }
 
     /// <summary>托盘菜单「退出程序」：先摘图标，再关窗口，最后确保进程退出。</summary>
     private void ExitFromTray()
