@@ -68,18 +68,18 @@ public sealed record HostsEntry(string IpAddress, string HostName, string Commen
 /// <summary>
 /// hosts 文件的解析与「托管块」生成。
 /// <para>
-/// 设计要点：只维护一个带哨兵注释的托管区块。
-/// 优点有三——幂等（重复应用不会累积重复行）、可精确撤销（只删自己的块，绝不动用户手写的条目）、
-/// 用户可读（打开文件就能看到哪些是应用写入的）。
+/// 设计要点：只维护带哨兵注释的托管区块，且可以有多块（校园网一块、游戏平台 SNI 修复一块）。
+/// 优点有四——幂等（重复应用不会累积重复行）、可精确撤销（只删自己的块，绝不动用户手写的条目）、
+/// 功能隔离（关闭一个功能不影响另一个）、用户可读（打开文件就能看到哪些是应用写入的）。
 /// </para>
 /// </summary>
 public static class HostsFile
 {
-    /// <summary>托管块起始标记。</summary>
-    public const string BeginMarker = "# ==== AutoLoginNet 校园网域名解析（由程序维护，请勿手动修改） ====";
+    /// <summary>校园网托管块起始标记（保留旧名，等价于 <see cref="HostsBlocks.CampusBeginMarker"/>）。</summary>
+    public const string BeginMarker = HostsBlocks.CampusBeginMarker;
 
-    /// <summary>托管块结束标记。</summary>
-    public const string EndMarker = "# ==== AutoLoginNet 校园网域名解析结束 ====";
+    /// <summary>校园网托管块结束标记（等价于 <see cref="HostsBlocks.CampusEndMarker"/>）。</summary>
+    public const string EndMarker = HostsBlocks.CampusEndMarker;
 
     /// <summary>从文件内容中解析出所有映射规则（含用户手写与托管块内的）。</summary>
     public static List<HostsEntry> ParseEntries(string content)
@@ -102,13 +102,20 @@ public static class HostsFile
         return entries;
     }
 
-    /// <summary>文件是否已包含托管块。</summary>
-    public static bool HasManagedBlock(string content)
-        => !string.IsNullOrEmpty(content)
-            && content.Contains(BeginMarker, StringComparison.Ordinal);
+    /// <summary>文件是否已包含校园网托管块。</summary>
+    public static bool HasManagedBlock(string content) => ContainsBlock(content, HostsBlocks.Campus);
+
+    /// <summary>文件是否已包含指定托管块。</summary>
+    public static bool ContainsBlock(string content, HostsBlock block)
+    {
+        ArgumentNullException.ThrowIfNull(block);
+
+        return !string.IsNullOrEmpty(content)
+            && content.Contains(block.BeginMarker, StringComparison.Ordinal);
+    }
 
     /// <summary>
-    /// 统计用户<b>手写</b>条目里已经存在的同名映射数量（不含托管块内部）。
+    /// 统计用户<b>手写</b>条目里已经存在的同名映射数量（不含任何托管块内部）。
     /// 用途：若用户此前手工维护过这些域名，启用功能后不会产生任何变化，
     /// 界面需要据此提示，避免用户误以为开关失效。
     /// </summary>
@@ -123,7 +130,7 @@ public static class HostsFile
         return entries.Count(e => existing.Contains(e.HostName));
     }
 
-    /// <summary>解析用户手写条目（跳过托管块内部）。</summary>
+    /// <summary>解析用户手写条目（跳过全部托管块内部）。</summary>
     public static List<HostsEntry> ParseUserEntries(string content)
     {
         var entries = new List<HostsEntry>();
@@ -137,20 +144,19 @@ public static class HostsFile
         {
             string trimmed = line.Trim();
 
-            if (trimmed == BeginMarker)
+            if (HostsBlocks.IsBeginMarker(trimmed))
             {
                 insideBlock = true;
                 continue;
             }
 
-            if (trimmed == EndMarker)
-            {
-                insideBlock = false;
-                continue;
-            }
-
             if (insideBlock)
             {
+                if (HostsBlocks.IsEndMarker(trimmed))
+                {
+                    insideBlock = false;
+                }
+
                 continue;
             }
 
@@ -164,16 +170,57 @@ public static class HostsFile
         return entries;
     }
 
-    /// <summary>
-    /// 生成应用后的完整文件内容：移除旧的托管块，再追加新的托管块。
-    /// 用户原有内容（包括结尾换行风格）尽量保持原样。
-    /// </summary>
-    public static string ApplyManagedBlock(string originalContent, IReadOnlyList<HostsEntry> entries)
+    /// <summary>取出指定托管块内的映射规则。</summary>
+    public static List<HostsEntry> ExtractBlockEntries(string content, HostsBlock block)
     {
+        ArgumentNullException.ThrowIfNull(block);
+
+        var entries = new List<HostsEntry>();
+        if (string.IsNullOrEmpty(content))
+        {
+            return entries;
+        }
+
+        bool insideBlock = false;
+        foreach (string line in content.Split('\n'))
+        {
+            string trimmed = line.Trim();
+
+            if (!insideBlock && trimmed == block.BeginMarker)
+            {
+                insideBlock = true;
+                continue;
+            }
+
+            if (insideBlock && trimmed == block.EndMarker)
+            {
+                break;
+            }
+
+            if (insideBlock)
+            {
+                HostsEntry? entry = HostsEntry.Parse(trimmed);
+                if (entry is not null)
+                {
+                    entries.Add(entry);
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// 生成应用后的完整文件内容：移除指定块的旧内容，再追加新的托管块。
+    /// 其它托管块与用户原有内容（包括结尾换行风格）尽量保持原样。
+    /// </summary>
+    public static string ApplyBlock(string originalContent, HostsBlock block, IReadOnlyList<HostsEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(block);
         ArgumentNullException.ThrowIfNull(entries);
 
         string newline = DetectNewline(originalContent);
-        string withoutBlock = RemoveManagedBlock(originalContent, newline);
+        string withoutBlock = RemoveBlock(originalContent, block, newline);
 
         var builder = new System.Text.StringBuilder(withoutBlock);
 
@@ -183,7 +230,7 @@ public static class HostsFile
             builder.Append(newline);
         }
 
-        builder.Append(BeginMarker).Append(newline);
+        builder.Append(block.BeginMarker).Append(newline);
 
         int width = entries.Count == 0 ? 0 : entries.Max(e => e.HostName.Length);
         foreach (HostsEntry entry in entries)
@@ -191,14 +238,20 @@ public static class HostsFile
             builder.Append(entry.ToLine(width)).Append(newline);
         }
 
-        builder.Append(EndMarker).Append(newline);
+        builder.Append(block.EndMarker).Append(newline);
 
         return builder.ToString();
     }
 
-    /// <summary>移除托管块，返回剩余内容。</summary>
-    public static string RemoveManagedBlock(string content, string newline = "\r\n")
+    /// <summary>生成校园网托管块的完整文件内容（保留旧入口）。</summary>
+    public static string ApplyManagedBlock(string originalContent, IReadOnlyList<HostsEntry> entries)
+        => ApplyBlock(originalContent, HostsBlocks.Campus, entries);
+
+    /// <summary>移除指定托管块，返回剩余内容。</summary>
+    public static string RemoveBlock(string content, HostsBlock block, string newline = "\r\n")
     {
+        ArgumentNullException.ThrowIfNull(block);
+
         if (string.IsNullOrEmpty(content))
         {
             return string.Empty;
@@ -211,7 +264,7 @@ public static class HostsFile
         {
             string trimmed = line.TrimEnd('\r');
 
-            if (!insideBlock && trimmed.Trim() == BeginMarker)
+            if (!insideBlock && trimmed.Trim() == block.BeginMarker)
             {
                 insideBlock = true;
                 continue;
@@ -219,7 +272,7 @@ public static class HostsFile
 
             if (insideBlock)
             {
-                if (trimmed.Trim() == EndMarker)
+                if (trimmed.Trim() == block.EndMarker)
                 {
                     insideBlock = false;
                 }
@@ -227,7 +280,6 @@ public static class HostsFile
                 continue;
             }
 
-            // 去掉块之前由我们补上的多余空行
             kept.Add(trimmed);
         }
 
@@ -238,6 +290,10 @@ public static class HostsFile
 
         return kept.Count == 0 ? string.Empty : string.Join(newline, kept) + newline;
     }
+
+    /// <summary>移除校园网托管块（保留旧入口）。</summary>
+    public static string RemoveManagedBlock(string content, string newline = "\r\n")
+        => RemoveBlock(content, HostsBlocks.Campus, newline);
 
     /// <summary>探测文件使用的换行风格，默认 CRLF（Windows hosts 文件的常规写法）。</summary>
     public static string DetectNewline(string content)

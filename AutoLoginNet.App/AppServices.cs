@@ -76,6 +76,8 @@ public sealed class AppServices
         UiSettings = new UiSettingsStore(Path.Combine(AppPaths.DataDirectory, "ui-settings.json"));
         UiSettings.Load();
 
+        SniFix = new SniFixService(Options, UiSettings, Log);
+
         Log.Info(
             $"应用启动 v{AppVersion.Value}，认证服务器 {Options.Auth.Host}:{Options.Auth.Port}",
             "应用");
@@ -120,6 +122,9 @@ public sealed class AppServices
     public IHostsFileService HostsFile { get; }
 
     public UiSettingsStore UiSettings { get; }
+
+    /// <summary>游戏平台 SNI 修复（按开关维护本机 TLS 分片代理）。</summary>
+    public SniFixService SniFix { get; }
 
     /// <summary>
     /// 开机自启路径的静默登录结果：true 成功、false 失败、null 表示本进程没有走过静默登录。

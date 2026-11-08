@@ -34,6 +34,9 @@ public sealed class UiSettings
     /// 名称比索引稳定：网卡重新插拔或驱动重装后索引会变，名称通常不变。
     /// </summary>
     public string NetworkAdapterName { get; set; } = string.Empty;
+
+    /// <summary>游戏平台 SNI 修复的分组开关。</summary>
+    public SniFixSettings SniFix { get; set; } = new();
 }
 
 /// <summary>界面偏好的读写。</summary>

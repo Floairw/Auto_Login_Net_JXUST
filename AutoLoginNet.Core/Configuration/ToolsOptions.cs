@@ -23,6 +23,9 @@ public sealed class ToolsOptions
     /// <summary>是否启用 hosts 域名解析注入功能。</summary>
     public bool EnableHostsFeature { get; set; } = true;
 
+    /// <summary>是否启用游戏平台 SNI 修复功能（hosts 注入 + 本机 TLS 分片代理）。</summary>
+    public bool EnableSniFixFeature { get; set; } = true;
+
     /// <summary>
     /// 注入到 hosts 的校园网域名映射。
     /// 保留这些静态解析可以避免「改了公共 DNS 之后校内站点解析不到」的问题。

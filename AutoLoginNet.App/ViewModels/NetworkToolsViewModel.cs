@@ -12,7 +12,7 @@ namespace AutoLoginNet.App.ViewModels;
 public sealed record AdapterChoice(string? Name, string Label);
 
 /// <summary>网络工具页视图模型：DNS 优选、网速测试与网络诊断。</summary>
-public sealed class NetworkToolsViewModel : ObservableObject
+public sealed partial class NetworkToolsViewModel : ObservableObject
 {
     /// <summary>等待用户在 UAC 窗口中确认时的提示。</summary>
     private const string ElevationPendingText = "已请求管理员授权，请在 UAC 窗口中确认…";
@@ -169,6 +169,7 @@ public sealed class NetworkToolsViewModel : ObservableObject
         finally
         {
             await RefreshHostsAsync();
+            await RefreshSniFixAsync();
         }
     }
 

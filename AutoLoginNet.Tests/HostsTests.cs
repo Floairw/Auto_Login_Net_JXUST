@@ -615,3 +615,68 @@ public sealed class DefaultHostsEntriesTests
             "同一映射不允许出现两条");
     }
 }
+
+/// <summary>
+/// 两个托管块（校园网 / 游戏平台 SNI 修复）共存时的行为。
+/// 关键点：写一个块不能碰另一个块，也不能碰用户手写条目。
+/// </summary>
+[TestClass]
+public sealed class HostsDualBlockTests
+{
+    private static readonly IReadOnlyList<HostsEntry> CampusEntries = new[]
+    {
+        new HostsEntry("10.16.17.37", "jw.jxust.edu.cn", "教务系统"),
+    };
+
+    private static readonly IReadOnlyList<HostsEntry> SniEntries = new[]
+    {
+        new HostsEntry("127.0.0.2", "win.uu.163.com", "UU 加速器 SNI 修复"),
+        new HostsEntry("127.0.0.2", "dns.qq.com", "腾讯 HTTPDNS SNI 修复"),
+    };
+
+    [TestMethod]
+    public void ApplySniFixBlock_KeepsCampusBlockAndUserContent()
+    {
+        string original = "127.0.0.1 localhost\r\n10.0.0.9 user.example.com # 用户自己的条目\r\n";
+        string withCampus = HostsFile.ApplyBlock(original, HostsBlocks.Campus, CampusEntries);
+
+        string withBoth = HostsFile.ApplyBlock(withCampus, HostsBlocks.SniFix, SniEntries);
+
+        Assert.IsTrue(HostsFile.ContainsBlock(withBoth, HostsBlocks.Campus), "校园网块不能被覆盖");
+        Assert.IsTrue(HostsFile.ContainsBlock(withBoth, HostsBlocks.SniFix), "SNI 修复块应已写入");
+        StringAssert.Contains(withBoth, "user.example.com", "用户手写条目不能被删除");
+        Assert.AreEqual(1, HostsFile.ExtractBlockEntries(withBoth, HostsBlocks.Campus).Count);
+        Assert.AreEqual(2, HostsFile.ExtractBlockEntries(withBoth, HostsBlocks.SniFix).Count);
+    }
+
+    [TestMethod]
+    public void RemoveSniFixBlock_KeepsCampusBlock()
+    {
+        string original = "127.0.0.1 localhost\r\n";
+        string withCampus = HostsFile.ApplyBlock(original, HostsBlocks.Campus, CampusEntries);
+        string withBoth = HostsFile.ApplyBlock(withCampus, HostsBlocks.SniFix, SniEntries);
+
+        string removed = HostsFile.RemoveBlock(withBoth, HostsBlocks.SniFix);
+
+        Assert.IsFalse(HostsFile.ContainsBlock(removed, HostsBlocks.SniFix), "SNI 修复块应已移除");
+        Assert.IsTrue(HostsFile.ContainsBlock(removed, HostsBlocks.Campus), "移除 SNI 修复块不能带走校园网块");
+        Assert.AreEqual(1, HostsFile.ExtractBlockEntries(removed, HostsBlocks.Campus).Count);
+    }
+
+    [TestMethod]
+    public void ApplySniFixBlock_IsIdempotentAndReplacesOldEntries()
+    {
+        string original = "127.0.0.1 localhost\r\n";
+        string first = HostsFile.ApplyBlock(original, HostsBlocks.SniFix, SniEntries);
+        string second = HostsFile.ApplyBlock(first, HostsBlocks.SniFix, SniEntries);
+
+        Assert.AreEqual(first, second, "重复写入相同规则不应改变文件内容");
+
+        var onlyWin = new[] { new HostsEntry("127.0.0.2", "win.uu.163.com", "UU 加速器 SNI 修复") };
+        string shrunk = HostsFile.ApplyBlock(second, HostsBlocks.SniFix, onlyWin);
+
+        Assert.AreEqual(1, HostsFile.ExtractBlockEntries(shrunk, HostsBlocks.SniFix).Count, "旧规则应被整体替换而不是叠加");
+        Assert.IsFalse(shrunk.Contains("dns.qq.com", StringComparison.Ordinal), "取消的分组域名必须从托管块中消失");
+    }
+}
+

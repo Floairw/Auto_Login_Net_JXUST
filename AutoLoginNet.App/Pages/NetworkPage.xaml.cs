@@ -1,5 +1,6 @@
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.ViewModels;
+using AutoLoginNet.SniFix;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -263,4 +264,76 @@ public sealed partial class NetworkPage : Page
             + "再通过「文件 → 打开」定位到：\n"
             + App.Services.HostsFile.FilePath);
     }
+
+    // ---------------- 游戏平台 SNI 修复 ----------------
+
+    /// <summary>
+    /// 抑制标记。<c>IsOn</c> 是 OneWay 绑定，视图模型回读设置后回写开关会再次触发 Toggled，
+    /// 没有这个标志就会形成「回写 → 事件 → 再操作」的回环。
+    /// </summary>
+    private bool _suppressSniFixToggle;
+
+    private async void SniUuRemote_Toggled(object sender, RoutedEventArgs e)
+        => await OnSniFixToggleAsync(sender, SniFixGroup.UuRemote);
+
+    private async void SniUuAccelerator_Toggled(object sender, RoutedEventArgs e)
+        => await OnSniFixToggleAsync(sender, SniFixGroup.UuAccelerator);
+
+    private async void SniTencentHttpDns_Toggled(object sender, RoutedEventArgs e)
+        => await OnSniFixToggleAsync(sender, SniFixGroup.TencentHttpDns);
+
+    /// <summary>
+    /// 某个分组开关被切换：交给视图模型改设置、启停代理并重写 hosts 托管块。
+    /// <para>
+    /// 首次开启会弹 UAC 写 hosts；界面先把忙碌态打开，避免用户在提权窗口弹着时又点别的按钮。
+    /// </para>
+    /// </summary>
+    private async Task OnSniFixToggleAsync(object sender, SniFixGroup group)
+    {
+        if (_suppressSniFixToggle || sender is not ToggleSwitch toggle)
+        {
+            return;
+        }
+
+        App.MainWindow?.SetBusy(true);
+        _suppressSniFixToggle = true;
+        try
+        {
+            await ViewModel.SetSniFixGroupAsync(group, toggle.IsOn);
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"设置 SNI 修复分组时出错：{ex}", "SNI修复");
+        }
+        finally
+        {
+            WriteSniFixToggles();
+            _suppressSniFixToggle = false;
+            App.MainWindow?.SetBusy(false);
+        }
+    }
+
+    private async void RefreshSniFix_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.RefreshSniFixAsync();
+        WriteSniFixToggles();
+    }
+
+    /// <summary>把三个开关回写为设置里的真实状态（提权被取消时尤其重要）。</summary>
+    private void WriteSniFixToggles()
+    {
+        _suppressSniFixToggle = true;
+        try
+        {
+            SniUuRemoteToggle.IsOn = ViewModel.SniFixUuRemote;
+            SniUuAcceleratorToggle.IsOn = ViewModel.SniFixUuAccelerator;
+            SniTencentHttpDnsToggle.IsOn = ViewModel.SniFixTencentHttpDns;
+        }
+        finally
+        {
+            _suppressSniFixToggle = false;
+        }
+    }
 }
+

@@ -1,0 +1,182 @@
+using AutoLoginNet.Configuration;
+using AutoLoginNet.Diagnostics;
+using AutoLoginNet.Hosts;
+using AutoLoginNet.SniFix;
+
+namespace AutoLoginNet.App.Infrastructure;
+
+/// <summary>
+/// 游戏平台 SNI 修复的本机服务：按开关维护 TLS 分片代理的生命周期。
+/// <para>
+/// 职责边界：只负责「按启用分组启动/重启/停止本机代理」与读取设置；
+/// hosts 托管块的写入需要管理员权限，由调用方走提权子命令完成。
+/// </para>
+/// <para>
+/// 代理跟随应用进程运行：进程退出代理即消失，不注册计划任务、不残留后台进程。
+/// </para>
+/// </summary>
+public sealed class SniFixService : IAsyncDisposable
+{
+    private readonly UiSettingsStore _settings;
+    private readonly ILogService _log;
+    private readonly bool _featureEnabled;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private SniFragmentProxy? _proxy;
+    private IReadOnlyList<SniFixGroup> _activeGroups = Array.Empty<SniFixGroup>();
+
+    public SniFixService(AppOptions options, UiSettingsStore settings, ILogService log)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _log = log ?? throw new ArgumentNullException(nameof(log));
+
+        _featureEnabled = options.Tools.EnableSniFixFeature;
+        _activeGroups = ReadEnabledGroups();
+    }
+
+    /// <summary>配置项是否允许使用该功能（关闭时界面整块隐藏）。</summary>
+    public bool FeatureEnabled => _featureEnabled;
+
+    /// <summary>代理当前是否在监听。</summary>
+    public bool IsRunning => _proxy?.IsRunning == true;
+
+    /// <summary>已经过代理并做了分片的连接数（用于界面展示）。</summary>
+    public long FragmentedConnections => _proxy?.FragmentedConnections ?? 0;
+
+    /// <summary>设置里的分组开关。</summary>
+    public SniFixSettings Settings => _settings.Current.SniFix;
+
+    /// <summary>当前启用的分组（保持界面固定顺序）。</summary>
+    public IReadOnlyList<SniFixGroup> EnabledGroups => ReadEnabledGroups();
+
+    /// <summary>当前 hosts 托管块应包含的映射规则。</summary>
+    public IReadOnlyList<HostsEntry> BuildEntries(IEnumerable<SniFixGroup> groups)
+        => SniFixTargets.BuildHostsEntries(groups);
+
+    /// <summary>启动时调用：有启用的分组就把代理拉起来；失败只记日志，不影响应用启动。</summary>
+    public void StartInBackground()
+    {
+        if (!_featureEnabled || EnabledGroups.Count == 0)
+        {
+            return;
+        }
+
+        _ = StartIfEnabledAsync();
+    }
+
+    /// <summary>按设置启动代理（失败只记日志）。</summary>
+    public async Task StartIfEnabledAsync()
+    {
+        try
+        {
+            await EnsureProxyAsync(EnabledGroups).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"SNI 修复代理启动失败：{ex.Message}", "SNI修复");
+        }
+    }
+
+    /// <summary>
+    /// 让代理按给定分组运行：分组集合不变且已在运行则什么都不做，
+    /// 否则先停旧的再按新目标启动。启动失败会向上抛，由界面提示用户。
+    /// </summary>
+    public async Task EnsureProxyAsync(IReadOnlyList<SniFixGroup> groups)
+    {
+        ArgumentNullException.ThrowIfNull(groups);
+
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_proxy is { IsRunning: true } && SameGroups(groups, _activeGroups))
+            {
+                return;
+            }
+
+            await StopProxyCoreAsync().ConfigureAwait(false);
+
+            _activeGroups = groups.ToArray();
+            if (_featureEnabled && groups.Count > 0)
+            {
+                IReadOnlyList<SniFixDomain> targets = SniFixTargets.GetDomains(groups);
+                if (targets.Count > 0)
+                {
+                    var proxy = new SniFragmentProxy(targets, _log);
+                    await proxy.StartAsync().ConfigureAwait(false);
+                    _proxy = proxy;
+                    _log.Info($"SNI 修复代理已启动（{groups.Count} 组，{targets.Count} 个域名）", "SNI修复");
+                }
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>停止代理（界面关闭全部分组或退出应用时调用）。</summary>
+    public async Task StopAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _activeGroups = Array.Empty<SniFixGroup>();
+            await StopProxyCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync().ConfigureAwait(false);
+        _gate.Dispose();
+    }
+
+    private async Task StopProxyCoreAsync()
+    {
+        SniFragmentProxy? proxy = _proxy;
+        _proxy = null;
+        if (proxy is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await proxy.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"停止 SNI 修复代理失败：{ex.Message}", "SNI修复");
+        }
+    }
+
+    private IReadOnlyList<SniFixGroup> ReadEnabledGroups()
+    {
+        SniFixSettings settings = _settings.Current.SniFix;
+        var groups = new List<SniFixGroup>();
+        if (settings.UuRemote)
+        {
+            groups.Add(SniFixGroup.UuRemote);
+        }
+
+        if (settings.UuAccelerator)
+        {
+            groups.Add(SniFixGroup.UuAccelerator);
+        }
+
+        if (settings.TencentHttpDns)
+        {
+            groups.Add(SniFixGroup.TencentHttpDns);
+        }
+
+        return groups;
+    }
+
+    private static bool SameGroups(IReadOnlyList<SniFixGroup> left, IReadOnlyList<SniFixGroup> right)
+        => left.Count == right.Count && left.Order().SequenceEqual(right.Order());
+}

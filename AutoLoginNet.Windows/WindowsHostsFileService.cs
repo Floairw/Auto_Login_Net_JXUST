@@ -9,7 +9,7 @@ namespace AutoLoginNet.Windows;
 /// Windows hosts 文件读写实现。
 /// <para>
 /// 安全约束（改坏 hosts 会影响整机域名解析，因此格外保守）：
-/// 1) 只维护带哨兵注释的托管区块，<b>绝不触碰用户手写的任何条目</b>；
+/// 1) 只维护带哨兵注释的托管区块，<b>绝不触碰用户手写的任何条目</b>，多个托管块互不影响；
 /// 2) 内容有变化时先把原文件备份到数据目录，文件名带时间戳；内容没变化既不写也不备份，与已有备份相同则复用旧备份；
 /// 3) 写入后读回校验，校验不过立刻用原内容回滚；
 /// 4) 保留原文件的换行风格与无 BOM 编码。
@@ -56,9 +56,20 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
     public IReadOnlyList<HostsEntry> DefaultEntries => _options.Tools.HostsEntries;
 
-    public async Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetStateAsync(
+    public HostsBlock CampusBlock => HostsBlocks.Campus;
+
+    public Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetStateAsync(
+        CancellationToken cancellationToken = default)
+        => GetBlockStateAsync(HostsBlocks.Campus, DefaultEntries, cancellationToken);
+
+    public async Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetBlockStateAsync(
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> expectedEntries,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(block);
+        ArgumentNullException.ThrowIfNull(expectedEntries);
+
         try
         {
             if (!File.Exists(FilePath))
@@ -69,16 +80,16 @@ public sealed class WindowsHostsFileService : IHostsFileService
             string content = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
             List<HostsEntry> entries = HostsFile.ParseEntries(content);
 
-            if (!HostsFile.HasManagedBlock(content))
+            if (!HostsFile.ContainsBlock(content, block))
             {
                 return (HostsState.NotApplied, entries);
             }
 
             // 对比托管块内的规则是否与当前配置一致
-            List<HostsEntry> managed = ExtractManagedEntries(content);
-            bool inSync = managed.Count == DefaultEntries.Count
+            List<HostsEntry> managed = HostsFile.ExtractBlockEntries(content, block);
+            bool inSync = managed.Count == expectedEntries.Count
                 && managed.Select(e => (e.IpAddress, e.HostName))
-                    .SequenceEqual(DefaultEntries.Select(e => (e.IpAddress, e.HostName)));
+                    .SequenceEqual(expectedEntries.Select(e => (e.IpAddress, e.HostName)));
 
             return (inSync ? HostsState.Applied : HostsState.Outdated, entries);
         }
@@ -89,9 +100,16 @@ public sealed class WindowsHostsFileService : IHostsFileService
         }
     }
 
-    public async Task<HostsStatusInfo> GetStatusInfoAsync(CancellationToken cancellationToken = default)
+    public Task<HostsStatusInfo> GetStatusInfoAsync(CancellationToken cancellationToken = default)
+        => GetBlockStatusInfoAsync(HostsBlocks.Campus, DefaultEntries, cancellationToken);
+
+    public async Task<HostsStatusInfo> GetBlockStatusInfoAsync(
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> expectedEntries,
+        CancellationToken cancellationToken = default)
     {
-        (HostsState state, IReadOnlyList<HostsEntry> entries) = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+        (HostsState state, IReadOnlyList<HostsEntry> entries) =
+            await GetBlockStateAsync(block, expectedEntries, cancellationToken).ConfigureAwait(false);
 
         int alreadyMapped = 0;
         try
@@ -99,7 +117,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
             if (File.Exists(FilePath))
             {
                 string content = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
-                alreadyMapped = HostsFile.CountExistingMappings(content, DefaultEntries);
+                alreadyMapped = HostsFile.CountExistingMappings(content, expectedEntries);
             }
         }
         catch
@@ -110,29 +128,47 @@ public sealed class WindowsHostsFileService : IHostsFileService
         return new HostsStatusInfo(state, entries.Count, alreadyMapped);
     }
 
-    public async Task<HostsApplyResult> ApplyAsync(CancellationToken cancellationToken = default)
+    public Task<HostsApplyResult> ApplyAsync(CancellationToken cancellationToken = default)
+        => ApplyBlockAsync(HostsBlocks.Campus, DefaultEntries, cancellationToken);
+
+    public Task<HostsApplyResult> RestoreAsync(CancellationToken cancellationToken = default)
+        => RemoveBlockAsync(HostsBlocks.Campus, cancellationToken);
+
+    public Task<HostsApplyResult> ApplyBlockAsync(
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> entries,
+        CancellationToken cancellationToken = default)
     {
-        return await WriteAsync(
-            transform: original => HostsFile.ApplyManagedBlock(original, DefaultEntries),
+        return WriteAsync(
+            original => HostsFile.ApplyBlock(original, block, entries),
             action: "写入",
-            successMessage: $"已写入 {DefaultEntries.Count} 条校园网域名解析规则",
-            cancellationToken).ConfigureAwait(false);
+            successMessage: $"已写入 {entries.Count} 条{DescribeBlock(block)}规则",
+            block,
+            entries,
+            cancellationToken);
     }
 
-    public async Task<HostsApplyResult> RestoreAsync(CancellationToken cancellationToken = default)
+    public Task<HostsApplyResult> RemoveBlockAsync(HostsBlock block, CancellationToken cancellationToken = default)
     {
-        return await WriteAsync(
-            // 用 lambda 包一层：RemoveManagedBlock 带可选参数，方法组无法直接转成 Func<string,string>
-            transform: original => HostsFile.RemoveManagedBlock(original),
+        return WriteAsync(
+            // 用 lambda 包一层：RemoveBlock 带可选参数，方法组无法直接转成 Func<string,string>
+            original => HostsFile.RemoveBlock(original, block),
             action: "移除",
-            successMessage: "已移除程序写入的域名解析规则，其余内容保持不变",
-            cancellationToken).ConfigureAwait(false);
+            successMessage: $"已移除程序写入的{DescribeBlock(block)}规则，其余内容保持不变",
+            block,
+            Array.Empty<HostsEntry>(),
+            cancellationToken);
     }
+
+    private static string DescribeBlock(HostsBlock block)
+        => block == HostsBlocks.SniFix ? "游戏平台 SNI 修复" : "校园网域名解析";
 
     private async Task<HostsApplyResult> WriteAsync(
         Func<string, string> transform,
         string action,
         string successMessage,
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> expectedEntries,
         CancellationToken cancellationToken)
     {
         string step = "读取 hosts 文件";
@@ -151,7 +187,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
             if (string.Equals(updated, original, StringComparison.Ordinal))
             {
                 _log.Info($"{action} hosts 托管块：内容没有变化，跳过写入与备份", "HOSTS");
-                (HostsState current, _) = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+                (HostsState current, _) = await GetBlockStateAsync(block, expectedEntries, cancellationToken).ConfigureAwait(false);
                 return new HostsApplyResult(true, current, "hosts 内容没有变化，未重复写入，也没有新增备份");
             }
 
@@ -175,7 +211,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
             _log.Info($"{action} hosts 托管块成功（{FilePath}，备份：{backupPath}）", "HOSTS");
             CleanupStrayTempFile();
 
-            (HostsState state, _) = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+            (HostsState state, _) = await GetBlockStateAsync(block, expectedEntries, cancellationToken).ConfigureAwait(false);
             return new HostsApplyResult(true, state, successMessage, backupPath);
         }
         catch (Exception ex)
@@ -312,41 +348,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
         return null;
     }
 
-    /// <summary>取出托管块内的映射规则。</summary>
+    /// <summary>取出校园网托管块内的映射规则（兼容旧调用）。</summary>
     internal static List<HostsEntry> ExtractManagedEntries(string content)
-    {
-        var entries = new List<HostsEntry>();
-        if (string.IsNullOrEmpty(content))
-        {
-            return entries;
-        }
-
-        bool insideBlock = false;
-        foreach (string line in content.Split('\n'))
-        {
-            string trimmed = line.Trim();
-
-            if (trimmed == HostsFile.BeginMarker)
-            {
-                insideBlock = true;
-                continue;
-            }
-
-            if (trimmed == HostsFile.EndMarker)
-            {
-                break;
-            }
-
-            if (insideBlock)
-            {
-                HostsEntry? entry = HostsEntry.Parse(trimmed);
-                if (entry is not null)
-                {
-                    entries.Add(entry);
-                }
-            }
-        }
-
-        return entries;
-    }
+        => HostsFile.ExtractBlockEntries(content, HostsBlocks.Campus);
 }

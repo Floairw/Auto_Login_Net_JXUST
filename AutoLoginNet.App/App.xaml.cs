@@ -19,8 +19,11 @@ public partial class App : Application
 
     public App()
     {
+        AppDiagnostics.Trace("App ctor 进入");
         InitializeComponent();
+        AppDiagnostics.Trace("InitializeComponent 完成");
         UnhandledException += OnUnhandledException;
+        AppDiagnostics.HookGlobal();
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -61,11 +64,27 @@ public partial class App : Application
         }
 
         // 正常启动：构造服务并显示主窗口
-        Services = new AppServices();
-        StartDataCleanup();
-        MainWindow = new MainWindow();
-        MainWindow.Activate();
-        FlushPendingForegroundRequest();
+        try
+        {
+            AppDiagnostics.Trace("开始构造 AppServices");
+            Services = new AppServices();
+            AppDiagnostics.Trace("AppServices 构造完成");
+            StartDataCleanup();
+            AppDiagnostics.Trace("开始启动 SNI 代理");
+            Services.SniFix.StartInBackground();
+            AppDiagnostics.Trace("开始构造 MainWindow");
+            MainWindow = new MainWindow();
+            AppDiagnostics.Trace("MainWindow 构造完成");
+            MainWindow.Activate();
+            AppDiagnostics.Trace("MainWindow 已激活");
+            FlushPendingForegroundRequest();
+            AppDiagnostics.Trace("启动流程完成");
+        }
+        catch (Exception ex)
+        {
+            AppDiagnostics.Trace("启动异常：" + ex);
+            throw;
+        }
     }
 
     /// <summary>
@@ -122,6 +141,7 @@ public partial class App : Application
     {
         Services = new AppServices();
         StartDataCleanup();
+        Services.SniFix.StartInBackground();
 
         int exitCode;
         try
@@ -174,6 +194,7 @@ public partial class App : Application
     {
         try
         {
+            AppDiagnostics.Trace("UI 未处理异常：" + e.Exception);
             Services?.Log.Error($"未处理异常：{e.Exception}", "应用");
         }
         catch
