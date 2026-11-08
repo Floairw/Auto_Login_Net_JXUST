@@ -12,7 +12,7 @@ namespace AutoLoginNet.App.ViewModels;
 public sealed record AdapterChoice(string? Name, string Label);
 
 /// <summary>网络工具页视图模型：DNS 优选、网速测试与网络诊断。</summary>
-public sealed class NetworkToolsViewModel : ObservableObject
+public sealed partial class NetworkToolsViewModel : ObservableObject
 {
     /// <summary>等待用户在 UAC 窗口中确认时的提示。</summary>
     private const string ElevationPendingText = "已请求管理员授权，请在 UAC 窗口中确认…";
@@ -166,9 +166,23 @@ public sealed class NetworkToolsViewModel : ObservableObject
             _services.Log.Error($"初始化网络工具页失败：{ex.Message}", "网络工具");
             AdapterText = "网卡解析失败";
         }
-        finally
+        // hosts 与 SNI 状态分开兜底：任一查询失败都不该让整页加载变成崩溃
+        try
         {
             await RefreshHostsAsync();
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error($"刷新 hosts 状态失败：{ex}", "网络工具");
+        }
+
+        try
+        {
+            await RefreshSniFixAsync();
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error($"刷新 SNI 修复状态失败：{ex}", "网络工具");
         }
     }
 

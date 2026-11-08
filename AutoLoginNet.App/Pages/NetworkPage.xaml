@@ -23,6 +23,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,20">
@@ -303,8 +304,139 @@
                         Style="{StaticResource CaptionTextStyle}" />
                 </StackPanel>
             </Border>
+            <!--
+                游戏平台 SNI 修复。
+                阻断发生在 TLS 握手的 SNI 字段上，换 DNS 没有用：这里把域名在 hosts 里
+                指向本机回环地址，由本机代理把 ClientHello 从域名正中间切成两条 TLS Record
+                再转发，中间设备无法按完整 SNI 匹配；不换证书、不做中间人。
+                卡片是否出现由配置项 Tools:EnableSniFixFeature 决定（默认 true）。
+            -->
+            <Border
+                Grid.Row="3"
+                Style="{StaticResource AppCardStyle}"
+                Margin="0,0,0,16"
+                Visibility="{x:Bind ViewModel.SniFixFeatureEnabled, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                <StackPanel Spacing="14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <TextBlock Text="游戏平台 SNI 修复" Style="{StaticResource SectionTitleTextStyle}" />
+                            <TextBlock
+                                Text="UU 远程、UU 加速器、腾讯 HTTPDNS 的连接被按 SNI 阻断时，由本机分片代理转发握手，恢复连接。不换证书、不做中间人，其它网站不受影响。"
+                                Style="{StaticResource CaptionTextStyle}" />
+                        </StackPanel>
+
+                        <TextBlock
+                            Grid.Column="1"
+                            Text="{x:Bind ViewModel.SniFixStateText, Mode=OneWay}"
+                            Style="{StaticResource CaptionTextStyle}"
+                            VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="12" RowSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2">
+                            <TextBlock Text="UU 远程" />
+                            <TextBlock
+                                Text="连接、信令与中继接口，共 9 个域名"
+                                Style="{StaticResource CaptionTextStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            Grid.Row="0"
+                            Grid.Column="1"
+                            x:Name="SniUuRemoteToggle"
+                            OnContent="已开启"
+                            OffContent="已关闭"
+                            IsOn="{x:Bind ViewModel.SniFixUuRemote, Mode=OneWay}"
+                            Toggled="SniUuRemote_Toggled" />
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Spacing="2">
+                            <TextBlock Text="UU 加速器" />
+                            <TextBlock
+                                Text="登录与日志接口，共 3 个域名"
+                                Style="{StaticResource CaptionTextStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            Grid.Row="1"
+                            Grid.Column="1"
+                            x:Name="SniUuAcceleratorToggle"
+                            OnContent="已开启"
+                            OffContent="已关闭"
+                            IsOn="{x:Bind ViewModel.SniFixUuAccelerator, Mode=OneWay}"
+                            Toggled="SniUuAccelerator_Toggled" />
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Spacing="2">
+                            <TextBlock Text="腾讯 HTTPDNS" />
+                            <TextBlock
+                                Text="QQ、微信等应用的域名解析接口，共 5 个域名"
+                                Style="{StaticResource CaptionTextStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            Grid.Row="2"
+                            Grid.Column="1"
+                            x:Name="SniTencentHttpDnsToggle"
+                            OnContent="已开启"
+                            OffContent="已关闭"
+                            IsOn="{x:Bind ViewModel.SniFixTencentHttpDns, Mode=OneWay}"
+                            Toggled="SniTencentHttpDns_Toggled" />
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.SniFixEntries, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="hosts:HostsEntry">
+                                <Grid ColumnSpacing="12" Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="240" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="{x:Bind IpAddress}"
+                                        FontFamily="Consolas"
+                                        FontSize="12"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Text="{x:Bind DisplayText}"
+                                        FontSize="12"
+                                        TextTrimming="CharacterEllipsis"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <InfoBar
+                        IsOpen="True"
+                        IsClosable="False"
+                        Severity="Informational"
+                        Message="{x:Bind ViewModel.SniFixStatus, Mode=OneWay}" />
+
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Content="刷新状态" Click="RefreshSniFix_Click" />
+                        <Button Content="修改 hosts 文件" Click="EditHosts_Click" />
+                    </StackPanel>
+
+                    <TextBlock
+                        Text="开启后需要管理员权限写入 hosts（程序维护独立的带标记区块，不改动校园网区块与手写条目，写入前自动备份）。分片代理跟随本程序运行，不注册计划任务；因此需要修复时请保持本程序运行——退出后这些域名暂时不可用，重新打开程序即恢复。"
+                        Style="{StaticResource CaptionTextStyle}" />
+                </StackPanel>
+            </Border>
             <!-- 诊断与测速 -->
-            <Grid Grid.Row="3" ColumnSpacing="16">
+            <Grid Grid.Row="4" ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.2*" />
                     <ColumnDefinition Width="*" />

@@ -1,6 +1,7 @@
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
+using AutoLoginNet.SniFix;
 using AutoLoginNet.Windows;
 
 namespace AutoLoginNet.App;
@@ -22,6 +23,12 @@ public static class ElevatedCommands
     /// <summary>界面上选定的上网网卡名称；缺省时按默认路由自动解析。</summary>
     public const string AdapterNameOption = "--adapter-name";
     public const string HostsAction = "--hosts";
+
+    /// <summary>游戏平台 SNI 修复的 hosts 托管块操作；值为 apply 或 restore。</summary>
+    public const string SniFixHostsAction = "--sni-fix-hosts";
+
+    /// <summary>SNI 修复启用的分组，逗号分隔的键名（uu-remote、uu-accelerator、tencent-httpdns）。</summary>
+    public const string SniFixGroupsOption = "--sni-groups";
 
     /// <summary>「设为系统首选网卡 / 恢复系统自动跃点」子命令；值为 apply 或 restore。</summary>
     public const string AdapterPriorityAction = "--adapter-priority";
@@ -61,6 +68,11 @@ public static class ElevatedCommands
             return RunHostsAsync(args).GetAwaiter().GetResult();
         }
 
+        if (args.Contains(SniFixHostsAction, StringComparer.OrdinalIgnoreCase))
+        {
+            return RunSniFixHostsAsync(args).GetAwaiter().GetResult();
+        }
+
         if (args.Contains(AdapterPriorityAction, StringComparer.OrdinalIgnoreCase))
         {
             return RunAdapterPriorityAsync(args).GetAwaiter().GetResult();
@@ -83,6 +95,42 @@ public static class ElevatedCommands
         HostsApplyResult result = string.Equals(action, "restore", StringComparison.OrdinalIgnoreCase)
             ? await hosts.RestoreAsync().ConfigureAwait(false)
             : await hosts.ApplyAsync().ConfigureAwait(false);
+
+        WriteHostsResult(resultPath, result, action);
+        return result.Success ? SuccessExitCode : FailureExitCode;
+    }
+
+    /// <summary>
+    /// 写入或移除「游戏平台 SNI 修复」托管块。
+    /// <para>
+    /// 与校园网 hosts 操作共用结果文件格式：界面只需要知道成功、消息与备份路径，
+    /// 不必为另一个托管块再造一种结果类型（也就不会改动 JSON 源生成上下文）。
+    /// </para>
+    /// </summary>
+    private static async Task<int> RunSniFixHostsAsync(string[] args)
+    {
+        string action = StartupRouter.ReadOptionValue(args, SniFixHostsAction) ?? "apply";
+        string? resultPath = StartupRouter.ReadOptionValue(args, HostsResultFile.ResultPathArgument);
+        string? overridePath = StartupRouter.ReadOptionValue(args, HostsFilePath);
+        IReadOnlyList<SniFixGroup> groups = SniFixTargets.ParseGroups(
+            StartupRouter.ReadOptionValue(args, SniFixGroupsOption));
+
+        var services = new AppServices();
+        IHostsFileService hosts = string.IsNullOrWhiteSpace(overridePath)
+            ? services.HostsFile
+            : new WindowsHostsFileService(services.Options, services.Log, overridePath);
+
+        bool restore = string.Equals(action, "restore", StringComparison.OrdinalIgnoreCase);
+        HostsApplyResult result;
+        if (restore || groups.Count == 0)
+        {
+            result = await hosts.RemoveBlockAsync(HostsBlocks.SniFix).ConfigureAwait(false);
+        }
+        else
+        {
+            IReadOnlyList<HostsEntry> entries = SniFixTargets.BuildHostsEntries(groups);
+            result = await hosts.ApplyBlockAsync(HostsBlocks.SniFix, entries).ConfigureAwait(false);
+        }
 
         WriteHostsResult(resultPath, result, action);
         return result.Success ? SuccessExitCode : FailureExitCode;

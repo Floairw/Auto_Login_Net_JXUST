@@ -1,0 +1,554 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using AutoLoginNet.Diagnostics;
+using AutoLoginNet.SniFix;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AutoLoginNet.Tests;
+
+/// <summary>
+/// SNI 修复核心层的测试：ClientHello 解析、TLS Record 分片、域名表与 hosts 生成、代理启停。
+/// 全部用例使用合成的字节流，不依赖真实网络与真实证书。
+/// </summary>
+[TestClass]
+public sealed class SniFixTests
+{
+    /// <summary>测试用固定 A 记录解析器：返回回环地址，避免真实 DNS 查询。</summary>
+    private sealed class FixedDnsResolver : IDnsAResolver
+    {
+        public Task<IPAddress?> ResolveAsync(string host, CancellationToken cancellationToken = default)
+            => Task.FromResult<IPAddress?>(IPAddress.Loopback);
+    }
+
+    /// <summary>合成一条带（或不带）SNI 的 ClientHello TLS record。</summary>
+    /// <param name="hostName">SNI 域名；传 null 表示扩展块里没有 server_name。</param>
+    /// <param name="extraExtensionPayloadLength">server_name 之前再塞一个扩展，负载长度给定，用来验证跳过其它扩展。</param>
+    /// <param name="nameOffsetInRecord">域名在整条 record 中的字节偏移（含 5 字节 record 头）。</param>
+    private static byte[] BuildClientHello(string? hostName, int extraExtensionPayloadLength, out int nameOffsetInRecord)
+    {
+        var handshake = new List<byte>
+        {
+            0x01, 0x00, 0x00, 0x00, // handshake 类型与占位长度
+            0x03, 0x03,             // version TLS 1.2
+        };
+
+        // 32 字节 random，故意填充有规律的内容
+        for (int i = 0; i < 32; i++)
+        {
+            handshake.Add((byte)(0xA0 + (i % 16)));
+        }
+
+        handshake.Add(0x00);                         // session_id 长度 0
+        handshake.Add(0x00); handshake.Add(0x02);    // cipher_suites 长度 2
+        handshake.Add(0x13); handshake.Add(0x01);    // TLS_AES_128_GCM_SHA256
+        handshake.Add(0x01); handshake.Add(0x00);    // compression_methods：长度 1，null
+
+        var extensions = new List<byte>();
+        if (extraExtensionPayloadLength > 0)
+        {
+            extensions.Add(0x00); extensions.Add(0x0A); // 扩展类型 0x000A（supported_groups）
+            extensions.Add((byte)(extraExtensionPayloadLength >> 8));
+            extensions.Add((byte)(extraExtensionPayloadLength & 0xFF));
+            for (int i = 0; i < extraExtensionPayloadLength; i++)
+            {
+                extensions.Add(0x42);
+            }
+        }
+
+        int handshakeNameOffset = -1;
+        if (hostName is not null)
+        {
+            byte[] nameBytes = Encoding.ASCII.GetBytes(hostName);
+            int listLength = 1 + 2 + nameBytes.Length;
+            int extensionLength = 2 + listLength;
+
+            extensions.Add(0x00); extensions.Add(0x00); // 扩展类型 0x0000（server_name）
+            extensions.Add((byte)(extensionLength >> 8));
+            extensions.Add((byte)(extensionLength & 0xFF));
+            extensions.Add((byte)(listLength >> 8));
+            extensions.Add((byte)(listLength & 0xFF));
+            extensions.Add(0x00); // name_type = host_name
+            extensions.Add((byte)(nameBytes.Length >> 8));
+            extensions.Add((byte)(nameBytes.Length & 0xFF));
+
+            // 扩展块前面还要写 2 字节总长度，偏移必须把它算进去
+            handshakeNameOffset = handshake.Count + 2 + extensions.Count;
+            extensions.AddRange(nameBytes);
+        }
+
+        // 扩展块总长度
+        handshake.Add((byte)(extensions.Count >> 8));
+        handshake.Add((byte)(extensions.Count & 0xFF));
+        handshake.AddRange(extensions);
+
+        // 回填 handshake 体长度（不含 4 字节 handshake 头）
+        int bodyLength = handshake.Count - 4;
+        handshake[1] = (byte)(bodyLength >> 16);
+        handshake[2] = (byte)(bodyLength >> 8);
+        handshake[3] = (byte)(bodyLength & 0xFF);
+
+        byte[] record = new byte[5 + handshake.Count];
+        record[0] = 0x16; // handshake
+        record[1] = 0x03; // 版本沿用 record 版本
+        record[2] = 0x01;
+        record[3] = (byte)(handshake.Count >> 8);
+        record[4] = (byte)(handshake.Count & 0xFF);
+        handshake.CopyTo(record, 5);
+
+        nameOffsetInRecord = handshakeNameOffset < 0 ? -1 : 5 + handshakeNameOffset;
+        return record;
+    }
+
+    /// <summary>读取一条 record 的载荷长度。</summary>
+    private static int PayloadLength(byte[] record, int offset = 0)
+        => (record[offset + 3] << 8) | record[offset + 4];
+
+    /// <summary>轮询等待条件成立，超时后断言失败。</summary>
+    private static async Task WaitUntilAsync(Func<bool> condition, string message, int timeoutMs = 3000)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(20);
+        }
+
+        Assert.Fail(message);
+    }
+
+    [TestMethod]
+    public void TryParse_WithServerName_ReturnsHostAndOffset()
+    {
+        const string host = "www.example.com";
+        byte[] record = BuildClientHello(host, 0, out int nameOffsetInRecord);
+
+        SniInfo? info = ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength));
+
+        Assert.IsNotNull(info);
+        Assert.AreEqual(host, info.HostName);
+        Assert.AreEqual(Encoding.ASCII.GetByteCount(host), info.NameLength);
+
+        // SniInfo 的偏移不含 record 头（5）与 handshake 头（4）
+        Assert.AreEqual(nameOffsetInRecord - TlsRecordFragmenter.RecordHeaderLength - 4, info.NameOffsetInHandshake);
+    }
+
+    [TestMethod]
+    public void TryParse_KeepsHostNameCase()
+    {
+        byte[] record = BuildClientHello("API.NRD.NIE.163.COM", 0, out _);
+
+        SniInfo? info = ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength));
+
+        Assert.IsNotNull(info);
+        Assert.AreEqual("API.NRD.NIE.163.COM", info.HostName);
+    }
+
+    [TestMethod]
+    public void TryParse_SkipsOtherExtensionsBeforeServerName()
+    {
+        byte[] record = BuildClientHello("win.uu.163.com", 7, out int nameOffsetInRecord);
+
+        SniInfo? info = ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength));
+
+        Assert.IsNotNull(info);
+        Assert.AreEqual("win.uu.163.com", info.HostName);
+        Assert.AreEqual(nameOffsetInRecord - TlsRecordFragmenter.RecordHeaderLength - 4, info.NameOffsetInHandshake);
+    }
+
+    [TestMethod]
+    public void TryParse_WithoutServerName_ReturnsNull()
+    {
+        byte[] record = BuildClientHello(null, 5, out _);
+
+        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
+    }
+
+    [TestMethod]
+    public void TryParse_TruncatedRecord_ReturnsNull()
+    {
+        byte[] record = BuildClientHello("www.example.com", 0, out _);
+        byte[] truncated = record[..^3];
+
+        Assert.IsNull(ClientHelloSni.TryParse(truncated.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
+    }
+
+    [TestMethod]
+    public void TryParse_NotClientHello_ReturnsNull()
+    {
+        byte[] record = BuildClientHello("www.example.com", 0, out _);
+        record[TlsRecordFragmenter.RecordHeaderLength] = 0x02; // handshake 类型改成 ServerHello
+
+        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
+    }
+
+    [TestMethod]
+    public void TryParse_IllegalHostNameCharacters_ReturnsNull()
+    {
+        byte[] record = BuildClientHello("bad_host!.example.com", 0, out _);
+
+        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
+    }
+
+    [TestMethod]
+    public void TryParse_ExtensionLengthBeyondBlock_ReturnsNull()
+    {
+        byte[] record = BuildClientHello("www.example.com", 0, out int nameOffsetInRecord);
+
+        // server_name 扩展体的长度字段在域名前面：extType(2) + extLen(2) + listLen(2) + nameType(1) + nameLen(2)
+        int extensionLengthOffset = nameOffsetInRecord - 7;
+        record[extensionLengthOffset] = 0x7F;
+        record[extensionLengthOffset + 1] = 0xFF;
+
+        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
+    }
+
+    [TestMethod]
+    public void TryFragment_ProducesTwoHandshakeRecordsThatReassemble()
+    {
+        byte[] record = BuildClientHello("www.example.com", 0, out int nameOffsetInRecord);
+        ReadOnlySpan<byte> originalPayload = record.AsSpan(TlsRecordFragmenter.RecordHeaderLength);
+
+        byte[]? fragmented = TlsRecordFragmenter.TryFragment(record);
+
+        Assert.IsNotNull(fragmented);
+        Assert.IsTrue(fragmented.Length > TlsRecordFragmenter.RecordHeaderLength * 2);
+
+        // 两条 record 都是 handshake 类型，版本沿用原 record
+        Assert.AreEqual(0x16, fragmented[0]);
+        Assert.AreEqual(0x03, fragmented[1]);
+        Assert.AreEqual(0x01, fragmented[2]);
+
+        int firstLength = PayloadLength(fragmented);
+        int secondStart = TlsRecordFragmenter.RecordHeaderLength + firstLength;
+        Assert.IsTrue(secondStart + TlsRecordFragmenter.RecordHeaderLength <= fragmented.Length);
+        Assert.AreEqual(0x16, fragmented[secondStart]);
+        Assert.AreEqual(0x03, fragmented[secondStart + 1]);
+        Assert.AreEqual(0x01, fragmented[secondStart + 2]);
+
+        int secondLength = PayloadLength(fragmented, secondStart);
+        Assert.AreEqual(fragmented.Length, secondStart + TlsRecordFragmenter.RecordHeaderLength + secondLength);
+        Assert.AreEqual(originalPayload.Length, firstLength + secondLength);
+
+        // 拼回原载荷，内容必须逐字节一致
+        byte[] combined = new byte[firstLength + secondLength];
+        fragmented.AsSpan(TlsRecordFragmenter.RecordHeaderLength, firstLength).CopyTo(combined);
+        fragmented.AsSpan(secondStart + TlsRecordFragmenter.RecordHeaderLength, secondLength)
+            .CopyTo(combined.AsSpan(firstLength));
+        CollectionAssert.AreEqual(originalPayload.ToArray(), combined);
+    }
+
+    [TestMethod]
+    public void TryFragment_SplitsInsideHostName()
+    {
+        const string host = "www.example.com";
+        byte[] record = BuildClientHello(host, 0, out int nameOffsetInRecord);
+        int nameLength = Encoding.ASCII.GetByteCount(host);
+        int nameOffsetInPayload = nameOffsetInRecord - TlsRecordFragmenter.RecordHeaderLength;
+
+        byte[]? fragmented = TlsRecordFragmenter.TryFragment(record);
+
+        Assert.IsNotNull(fragmented);
+        int split = PayloadLength(fragmented);
+        Assert.AreEqual(nameOffsetInPayload + nameLength / 2, split);
+        Assert.IsTrue(split > nameOffsetInPayload, "切点必须在域名中间");
+        Assert.IsTrue(split < nameOffsetInPayload + nameLength, "切点必须落在域名内部");
+    }
+
+    [TestMethod]
+    public void TryFragment_WithoutServerName_ReturnsNull()
+    {
+        byte[] record = BuildClientHello(null, 3, out _);
+
+        Assert.IsNull(TlsRecordFragmenter.TryFragment(record));
+    }
+
+    [TestMethod]
+    public void TryFragment_NotTlsHandshake_ReturnsNull()
+    {
+        byte[] record = BuildClientHello("www.example.com", 0, out _);
+        record[0] = 0x17; // application_data
+
+        Assert.IsNull(TlsRecordFragmenter.TryFragment(record));
+    }
+
+    [TestMethod]
+    public void TryFragment_ShortHostName_ReturnsNull()
+    {
+        // 域名只有 3 字节，从中间切开没有意义
+        byte[] record = BuildClientHello("abc", 0, out _);
+
+        Assert.IsNull(TlsRecordFragmenter.TryFragment(record));
+    }
+
+    [TestMethod]
+    public void TryFragment_TruncatedRecord_ReturnsNull()
+    {
+        byte[] record = BuildClientHello("www.example.com", 0, out _);
+        byte[] truncated = record[..^4];
+
+        Assert.IsNull(TlsRecordFragmenter.TryFragment(truncated));
+    }
+
+    [TestMethod]
+    public void ParseGroups_ReturnsKnownGroupsAndIgnoresUnknownAndDuplicates()
+    {
+        IReadOnlyList<SniFixGroup> groups = SniFixTargets.ParseGroups(" uu-remote, TENCENT-httpdns ,unknown,uu-remote, uu-accelerator ");
+
+        CollectionAssert.AreEqual(
+            new[] { SniFixGroup.UuRemote, SniFixGroup.TencentHttpDns, SniFixGroup.UuAccelerator },
+            groups.ToArray());
+    }
+
+    [TestMethod]
+    public void ParseGroups_EmptyValue_ReturnsEmpty()
+    {
+        Assert.AreEqual(0, SniFixTargets.ParseGroups(null).Count);
+        Assert.AreEqual(0, SniFixTargets.ParseGroups(string.Empty).Count);
+        Assert.AreEqual(0, SniFixTargets.ParseGroups(" , ").Count);
+    }
+
+    [TestMethod]
+    public void BuildHostsEntries_AllGroups_RedirectsEveryDomainToLoopback()
+    {
+        IReadOnlyList<AutoLoginNet.Hosts.HostsEntry> entries = SniFixTargets.BuildHostsEntries(SniFixTargets.AllGroups);
+
+        Assert.AreEqual(17, entries.Count);
+        Assert.IsTrue(entries.All(e => e.IpAddress == SniFixTargets.ListenAddress));
+        Assert.IsTrue(entries.All(e => e.Comment.Contains("SNI 修复", StringComparison.Ordinal)));
+        Assert.IsTrue(entries.Any(e => e.HostName == "api.nrd.nie.163.com"));
+        Assert.IsTrue(entries.Any(e => e.HostName == "dns.qq.com"));
+        Assert.IsTrue(entries.Any(e => e.HostName == "win.uu.163.com"));
+    }
+
+    [TestMethod]
+    public void BuildHostsEntries_NoGroups_ReturnsEmpty()
+    {
+        Assert.AreEqual(0, SniFixTargets.BuildHostsEntries(Array.Empty<SniFixGroup>()).Count);
+    }
+
+    [TestMethod]
+    public async Task Proxy_StartAndStop_BindsLoopbackAndReportsPort()
+    {
+        var log = new RecordingLogService();
+        var proxy = new SniFragmentProxy(
+            SniFixTargets.GetDomains(SniFixGroup.UuRemote),
+            log,
+            SniFixTargets.ListenAddress,
+            0,
+            new FixedDnsResolver());
+
+        try
+        {
+            await proxy.StartAsync();
+
+            Assert.IsTrue(proxy.IsRunning);
+            Assert.IsTrue(proxy.BoundPort > 0);
+
+            await proxy.StopAsync();
+
+            Assert.IsFalse(proxy.IsRunning);
+            Assert.IsTrue(log.Contains("已启动", LogLevel.Info));
+        }
+        finally
+        {
+            await proxy.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task Proxy_StartAsync_IsIdempotent()
+    {
+        var log = new RecordingLogService();
+        var proxy = new SniFragmentProxy(
+            SniFixTargets.GetDomains(SniFixGroup.TencentHttpDns),
+            log,
+            SniFixTargets.ListenAddress,
+            0,
+            new FixedDnsResolver());
+
+        try
+        {
+            await proxy.StartAsync();
+            int boundPort = proxy.BoundPort;
+
+            await proxy.StartAsync();
+
+            Assert.AreEqual(boundPort, proxy.BoundPort);
+            Assert.IsTrue(proxy.IsRunning);
+        }
+        finally
+        {
+            await proxy.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task Proxy_NonTlsClient_CountsAsFailedConnection()
+    {
+        var log = new RecordingLogService();
+        var proxy = new SniFragmentProxy(
+            SniFixTargets.GetDomains(SniFixGroup.UuRemote),
+            log,
+            SniFixTargets.ListenAddress,
+            0,
+            new FixedDnsResolver());
+
+        try
+        {
+            await proxy.StartAsync();
+
+            using (var client = new TcpClient())
+            {
+                await client.ConnectAsync(IPAddress.Parse(SniFixTargets.ListenAddress), proxy.BoundPort);
+                NetworkStream stream = client.GetStream();
+                byte[] garbage = "GET / HTTP/1.1\r\nHost: x\r\n\r\n"u8.ToArray();
+                await stream.WriteAsync(garbage);
+                await stream.FlushAsync();
+            }
+
+            await WaitUntilAsync(() => proxy.FailedConnections > 0, "非 TLS 连接应被计为失败连接");
+            Assert.IsTrue(proxy.AcceptedConnections >= 1);
+        }
+        finally
+        {
+            await proxy.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task Proxy_InvalidListenAddress_ThrowsArgumentException()
+    {
+        var log = new RecordingLogService();
+        var proxy = new SniFragmentProxy(
+            Array.Empty<SniFixDomain>(),
+            log,
+            "300.300.300.300",
+            0,
+            new FixedDnsResolver());
+
+        try
+        {
+            await Assert.ThrowsExceptionAsync<ArgumentException>(() => proxy.StartAsync());
+            Assert.IsFalse(proxy.IsRunning);
+        }
+        finally
+        {
+            await proxy.DisposeAsync();
+        }
+    }
+
+    /// <summary>用一段载荷合成一条 handshake record。</summary>
+    private static byte[] BuildRecordFromPayload(byte[] payload)
+    {
+        byte[] record = new byte[TlsRecordFragmenter.RecordHeaderLength + payload.Length];
+        record[0] = 0x16;
+        record[1] = 0x03;
+        record[2] = 0x01;
+        record[3] = (byte)(payload.Length >> 8);
+        record[4] = (byte)(payload.Length & 0xFF);
+        payload.CopyTo(record, TlsRecordFragmenter.RecordHeaderLength);
+        return record;
+    }
+
+    /// <summary>起一个只回发固定字节的本地服务端，返回连上的客户端。</summary>
+    private static async Task<TcpClient> ConnectToScriptedServerAsync(byte[] responseBytes)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using TcpClient server = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                NetworkStream stream = server.GetStream();
+                await stream.WriteAsync(responseBytes).ConfigureAwait(false);
+                await stream.FlushAsync().ConfigureAwait(false);
+                await Task.Delay(500).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 测试辅助线程，异常无需上报
+            }
+            finally
+            {
+                listener.Stop();
+            }
+        });
+
+        var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port).ConfigureAwait(false);
+        return client;
+    }
+
+    [TestMethod]
+    public async Task Reader_SingleRecord_ReturnsCompleteHandshakeWithSni()
+    {
+        byte[] record = BuildClientHello("win.uu.163.com", 0, out _);
+        using TcpClient client = await ConnectToScriptedServerAsync(record);
+
+        ClientHelloReadResult result = await TlsClientHelloReader.ReadAsync(client, CancellationToken.None);
+
+        Assert.AreEqual(ClientHelloReadStatus.Ok, result.Status);
+        Assert.AreEqual(1, result.RecordCount);
+        Assert.IsTrue(result.IsHandshakeComplete);
+        Assert.AreEqual(0, result.ExtraByteCount);
+        Assert.IsNotNull(result.Sni);
+        Assert.AreEqual("win.uu.163.com", result.Sni!.HostName);
+        CollectionAssert.AreEqual(record, result.RawBytes);
+    }
+
+    [TestMethod]
+    public async Task Reader_ClientHelloSplitAcrossRecords_StillFindsSni()
+    {
+        // 客户端把 ClientHello 拆成两条 record：只看第一条会解析不到 SNI
+        byte[] record = BuildClientHello("win.uu.163.com", 9, out _);
+        int payloadLength = PayloadLength(record);
+        byte[] payload = record.AsSpan(TlsRecordFragmenter.RecordHeaderLength, payloadLength).ToArray();
+        int firstPart = payloadLength / 3;
+
+        byte[] first = BuildRecordFromPayload(payload.AsSpan(0, firstPart).ToArray());
+        byte[] second = BuildRecordFromPayload(payload.AsSpan(firstPart).ToArray());
+        byte[] wire = new byte[first.Length + second.Length];
+        first.CopyTo(wire, 0);
+        second.CopyTo(wire, first.Length);
+
+        using TcpClient client = await ConnectToScriptedServerAsync(wire);
+        ClientHelloReadResult result = await TlsClientHelloReader.ReadAsync(client, CancellationToken.None);
+
+        Assert.AreEqual(ClientHelloReadStatus.Ok, result.Status);
+        Assert.AreEqual(2, result.RecordCount);
+        Assert.IsTrue(result.IsHandshakeComplete);
+        Assert.AreEqual(0, result.ExtraByteCount);
+        Assert.IsNotNull(result.Sni);
+        Assert.AreEqual("win.uu.163.com", result.Sni!.HostName);
+
+        // 重组后的 handshake 数据应与原始 handshake 完全一致，且能正常分片
+        byte[] fragmented = TlsRecordFragmenter.TryFragmentHandshake(
+            result.RecordVersionMajor,
+            result.RecordVersionMinor,
+            result.HandshakePayload)!;
+        Assert.IsNotNull(fragmented);
+        Assert.AreEqual(
+            record.Length - TlsRecordFragmenter.RecordHeaderLength + 2 * TlsRecordFragmenter.RecordHeaderLength,
+            fragmented.Length);
+    }
+
+    [TestMethod]
+    public async Task Reader_NonTlsPayload_ReportsNotTlsHandshake()
+    {
+        byte[] garbage = "GET / HTTP/1.1\r\nHost: x\r\n\r\n"u8.ToArray();
+        using TcpClient client = await ConnectToScriptedServerAsync(garbage);
+
+        ClientHelloReadResult result = await TlsClientHelloReader.ReadAsync(client, CancellationToken.None);
+
+        Assert.AreEqual(ClientHelloReadStatus.NotTlsHandshake, result.Status);
+        Assert.IsNull(result.Sni);
+    }
+}

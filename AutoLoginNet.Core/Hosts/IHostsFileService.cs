@@ -20,7 +20,7 @@ public enum HostsState
 /// <param name="State">状态。</param>
 /// <param name="EntryCount">文件中已有映射总条数。</param>
 /// <param name="AlreadyMappedCount">
-/// 用户手写条目中已覆盖的默认映射数量。等于默认规则总数时，
+/// 用户手写条目中已覆盖的预期映射数量。等于预期规则总数时，
 /// 说明用户此前已手工维护过这些域名，启用功能不会带来变化。
 /// </param>
 public sealed record HostsStatusInfo(HostsState State, int EntryCount, int AlreadyMappedCount);
@@ -45,15 +45,41 @@ public interface IHostsFileService
     /// <summary>内置的校园网域名映射规则。</summary>
     IReadOnlyList<HostsEntry> DefaultEntries { get; }
 
-    /// <summary>读取当前状态，并返回文件中已有的映射规则。</summary>
+    /// <summary>校园网域名解析托管块。</summary>
+    HostsBlock CampusBlock { get; }
+
+    /// <summary>读取当前状态，并返回文件中已有的映射规则（校园网托管块）。</summary>
     Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetStateAsync(CancellationToken cancellationToken = default);
 
     /// <summary>读取状态详情（含「用户已手工映射多少条」）。</summary>
     Task<HostsStatusInfo> GetStatusInfoAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>写入托管块（覆盖旧的托管块，保留用户原有内容）。</summary>
+    /// <summary>写入校园网托管块（覆盖旧的托管块，保留用户原有内容）。</summary>
     Task<HostsApplyResult> ApplyAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>移除托管块，恢复用户原始内容。</summary>
+    /// <summary>移除校园网托管块，恢复用户原始内容。</summary>
     Task<HostsApplyResult> RestoreAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>读取指定托管块的状态。</summary>
+    /// <param name="block">托管块定义。</param>
+    /// <param name="expectedEntries">该块应有的映射规则，用于判断内容是否被改动。</param>
+    Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetBlockStateAsync(
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> expectedEntries,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>读取指定托管块的状态详情。</summary>
+    Task<HostsStatusInfo> GetBlockStatusInfoAsync(
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> expectedEntries,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>写入指定托管块（覆盖该块的旧内容，其它块与用户内容保持不变）。</summary>
+    Task<HostsApplyResult> ApplyBlockAsync(
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> entries,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>移除指定托管块。</summary>
+    Task<HostsApplyResult> RemoveBlockAsync(HostsBlock block, CancellationToken cancellationToken = default);
 }

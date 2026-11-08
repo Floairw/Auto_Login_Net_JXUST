@@ -63,6 +63,10 @@ public partial class App : Application
         // 正常启动：构造服务并显示主窗口
         Services = new AppServices();
         StartDataCleanup();
+
+        // SNI 修复代理随应用一起启动（只有设置了开启分组时才会真正监听端口）
+        Services.SniFix.StartInBackground();
+
         MainWindow = new MainWindow();
         MainWindow.Activate();
         FlushPendingForegroundRequest();
@@ -122,6 +126,7 @@ public partial class App : Application
     {
         Services = new AppServices();
         StartDataCleanup();
+        Services.SniFix.StartInBackground();
 
         int exitCode;
         try
