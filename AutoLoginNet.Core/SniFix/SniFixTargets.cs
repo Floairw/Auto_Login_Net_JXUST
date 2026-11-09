@@ -61,21 +61,18 @@ public static class SniFixTargets
     /// <summary>取某个分组的域名表。</summary>
     public static IReadOnlyList<SniFixDomain> GetDomains(SniFixGroup group) => group switch
     {
-        // UU 远程：网易 GameViewer 的 nrd 接口组、UGC 上传与 uuyc 接口。
-        // 兜底地址取自参考实现（uu-remote-tls-fix-portable 的 FallbackHostIps）。
+        // UU 远程：网易 GameViewer 的 nrd 接口组。
+        // 只放实测在本网被 SNI 重置的域名：uuyc.163.com / uuyc.webapp.163.com /
+        // nrd-ugc.fp.ps.netease.com 实测直连正常（200/404），接管反而会让它们握手失败，故不接管。
         SniFixGroup.UuRemote => new SniFixDomain[]
         {
             new("api.nrd.nie.163.com", "112.13.123.98"),
             new("api-dcdn.nrd.nie.163.com", "117.148.172.102"),
             new("api-event.nrd.nie.163.com", "117.147.201.23"),
             new("api-ipv4.nrd.nie.163.com", "112.13.123.98"),
-            new("sig-3303-d.nrd.nie.163.com", "34.95.122.33"),
             new("relay-mg-3303-d.nrd.nie.163.com", "117.147.201.40"),
-            new("uuyc.163.com", "59.111.44.89"),
-            new("uuyc.webapp.163.com", "117.148.172.102"),
             // 官方站点（浏览器访问 UU 远程官网时用）
             new("uu.163.com", "117.40.89.82"),
-            new("nrd-ugc.fp.ps.netease.com", "111.3.79.64"),
         },
 
         // UU 加速器：登录、资源、日志与风控接口。
