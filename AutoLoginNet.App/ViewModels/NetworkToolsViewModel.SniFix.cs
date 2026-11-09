@@ -212,7 +212,10 @@ public sealed partial class NetworkToolsViewModel
     {
         if (entryCount == 0)
         {
-            return "未接管任何域名。开启任一分组后，这些域名会被指向本机分片代理。";
+            // 分组全关时托管块本该被移除；还留着就是残留，不清掉会让这些域名一直指向本机
+            return info.State == HostsState.Outdated
+                ? "hosts 里还残留着上一轮的分组规则，会让相关域名继续指向本机代理；请点击下方「修改 hosts 文件」移除。"
+                : "未接管任何域名。开启任一分组后，这些域名会被指向本机分片代理。";
         }
 
         bool running = _services.SniFix.IsRunning;
@@ -222,10 +225,10 @@ public sealed partial class NetworkToolsViewModel
 
         return info.State switch
         {
-            HostsState.Applied => $"已接管 {entryCount} 个域名，{proxyText}（已分片 {_services.SniFix.FragmentedConnections} 次连接）。",
+            HostsState.Applied => $"已接管 {entryCount} 个域名，{proxyText}（已分片 {_services.SniFix.FragmentedConnections} 次连接）。目标客户端若已在运行，请重启它——它多半还缓存着旧的解析结果。",
             HostsState.Outdated => "hosts 托管块内容与当前规则不一致，请重新开关任一分组。",
             HostsState.Unknown => "无法读取 hosts 文件，请检查权限或文件是否存在。",
-            _ => "hosts 中尚未写入托管块，请重新开关任一分组（需要管理员权限）。",
+            _ => "hosts 中尚未写入托管块（这类加速工具常会互相覆盖 hosts，例如 Steamcommunity_302），请点击下方「修改 hosts 文件」重新写入。",
         };
     }
 }

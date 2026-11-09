@@ -76,13 +76,23 @@ public static class SniFixTargets
             new("nrd-ugc.fp.ps.netease.com", "111.3.79.64"),
         },
 
-        // UU 加速器：公开资料只给出了 win.uu.163.com 的实际地址，
-        // 其余两个没有可靠兜底地址，走正常解析即可（DNS 本身不受 SNI 阻断影响）。
+        // UU 加速器：登录、资源、日志与风控接口。
+        // 域名与兜底地址取自正常网络下启动 UU 加速器的抓包（2026-11-09）：
+        // win/log/service/pay/archive 五个域名同一个 CDN 边缘节点，uu.res 与 fp 域名走网宿/阿里云。
+        // 解析失败时用兜底地址直连。
+        // 注意：sdkgate.pushv3.netease.com 走的是 25003 端口而不是 443，
+        // 本机代理只监听 443，接管它会让客户端连到 127.0.0.2:25003 被拒，因此不接管。
         SniFixGroup.UuAccelerator => new SniFixDomain[]
         {
             new("win.uu.163.com", "106.225.239.30"),
-            new("log.uu.163.com", string.Empty),
-            new("tglg.uu.163.com", string.Empty),
+            new("log.uu.163.com", "106.225.239.30"),
+            new("service.uu.163.com", "106.225.239.30"),
+            new("pay.uu.163.com", "106.225.239.30"),
+            new("archive.uu.163.com", "106.225.239.30"),
+            new("tglg.uu.163.com", "106.225.242.107"),
+            new("uu.res.netease.com", "117.21.231.90"),
+            new("uu.fp.ps.netease.com", "59.63.238.82"),
+            new("uum.fp.ps.netease.com", "117.21.231.92"),
         },
 
         // 腾讯 HTTPDNS：QQ / 微信在用 HTTPDNS 时先连这些接口做域名解析。

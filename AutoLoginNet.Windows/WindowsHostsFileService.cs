@@ -187,6 +187,8 @@ public sealed class WindowsHostsFileService : IHostsFileService
             if (string.Equals(updated, original, StringComparison.Ordinal))
             {
                 _log.Info($"{action} hosts 托管块：内容没有变化，跳过写入与备份", "HOSTS");
+                // 文件本来就对，但解析缓存里可能还留着旧地址，照样刷一次
+                DnsResolverCache.Flush();
                 (HostsState current, _) = await GetBlockStateAsync(block, expectedEntries, cancellationToken).ConfigureAwait(false);
                 return new HostsApplyResult(true, current, "hosts 内容没有变化，未重复写入，也没有新增备份");
             }
@@ -210,6 +212,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
             _log.Info($"{action} hosts 托管块成功（{FilePath}，备份：{backupPath}）", "HOSTS");
             CleanupStrayTempFile();
+            DnsResolverCache.Flush();
 
             (HostsState state, _) = await GetBlockStateAsync(block, expectedEntries, cancellationToken).ConfigureAwait(false);
             return new HostsApplyResult(true, state, successMessage, backupPath);
