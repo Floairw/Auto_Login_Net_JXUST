@@ -299,7 +299,9 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                     return;
                 }
 
-                _log.Debug($"ClientHello 没有 SNI，原样转发到 {upstreamAddress}", LogCategory);
+                _log.Debug(
+                    $"ClientHello 没有 SNI，原样转发到 {upstreamAddress}（完整={hello.IsHandshakeComplete}，record={hello.RecordCount} 条，已读 {hello.RawBytes.Length} 字节，开头 {DescribeBytes(hello.RawBytes)}）",
+                    LogCategory);
             }
             else if (!_targets.TryGetValue(sni.HostName, out SniFixDomain? target) || target is null)
             {
@@ -347,11 +349,21 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                 : null;
             if (fragmented is not null)
             {
+                _log.Debug(
+                    $"已分片转发 {sni!.HostName} -> {upstreamAddress}（{fragmented.Length} 字节）",
+                    LogCategory);
                 await upstreamStream.WriteAsync(fragmented, cancellationToken).ConfigureAwait(false);
                 Interlocked.Increment(ref _fragmentedConnections);
             }
             else
             {
+                if (sni is not null)
+                {
+                    _log.Debug(
+                        $"域名 {sni.HostName} 命中但握手不完整，原样转发（完整={hello.IsHandshakeComplete}，多出 {hello.ExtraByteCount} 字节）",
+                        LogCategory);
+                }
+
                 await upstreamStream.WriteAsync(hello.RawBytes, cancellationToken).ConfigureAwait(false);
             }
 

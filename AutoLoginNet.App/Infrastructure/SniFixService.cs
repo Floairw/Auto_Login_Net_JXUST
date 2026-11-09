@@ -44,6 +44,12 @@ public sealed class SniFixService : IAsyncDisposable
     /// <summary>已经过代理并做了分片的连接数（用于界面展示）。</summary>
     public long FragmentedConnections => _proxy?.FragmentedConnections ?? 0;
 
+    /// <summary>已接受的客户端连接数（排障用：能区分「客户端没连过来」和「连了但没分片」）。</summary>
+    public long AcceptedConnections => _proxy?.AcceptedConnections ?? 0;
+
+    /// <summary>失败关闭的连接数（排障用）。</summary>
+    public long FailedConnections => _proxy?.FailedConnections ?? 0;
+
     /// <summary>设置里的分组开关。</summary>
     public SniFixSettings Settings => _settings.Current.SniFix;
 
@@ -127,6 +133,34 @@ public sealed class SniFixService : IAsyncDisposable
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 进程退出前调用：把 hosts 托管块移除。
+    /// <para>
+    /// 代理跟着本进程活着，进程一退代理就没了；hosts 还指向 127.0.0.2 会让这些域名
+    /// 连到没人监听的端口，客户端表现为「连不上服务器」。应用以管理员运行时这一步不再弹 UAC。
+    /// </para>
+    /// </summary>
+    public void RemoveHostsBlockOnExit(IHostsFileService hosts)
+    {
+        if (EnabledGroups.Count == 0 && !IsRunning)
+        {
+            return;
+        }
+
+        try
+        {
+            HostsApplyResult result = hosts.RemoveBlockAsync(HostsBlocks.SniFix).GetAwaiter().GetResult();
+            if (!result.Success)
+            {
+                _log.Warn($"退出时移除 hosts 托管块失败：{result.Message}", "SNI修复");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"退出时移除 hosts 托管块异常：{ex.Message}", "SNI修复");
         }
     }
 

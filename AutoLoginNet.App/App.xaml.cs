@@ -62,6 +62,7 @@ public partial class App : Application
 
         // 正常启动：构造服务并显示主窗口
         Services = new AppServices();
+        HookSniFixExitCleanup();
         StartDataCleanup();
 
         // SNI 修复代理随应用一起启动（只有设置了开启分组时才会真正监听端口）
@@ -101,6 +102,28 @@ public partial class App : Application
         });
     }
 
+    /// <summary>
+    /// 退出时移除 SNI 修复的 hosts 托管块。
+    /// <para>
+    /// 分片代理跟着本进程跑，进程一退就没了；托管块留在 hosts 里会让这些域名指向
+    /// 127.0.0.2 上没人监听的端口，客户端直接连不上。应用以管理员身份运行时不再弹 UAC。
+    /// </para>
+    /// </summary>
+    private static void HookSniFixExitCleanup()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                Services.SniFix.RemoveHostsBlockOnExit(Services.HostsFile);
+            }
+            catch
+            {
+                // 退出阶段的清理失败不再打扰用户
+            }
+        };
+    }
+
     /// <summary>窗口创建完成前收到的置前请求，在这里补做一次（窗口已在前台时是幂等的）。</summary>
     private void FlushPendingForegroundRequest()
     {
@@ -125,6 +148,7 @@ public partial class App : Application
     private void RunAutoStartWithInterface()
     {
         Services = new AppServices();
+        HookSniFixExitCleanup();
         StartDataCleanup();
         Services.SniFix.StartInBackground();
 

@@ -225,7 +225,7 @@ public sealed partial class NetworkToolsViewModel
 
         return info.State switch
         {
-            HostsState.Applied => $"已接管 {entryCount} 个域名，{proxyText}（已分片 {_services.SniFix.FragmentedConnections} 次连接）。目标客户端若已在运行，请重启它——它多半还缓存着旧的解析结果。",
+            HostsState.Applied => $"已接管 {entryCount} 个域名，{proxyText}。连接统计：接受 {_services.SniFix.AcceptedConnections} 次，已分片 {_services.SniFix.FragmentedConnections} 次，失败 {_services.SniFix.FailedConnections} 次。目标客户端若已在运行，请重启它——它多半还缓存着旧的解析结果。",
             HostsState.Outdated => "hosts 托管块内容与当前规则不一致，请重新开关任一分组。",
             HostsState.Unknown => "无法读取 hosts 文件，请检查权限或文件是否存在。",
             _ => "hosts 中尚未写入托管块（这类加速工具常会互相覆盖 hosts，例如 Steamcommunity_302），请点击下方「修改 hosts 文件」重新写入。",
