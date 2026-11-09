@@ -22,11 +22,9 @@ public sealed partial class NetworkToolsViewModel
     /// <summary>本机监听地址（界面展示）。</summary>
     public string SniFixListenText => $"{SniFixTargets.ListenAddress}:{SniFixTargets.ListenPort}";
 
-    /// <summary>UU 远程分组的开关状态。</summary>
-    public bool SniFixUuRemote => _services.SniFix.Settings.UuRemote;
-
-    /// <summary>UU 加速器分组的开关状态。</summary>
-    public bool SniFixUuAccelerator => _services.SniFix.Settings.UuAccelerator;
+    /// <summary>UU（加速器 + 远程）开关状态：两组在界面上是一个开关。</summary>
+    public bool SniFixUu
+        => _services.SniFix.Settings.UuRemote || _services.SniFix.Settings.UuAccelerator;
 
     /// <summary>腾讯 HTTPDNS 分组的开关状态。</summary>
     public bool SniFixTencentHttpDns => _services.SniFix.Settings.TencentHttpDns;
@@ -106,10 +104,10 @@ public sealed partial class NetworkToolsViewModel
         SniFixSettings settings = _services.SniFix.Settings;
         switch (group)
         {
+            // UU 加速器与 UU 远程共用界面上同一个开关，改哪个都同时改两个标志
             case SniFixGroup.UuRemote:
-                settings.UuRemote = enabled;
-                break;
             case SniFixGroup.UuAccelerator:
+                settings.UuRemote = enabled;
                 settings.UuAccelerator = enabled;
                 break;
             case SniFixGroup.TencentHttpDns:
@@ -119,10 +117,29 @@ public sealed partial class NetworkToolsViewModel
                 return;
         }
 
+        await CommitSniFixSettingsAsync();
+    }
+
+    /// <summary>UU 合并开关（加速器 + 远程一起开关）。</summary>
+    public async Task SetSniFixUuAsync(bool enabled)
+    {
+        if (!SniFixFeatureEnabled)
+        {
+            return;
+        }
+
+        SniFixSettings settings = _services.SniFix.Settings;
+        settings.UuRemote = enabled;
+        settings.UuAccelerator = enabled;
+        await CommitSniFixSettingsAsync();
+    }
+
+    /// <summary>设置改完之后：按新分组重启代理并重写 hosts 托管块。</summary>
+    private async Task CommitSniFixSettingsAsync()
+    {
         _services.UiSettings.Save();
         OnPropertiesChanged(
-            nameof(SniFixUuRemote),
-            nameof(SniFixUuAccelerator),
+            nameof(SniFixUu),
             nameof(SniFixTencentHttpDns),
             nameof(SniFixEntries),
             nameof(SniFixEntryCountText));

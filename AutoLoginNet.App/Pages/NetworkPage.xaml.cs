@@ -296,11 +296,8 @@ public sealed partial class NetworkPage : Page
     /// </summary>
     private bool _suppressSniFixToggle = true;
 
-    private async void SniUuRemote_Toggled(object sender, RoutedEventArgs e)
-        => await OnSniFixToggleAsync(sender, SniFixGroup.UuRemote);
-
-    private async void SniUuAccelerator_Toggled(object sender, RoutedEventArgs e)
-        => await OnSniFixToggleAsync(sender, SniFixGroup.UuAccelerator);
+    private async void SniUu_Toggled(object sender, RoutedEventArgs e)
+        => await OnSniFixToggleAsync(sender, null);
 
     private async void SniTencentHttpDns_Toggled(object sender, RoutedEventArgs e)
         => await OnSniFixToggleAsync(sender, SniFixGroup.TencentHttpDns);
@@ -311,7 +308,8 @@ public sealed partial class NetworkPage : Page
     /// 首次开启会弹 UAC 写 hosts；界面先把忙碌态打开，避免用户在提权窗口弹着时又点别的按钮。
     /// </para>
     /// </summary>
-    private async Task OnSniFixToggleAsync(object sender, SniFixGroup group)
+    /// <param name="group">传 null 表示 UU 合并开关（加速器 + 远程一起改）。</param>
+    private async Task OnSniFixToggleAsync(object sender, SniFixGroup? group)
     {
         if (_suppressSniFixToggle || sender is not ToggleSwitch toggle)
         {
@@ -322,7 +320,14 @@ public sealed partial class NetworkPage : Page
         _suppressSniFixToggle = true;
         try
         {
-            await ViewModel.SetSniFixGroupAsync(group, toggle.IsOn);
+            if (group is { } target)
+            {
+                await ViewModel.SetSniFixGroupAsync(target, toggle.IsOn);
+            }
+            else
+            {
+                await ViewModel.SetSniFixUuAsync(toggle.IsOn);
+            }
         }
         catch (Exception ex)
         {
@@ -343,14 +348,13 @@ public sealed partial class NetworkPage : Page
         WriteSniFixToggles();
     }
 
-    /// <summary>把三个开关回写为设置里的真实状态（提权被取消时尤其重要）。</summary>
+    /// <summary>把两个开关回写为设置里的真实状态（提权被取消时尤其重要）。</summary>
     private void WriteSniFixToggles()
     {
         _suppressSniFixToggle = true;
         try
         {
-            SniUuRemoteToggle.IsOn = ViewModel.SniFixUuRemote;
-            SniUuAcceleratorToggle.IsOn = ViewModel.SniFixUuAccelerator;
+            SniUuToggle.IsOn = ViewModel.SniFixUu;
             SniTencentHttpDnsToggle.IsOn = ViewModel.SniFixTencentHttpDns;
         }
         finally

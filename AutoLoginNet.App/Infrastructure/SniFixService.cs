@@ -230,13 +230,12 @@ public sealed class SniFixService : IAsyncDisposable
     {
         SniFixSettings settings = _settings.Current.SniFix;
         var groups = new List<SniFixGroup>();
-        if (settings.UuRemote)
+
+        // 界面上 UU 加速器与 UU 远程是同一个开关：两个标志任一为真就同时启用两组，
+        // 这样老配置里只开了一个的，行为与合并后的开关一致。
+        if (settings.UuRemote || settings.UuAccelerator)
         {
             groups.Add(SniFixGroup.UuRemote);
-        }
-
-        if (settings.UuAccelerator)
-        {
             groups.Add(SniFixGroup.UuAccelerator);
         }
 

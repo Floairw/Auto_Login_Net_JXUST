@@ -345,47 +345,31 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2">
-                            <TextBlock Text="UU 远程" />
+                            <TextBlock Text="UU 加速器 / UU 远程" />
                             <TextBlock
-                                Text="连接、信令与中继接口，共 9 个域名"
+                                Text="登录、日志、连接与信令接口"
                                 Style="{StaticResource CaptionTextStyle}" />
                         </StackPanel>
                         <ToggleSwitch
                             Grid.Row="0"
                             Grid.Column="1"
-                            x:Name="SniUuRemoteToggle"
+                            x:Name="SniUuToggle"
                             OnContent="已开启"
                             OffContent="已关闭"
-                            IsOn="{x:Bind ViewModel.SniFixUuRemote, Mode=OneWay}"
-                            Toggled="SniUuRemote_Toggled" />
+                            IsOn="{x:Bind ViewModel.SniFixUu, Mode=OneWay}"
+                            Toggled="SniUu_Toggled" />
 
                         <StackPanel Grid.Row="1" Grid.Column="0" Spacing="2">
-                            <TextBlock Text="UU 加速器" />
-                            <TextBlock
-                                Text="登录与日志接口，共 3 个域名"
-                                Style="{StaticResource CaptionTextStyle}" />
-                        </StackPanel>
-                        <ToggleSwitch
-                            Grid.Row="1"
-                            Grid.Column="1"
-                            x:Name="SniUuAcceleratorToggle"
-                            OnContent="已开启"
-                            OffContent="已关闭"
-                            IsOn="{x:Bind ViewModel.SniFixUuAccelerator, Mode=OneWay}"
-                            Toggled="SniUuAccelerator_Toggled" />
-
-                        <StackPanel Grid.Row="2" Grid.Column="0" Spacing="2">
                             <TextBlock Text="腾讯 HTTPDNS" />
                             <TextBlock
                                 Text="QQ、微信等应用的域名解析接口，共 5 个域名"
                                 Style="{StaticResource CaptionTextStyle}" />
                         </StackPanel>
                         <ToggleSwitch
-                            Grid.Row="2"
+                            Grid.Row="1"
                             Grid.Column="1"
                             x:Name="SniTencentHttpDnsToggle"
                             OnContent="已开启"
