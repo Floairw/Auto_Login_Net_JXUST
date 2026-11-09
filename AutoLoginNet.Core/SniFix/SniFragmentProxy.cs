@@ -277,7 +277,11 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                     CountFailure("客户端在首包前断开", warning: false);
                     return;
                 case ClientHelloReadStatus.NotTlsHandshake:
-                    CountFailure($"首包不是 TLS 握手记录（首字节 0x{hello.FirstByte:X2}）", warning: false);
+                    // 目标客户端若在接管之后才启动，它启动阶段的私有协议会落到这里：
+                    // 代理只认 TLS，没法按域名选上游，只能断开，客户端看起来就是"连不上服务器"。
+                    CountFailure(
+                        $"首包不是 TLS 握手记录（首字节 0x{hello.FirstByte:X2}），已断开；若这是目标客户端在接管之后才启动，请先启动客户端再开启接管",
+                        warning: false);
                     return;
                 case ClientHelloReadStatus.InvalidLength:
                     CountFailure("TLS 记录长度非法", warning: false);
