@@ -65,8 +65,9 @@ public partial class App : Application
         HookSniFixExitCleanup();
         StartDataCleanup();
 
-        // SNI 修复代理随应用一起启动（只有设置了开启分组时才会真正监听端口）
-        Services.SniFix.StartInBackground();
+        // SNI 修复：先拉起代理，再把 hosts 托管块按启用分组补回来
+        //（退出时会移除托管块，重启后必须重新对齐，否则开关是开的却不生效）
+        _ = Services.SniFix.ReconcileHostsAsync(Services.HostsFile);
 
         MainWindow = new MainWindow();
         MainWindow.Activate();
@@ -150,7 +151,7 @@ public partial class App : Application
         Services = new AppServices();
         HookSniFixExitCleanup();
         StartDataCleanup();
-        Services.SniFix.StartInBackground();
+        _ = Services.SniFix.ReconcileHostsAsync(Services.HostsFile);
 
         int exitCode;
         try

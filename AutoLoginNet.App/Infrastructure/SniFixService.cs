@@ -137,6 +137,43 @@ public sealed class SniFixService : IAsyncDisposable
     }
 
     /// <summary>
+    /// 启动时把 hosts 托管块与当前分组设置对齐。
+    /// <para>
+    /// 退出时会移除托管块（代理跟着进程活，进程没了代理就没了），所以每次启动都必须
+    /// 按启用的分组把它补回来；否则「关了客户端再打开」之后分组开关看着还是开着的，
+    /// hosts 却已经没了，客户端照样连不上。
+    /// </para>
+    /// </summary>
+    public async Task ReconcileHostsAsync(IHostsFileService hosts)
+    {
+        ArgumentNullException.ThrowIfNull(hosts);
+
+        try
+        {
+            IReadOnlyList<SniFixGroup> groups = EnabledGroups;
+            if (groups.Count == 0)
+            {
+                await hosts.RemoveBlockAsync(HostsBlocks.SniFix).ConfigureAwait(false);
+                return;
+            }
+
+            // 顺序不能反：先把代理拉起来，再让域名指向它
+            await EnsureProxyAsync(groups).ConfigureAwait(false);
+
+            IReadOnlyList<HostsEntry> entries = BuildEntries(groups);
+            HostsApplyResult result = await hosts.ApplyBlockAsync(HostsBlocks.SniFix, entries).ConfigureAwait(false);
+            if (!result.Success)
+            {
+                _log.Warn($"启动时写入 hosts 托管块失败：{result.Message}", "SNI修复");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"启动时对齐 hosts 托管块失败：{ex.Message}", "SNI修复");
+        }
+    }
+
+    /// <summary>
     /// 进程退出前调用：把 hosts 托管块移除。
     /// <para>
     /// 代理跟着本进程活着，进程一退代理就没了；hosts 还指向 127.0.0.2 会让这些域名
