@@ -73,6 +73,8 @@ public static class SniFixTargets
             new("relay-mg-3303-d.nrd.nie.163.com", "117.147.201.40"),
             new("uuyc.163.com", "59.111.44.89"),
             new("uuyc.webapp.163.com", "117.148.172.102"),
+            // 官方站点（浏览器访问 UU 远程官网时用）
+            new("uu.163.com", "117.40.89.82"),
             new("nrd-ugc.fp.ps.netease.com", "111.3.79.64"),
         },
 
@@ -80,23 +82,20 @@ public static class SniFixTargets
         // 域名与兜底地址取自正常网络下启动 UU 加速器的抓包（2026-11-09）：
         // win/log/service/pay/archive 五个域名同一个 CDN 边缘节点，uu.res 与 fp 域名走网宿/阿里云。
         // 解析失败时用兜底地址直连。
-        // 域名表来源于两处实测：正常网络下启动 UU 加速器的抓包，以及校园网下逐个域名探测阻断。
-        // 校园网按 SNI 精确封禁，实测被重置的 uu.163.com 系域名全部列在这里。
-        // 注意：sdkgate.pushv3.netease.com 走 25003 端口，实测该端口连"不带 SNI"的连接都直接失败
-        // （不是按 SNI 封的），分片修复对它无效，所以不接管——接管只会让客户端连到没人能转发的地方。
+        // 只收录「实测确实用它做过 TLS SNI」的域名：正常网络抓包与校园网抓包里出现的 SNI 就这些。
+        // login/sdk/dl/update 虽然也被 SNI 阻断，但两次抓包里 UU 从没用它们发过 ClientHello——
+        // 它们很可能是客户端启动阶段走的非 TLS 通道，硬接管反而会让启动阶段连不上本机代理。
+        // sdkgate.pushv3.netease.com 走 25003 端口，实测该端口未被阻断（重放 UU 真实 ClientHello 能拿到
+        // ServerHello），所以不需要接管，也不能接管（代理只监听 443）。
         SniFixGroup.UuAccelerator => new SniFixDomain[]
         {
             new("win.uu.163.com", "106.225.239.30"),
             new("log.uu.163.com", "106.225.239.30"),
-            new("login.uu.163.com", "106.225.239.30"),
             new("service.uu.163.com", "106.225.239.30"),
             new("pay.uu.163.com", "106.225.239.30"),
             new("archive.uu.163.com", "106.225.239.30"),
             new("tglg.uu.163.com", "106.225.242.107"),
-            new("sdk.uu.163.com", "42.186.160.238"),
             new("uu.163.com", "117.40.89.82"),
-            new("dl.uu.163.com", "104.16.179.81"),
-            new("update.uu.163.com", "60.188.233.15"),
             new("uu.res.netease.com", "117.21.231.90"),
             new("uu.fp.ps.netease.com", "59.63.238.82"),
             new("uum.fp.ps.netease.com", "117.21.231.92"),
