@@ -209,7 +209,7 @@ public sealed partial class NetworkToolsViewModel
             HostsState.Applied => BuildAppliedStatus(entryCount, proxyText),
             HostsState.Outdated => "hosts 托管块内容与当前规则不一致，请重新开关任一分组。",
             HostsState.Unknown => "无法读取 hosts 文件，请检查权限或文件是否存在。",
-            _ => "hosts 中尚未写入托管块（这类加速工具常会互相覆盖 hosts，例如 Steamcommunity_302），请点击下方「修改 hosts 文件」重新写入。",
+            _ => "hosts 中尚未写入托管块（这类加速工具常会互相覆盖 hosts，例如 Steam++，请点击下方「修改 hosts 文件」重新写入。",
         };
     }
 
@@ -240,6 +240,6 @@ public sealed partial class NetworkToolsViewModel
         }
 
         return $"已接管 {entryCount} 个域名，{proxyText}。{tls}{disguise}"
-            + "正确顺序是先在客户端里启动、再开启接管：接管之后再启动的客户端，它启动阶段走的非 TLS 私有协议会被本机代理打断。";
+            + "确保接管处于开启状态以及软件后台存在，否则修复失效";
     }
 }
