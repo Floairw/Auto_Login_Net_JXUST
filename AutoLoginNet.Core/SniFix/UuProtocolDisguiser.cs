@@ -65,6 +65,12 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
     /// <summary>UDP payload 末字节的翻转掩码。</summary>
     private const byte UdpFlipMask = 0xFF;
 
+    /// <summary>允许拆分的首包上限；超过则原样转发，避免超长包把出站队列阻塞数秒。</summary>
+    private const int MaxFragmentedPayloadBytes = 2048;
+
+    /// <summary>连接表清理间隔：只用于判断「是否首包」，陈旧项可以安全丢弃。</summary>
+    private static readonly TimeSpan SeenConnectionRetention = TimeSpan.FromMinutes(2);
+
     private readonly ILogService _log;
     private readonly UuDisguiseOptions _options;
     private readonly string _outFilter;
@@ -288,7 +294,8 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
     {
         byte[] buffer = new byte[65535];
         IntPtr address = Marshal.AllocHGlobal(AddressSize);
-        var seenConnections = new HashSet<string>();
+        var seenConnections = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        DateTimeOffset lastPrune = DateTimeOffset.Now;
 
         try
         {
@@ -317,7 +324,17 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
                 if (protocol == 6)
                 {
-                    HandleOutboundTcp(buffer, total, ipHeaderLength, address, seenConnections);
+                    DateTimeOffset now = DateTimeOffset.Now;
+
+                    // 连接表只用于判断「是否首包」，不参与转发；定期清掉陈旧项，
+                    // 否则长跑进程里每个新连接的键都会永久留下，内存单调增长。
+                    if (now - lastPrune > SeenConnectionRetention)
+                    {
+                        PruneSeenConnections(seenConnections, now - SeenConnectionRetention);
+                        lastPrune = now;
+                    }
+
+                    HandleOutboundTcp(buffer, total, ipHeaderLength, address, seenConnections, now);
                     continue;
                 }
 
@@ -357,13 +374,37 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         Interlocked.Increment(ref _udpOut);
     }
 
+    /// <summary>清掉超过保留时长的连接键：它们只用于首包判断，丢掉不影响协议伪装。</summary>
+    private static void PruneSeenConnections(Dictionary<string, DateTimeOffset> seen, DateTimeOffset cutoff)
+    {
+        List<string>? stale = null;
+        foreach (KeyValuePair<string, DateTimeOffset> pair in seen)
+        {
+            if (pair.Value < cutoff)
+            {
+                (stale ??= new List<string>()).Add(pair.Key);
+            }
+        }
+
+        if (stale is null)
+        {
+            return;
+        }
+
+        foreach (string key in stale)
+        {
+            seen.Remove(key);
+        }
+    }
+
     /// <summary>TCP 首包拆成多段；同一连接的后续数据原样转发。</summary>
     private void HandleOutboundTcp(
         byte[] packet,
         int total,
         int ipHeaderLength,
         IntPtr address,
-        HashSet<string> seenConnections)
+        Dictionary<string, DateTimeOffset> seenConnections,
+        DateTimeOffset now)
     {
         int tcpOffset = ipHeaderLength;
         if (total < tcpOffset + 20)
@@ -384,11 +425,23 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         uint destinationIp = BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(16));
         string key = $"{sourcePort}-{destinationIp}-{destinationPort}";
 
-        if (!seenConnections.Add(key))
+        if (seenConnections.ContainsKey(key))
         {
             Send(_outHandle, packet, (uint)total, address);
             return;
         }
+
+        // 首包拆分要按协议节奏 sleep，单个超长首包会把整条出站队列阻塞数秒；
+        // 实测 UU 私有协议首包约 110 字节，超长首包不可能是需要拆分的握手，原样转发。
+        if (payloadLength > MaxFragmentedPayloadBytes)
+        {
+            seenConnections[key] = now;
+            _log.Debug($"首包 {payloadLength} 字节超过拆分上限（{MaxFragmentedPayloadBytes}），按原样转发", LogCategory);
+            Send(_outHandle, packet, (uint)total, address);
+            return;
+        }
+
+        seenConnections[key] = now;
 
         uint sequence = BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(tcpOffset + 4));
         int payloadOffset = total - payloadLength;

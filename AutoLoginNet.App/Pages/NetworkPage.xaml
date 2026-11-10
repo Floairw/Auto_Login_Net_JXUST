@@ -58,7 +58,7 @@
 
                     <!--
                         系统首选网卡：同时改 IPv4 接口跃点与 IPv4 默认路由跃点，让选定网卡真正优先选路。
-                        不禁用其它网卡，因此随时可以一键恢复；两操作都需要管理员权限。
+                        不禁用其它网卡，因此随时可以一键恢复；程序以管理员身份运行，操作直接生效。
                     -->
                     <StackPanel Spacing="8">
                         <TextBlock Text="系统首选网卡" Style="{StaticResource FieldLabelTextStyle}" />
@@ -76,7 +76,7 @@
                             Style="{StaticResource CaptionTextStyle}"
                             TextWrapping="Wrap" />
                         <TextBlock
-                            Text="同时改两处 IPv4 跃点：选定网卡的接口跃点 10、默认路由跃点 0，其余网卡的接口跃点与默认路由跃点都抬到 9000；不禁用任何网卡。默认路由的改动只保留到下次重启（重启后由系统重新生成）。修改会改变系统选路，需要管理员权限（会弹出 UAC），可随时用「恢复系统自动跃点」还原。点完会顺带清空系统目标缓存，新建的连接立即按新跃点选路；已经建立的连接不会迁移，需要重启对应软件才会换路径。"
+                            Text="同时改两处 IPv4 跃点：选定网卡的接口跃点 10、默认路由跃点 0，其余网卡的接口跃点与默认路由跃点都抬到 9000；不禁用任何网卡。默认路由的改动只保留到下次重启（重启后由系统重新生成）。修改会改变系统选路（程序以管理员身份运行，不会弹 UAC），可随时用「恢复系统自动跃点」还原。点完会顺带清空系统目标缓存，新建的连接立即按新跃点选路；已经建立的连接不会迁移，需要重启对应软件才会换路径。"
                             Style="{StaticResource CaptionTextStyle}"
                             TextWrapping="Wrap" />
                     </StackPanel>
@@ -218,7 +218,7 @@
                         Message="{x:Bind ViewModel.DnsStatus, Mode=OneWay}" />
 
                     <TextBlock
-                        Text="应用 DNS 需要管理员权限，会自动弹出 UAC 授权窗口。"
+                        Text="程序以管理员身份运行，应用 DNS 直接生效，不会再弹 UAC。"
                         Style="{StaticResource CaptionTextStyle}" />
                 </StackPanel>
             </Border>
@@ -227,7 +227,7 @@
             <!--
                 校内域名解析（hosts）。
                 卡片是否出现由配置项 Tools:EnableHostsFeature 决定（默认 true）：
-                false 时整块隐藏（连同勾选、按钮与「需要管理员权限」提示），
+                false 时整块隐藏（连同勾选、按钮与写入说明），
                 避免用户看到一张操作注定失败的卡片；true 时外观与行为保持不变。
             -->
             <Border
@@ -300,7 +300,7 @@
                     </StackPanel>
 
                     <TextBlock
-                        Text="写入需要管理员权限。程序只维护一个带标记的区块，不会改动你自己写的条目；每次写入前会自动备份到应用数据目录。「修改 hosts 文件」会以管理员身份打开记事本，可直接编辑保存。"
+                        Text="程序以管理员身份运行，写入不会弹 UAC。只维护一个带标记的区块，不会改动你自己写的条目；每次写入前会自动备份到应用数据目录。「修改 hosts 文件」会以管理员身份打开记事本，可直接编辑保存。"
                         Style="{StaticResource CaptionTextStyle}" />
                 </StackPanel>
             </Border>
@@ -415,7 +415,7 @@
                     </StackPanel>
 
                     <TextBlock
-                        Text="开启后需要管理员权限写入 hosts（程序维护独立的带标记区块，不改动校园网区块与手写条目，写入前自动备份）。分片代理跟随本程序运行，不注册计划任务；因此需要修复时请保持本程序运行——退出后这些域名暂时不可用，重新打开程序即恢复。"
+                        Text="开启后会写入 hosts（程序以管理员身份运行，不会弹 UAC；只维护独立的带标记区块，不改动校园网区块与手写条目，写入前自动备份）。分片代理跟随本程序运行，不注册计划任务；因此需要修复时请保持本程序运行——退出后这些域名暂时不可用，重新打开程序即恢复。"
                         Style="{StaticResource CaptionTextStyle}" />
                 </StackPanel>
             </Border>

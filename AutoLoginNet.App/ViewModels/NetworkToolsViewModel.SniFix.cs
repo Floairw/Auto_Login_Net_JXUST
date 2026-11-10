@@ -179,50 +179,14 @@ public sealed partial class NetworkToolsViewModel
         }
     }
 
-    /// <summary>写入（或移除）SNI 修复托管块：已提权直接写，否则走提权子命令 + 结果文件。</summary>
+    /// <summary>写入（或移除）SNI 修复托管块；应用清单为 requireAdministrator，直接写即可。</summary>
     private async Task<HostsApplyResult> ApplySniFixHostsAsync(IReadOnlyList<SniFixGroup> groups)
     {
         IReadOnlyList<HostsEntry> entries = _services.SniFix.BuildEntries(groups);
 
-        if (ShellHelper.IsElevated())
-        {
-            return groups.Count == 0
-                ? await _services.HostsFile.RemoveBlockAsync(HostsBlocks.SniFix)
-                : await _services.HostsFile.ApplyBlockAsync(HostsBlocks.SniFix, entries);
-        }
-
-        string resultPath = HostsResultFile.CreatePath();
-
-        var arguments = new List<string>
-        {
-            ElevatedCommands.SniFixHostsAction,
-            groups.Count == 0 ? "restore" : "apply",
-        };
-
-        // 空分组只做移除，不传 --sni-groups：空字符串参数在命令行往返中容易丢，没必要冒这个险
-        if (groups.Count > 0)
-        {
-            arguments.Add(ElevatedCommands.SniFixGroupsOption);
-            arguments.Add(SniFixTargets.FormatGroups(groups));
-        }
-
-        arguments.Add(HostsResultFile.ResultPathArgument);
-        arguments.Add(resultPath);
-
-        SniFixStatus = ElevationPendingText;
-
-        HostsOperationResult? result = await RunElevatedAsync(
-            arguments.ToArray(),
-            resultPath,
-            HostsOperationResult.ReadFrom);
-
-        return result is null
-            ? HostsApplyResult.Failure("提权被取消，或已授权但未收到执行结果；请点击「刷新状态」确认。")
-            : new HostsApplyResult(
-                result.Success,
-                groups.Count == 0 ? HostsState.NotApplied : HostsState.Applied,
-                result.Message,
-                result.BackupPath);
+        return groups.Count == 0
+            ? await _services.HostsFile.RemoveBlockAsync(HostsBlocks.SniFix)
+            : await _services.HostsFile.ApplyBlockAsync(HostsBlocks.SniFix, entries);
     }
 
     private string BuildSniFixStatus(HostsStatusInfo info, int entryCount)

@@ -3,7 +3,6 @@ using AutoLoginNet.App.Mvvm;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.Windows.Input;
 
 namespace AutoLoginNet.App.ViewModels;
@@ -14,9 +13,6 @@ public sealed record AdapterChoice(string? Name, string Label);
 /// <summary>网络工具页视图模型：DNS 优选、网速测试与网络诊断。</summary>
 public sealed partial class NetworkToolsViewModel : ObservableObject
 {
-    /// <summary>等待用户在 UAC 窗口中确认时的提示。</summary>
-    private const string ElevationPendingText = "已请求管理员授权，请在 UAC 窗口中确认…";
-
     private readonly AppServices _services;
 
     /// <summary>上网网卡偏好：托盘菜单与这里共用同一份设置。</summary>
@@ -357,7 +353,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         return summary + "。";
     }
 
-    /// <summary>把推荐的 DNS 应用到网卡；非管理员时自动请求提权并等待结果。</summary>
+    /// <summary>把推荐的 DNS 应用到网卡。</summary>
     public async Task ApplyRecommendedAsync()
     {
         if (_recommended is not { } dns)
@@ -373,17 +369,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        if (ShellHelper.IsElevated())
-        {
-            bool ok = await _services.DnsService.ApplyAsync(target, dns);
-            DnsStatus = ok ? $"已应用：{dns.AddressText}" : "应用失败，请查看日志了解详情。";
-            await RefreshCurrentDnsAsync();
-            return;
-        }
-
-        await RunElevatedDnsAsync(
-            new[] { "--primary", dns.Primary, "--backup", dns.Backup },
-            ElevationPendingText);
+        // 应用清单为 requireAdministrator，直接写入即可
+        bool ok = await _services.DnsService.ApplyAsync(target, dns);
+        DnsStatus = ok ? $"已应用：{dns.AddressText}" : "应用失败，请查看日志了解详情。";
+        await RefreshCurrentDnsAsync();
     }
 
     /// <summary>把 DNS 改回自动获取。</summary>
@@ -396,136 +385,9 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        if (ShellHelper.IsElevated())
-        {
-            bool ok = await _services.DnsService.ResetToAutomaticAsync(target);
-            DnsStatus = ok ? "已将 DNS 改为自动获取(DHCP)。" : "改为自动获取失败，请查看日志。";
-            await RefreshCurrentDnsAsync();
-            return;
-        }
-
-        await RunElevatedDnsAsync(Array.Empty<string>(), ElevationPendingText);
-    }
-
-    /// <summary>
-    /// 通过提权子进程执行 DNS 设置。
-    /// <para>
-    /// 子进程没有界面，因此约定一个结果文件：主进程在等待期内轮询该文件，
-    /// 拿到结果后先删除再回读网卡状态，从而给出真实反馈——
-    /// 旧实现只显示「已请求授权」，用户无从判断是否真的改成功。
-    /// </para>
-    /// </summary>
-    private async Task RunElevatedDnsAsync(string[] extraArguments, string pendingText)
-    {
-        string resultPath = DnsResultFile.CreatePath();
-
-        var arguments = new List<string>
-        {
-            ElevatedCommands.ApplyDns,
-            extraArguments.Length == 0 ? "automatic" : "apply",
-            ElevatedCommands.DnsTarget, _services.Options.Auth.Host,
-            DnsResultFile.ResultPathArgument, resultPath,
-        };
-
-        // 带着界面上选中的网卡名字过去：提权子进程按名字解析，
-        // 与界面看到的必须是同一张网卡（否则「应用到 A 卡」可能落到 B 卡上）
-        if (_adapter is { } adapter && !string.IsNullOrWhiteSpace(adapter.Name))
-        {
-            arguments.Add(ElevatedCommands.AdapterNameOption);
-            arguments.Add(adapter.Name);
-        }
-
-        arguments.AddRange(extraArguments);
-
-        DnsStatus = pendingText;
-
-        DnsOperationResult? result = await RunElevatedAsync(
-            arguments.ToArray(),
-            resultPath,
-            DnsOperationResult.ReadFrom);
-
-        DnsStatus = result switch
-        {
-            null => "提权被取消，或已授权但未收到执行结果；请点击「刷新网卡与 DNS」确认。",
-            { Success: true } => $"{result.Message}（{result.AdapterDisplay}）",
-            _ => result.Message,
-        };
-
+        bool ok = await _services.DnsService.ResetToAutomaticAsync(target);
+        DnsStatus = ok ? "已将 DNS 改为自动获取(DHCP)。" : "改为自动获取失败，请查看日志。";
         await RefreshCurrentDnsAsync();
-    }
-
-    /// <summary>hosts 写入/恢复：同样走提权子进程 + 结果文件。</summary>
-    private async Task RunElevatedHostsAsync(bool apply)
-    {
-        string resultPath = HostsResultFile.CreatePath();
-
-        var arguments = new[]
-        {
-            ElevatedCommands.HostsAction,
-            apply ? "apply" : "restore",
-            HostsResultFile.ResultPathArgument, resultPath,
-        };
-
-        HostsStatus = ElevationPendingText;
-
-        HostsOperationResult? result = await RunElevatedAsync(
-            arguments,
-            resultPath,
-            HostsOperationResult.ReadFrom);
-
-        HostsStatus = result switch
-        {
-            null => "提权被取消，或已授权但未收到执行结果；请点击「刷新状态」确认。",
-            _ => result.Message,
-        };
-
-        await RefreshHostsAsync();
-    }
-
-    /// <summary>
-    /// 以管理员身份运行子命令并取回结果。
-    /// <para>
-    /// 子进程没有界面，因此约定一个结果文件：主进程等它退出后读取并清理。
-    /// 这样界面能给出真实结论，而不是停在「已请求授权」。
-    /// </para>
-    /// </summary>
-    private static async Task<TResult?> RunElevatedAsync<TResult>(
-        string[] arguments,
-        string resultPath,
-        Func<string, TResult?> readResult)
-        where TResult : class
-    {
-        Process? process = ShellHelper.RunElevated(arguments);
-        if (process is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            // 正常情况子进程写完结果文件就立即退出
-            await process.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(45)).Token);
-        }
-        catch (OperationCanceledException)
-        {
-            // 超时后仍尝试读一次结果文件
-        }
-
-        TResult? result = readResult(resultPath);
-
-        try
-        {
-            if (File.Exists(resultPath))
-            {
-                File.Delete(resultPath);
-            }
-        }
-        catch
-        {
-            // 清理失败不影响结果展示
-        }
-
-        return result;
     }
 
     // ---------------- 系统首选网卡（IPv4 接口跃点 + 默认路由跃点） ----------------
@@ -538,8 +400,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// 路由选择按路由自身跃点走，所以必须连默认路由一起改，选路才会真的翻到首选网卡。
     /// </para>
     /// <para>
-    /// 已提权时直接改；否则走提权子进程 + 结果文件——与 DNS 同样的模式，
-    /// 因为改跃点同样需要管理员权限，且界面必须拿到真实结论而不是停在「已请求授权」。
+    /// 应用清单为 requireAdministrator，进程始终以管理员身份运行，直接修改即可。
     /// </para>
     /// </summary>
     public async Task SetSystemPreferredAsync()
@@ -553,10 +414,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
         AdapterInfo adapter = _adapter.Value;
 
-        // 已提权就直接改；否则提示等待 UAC，实际提权由 launcher 负责
-        AdapterPriorityStatus = AdapterPriorityLauncher.RequiresElevation
-            ? ElevationPendingText
-            : "正在设置系统首选网卡…";
+        AdapterPriorityStatus = "正在设置系统首选网卡…";
 
         AdapterPriorityRunResult result = await _priorityLauncher.ApplyAsync(adapter.Name, adapter.Display);
         AdapterPriorityStatus = result.Message;
@@ -573,9 +431,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        AdapterPriorityStatus = AdapterPriorityLauncher.RequiresElevation
-            ? ElevationPendingText
-            : "正在恢复系统自动跃点…";
+        AdapterPriorityStatus = "正在恢复系统自动跃点…";
 
         AdapterPriorityRunResult result = await _priorityLauncher.RestoreAsync();
         AdapterPriorityStatus = result.Message;
@@ -680,18 +536,13 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        if (ShellHelper.IsElevated())
-        {
-            HostsApplyResult result = enable
-                ? await _services.HostsFile.ApplyAsync()
-                : await _services.HostsFile.RestoreAsync();
+        // 应用清单为 requireAdministrator，直接写入即可
+        HostsApplyResult result = enable
+            ? await _services.HostsFile.ApplyAsync()
+            : await _services.HostsFile.RestoreAsync();
 
-            HostsStatus = result.Message;
-            await RefreshHostsAsync();
-            return;
-        }
-
-        await RunElevatedHostsAsync(enable);
+        HostsStatus = result.Message;
+        await RefreshHostsAsync();
     }
 
     /// <summary>Ping 指定目标。</summary>

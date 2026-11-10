@@ -73,8 +73,10 @@ public sealed class LoginService : ILoginService
             .LoginAsync(@operator.ApplySuffix(userName), password, cancellationToken)
             .ConfigureAwait(false);
 
-        // 认证成功后立即落盘，保证下次开机自启可直接登录
-        if (result.IsSuccess)
+        // 认证成功后立即落盘，保证下次开机自启可直接登录。
+        // 只认明确的 Success：AlreadyOnline 是服务器按文件/文案推断的「该 IP 已在线」，
+        // 并没有验证这组账号密码，不能把它当作凭据有效的证据写盘。
+        if (result.Status == LoginStatus.Success)
         {
             _credentialStore.Save(userName, password, @operator);
         }

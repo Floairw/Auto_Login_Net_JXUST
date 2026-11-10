@@ -28,9 +28,10 @@ public partial class App : Application
         // 非打包（unpackaged）应用不会把命令行写进 args.Arguments，必须自行读取真实命令行
         string[] commandLine = StartupRouter.GetCommandLineArguments();
 
-        // 提权子命令（注册计划任务 / 应用 DNS）：执行完立即退出，不创建窗口。
-        // 必须排在单实例守卫之前：它们是主实例用 RunElevated 拉起的辅助进程，
-        // 一旦被重定向到主实例就会丢掉参数、导致提权操作悄悄不执行。
+        // 内部子命令（--hosts / --apply-dns / --adapter-priority 等）：执行完立即退出，不创建窗口。
+        // 应用清单为 requireAdministrator，界面操作已直接调用服务、不再拉起这些子进程；
+        // 保留它们是为了兼容旧参数与自动化/安装验证脚本。必须排在单实例守卫之前，
+        // 否则会被重定向到主实例、丢掉参数而静默不执行。
         int? elevatedExitCode = ElevatedCommands.TryExecute(commandLine);
         if (elevatedExitCode is not null)
         {
@@ -104,10 +105,11 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 退出时移除 SNI 修复的 hosts 托管块。
+    /// 退出时移除 SNI 修复的 hosts 托管块的兜底路径。
     /// <para>
     /// 分片代理跟着本进程跑，进程一退就没了；托管块留在 hosts 里会让这些域名指向
-    /// 127.0.0.2 上没人监听的端口，客户端直接连不上。应用以管理员身份运行时不再弹 UAC。
+    /// 127.0.0.2 上没人监听的端口，客户端直接连不上。正常退出已由
+    /// <c>MainWindow.ExitAsync</c> 显式等待清理，这里只兜底强杀/异常退出等来不及 await 的场景。
     /// </para>
     /// </summary>
     private static void HookSniFixExitCleanup()

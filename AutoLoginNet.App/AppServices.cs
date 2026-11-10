@@ -1,4 +1,5 @@
 using AutoLoginNet.App.Infrastructure;
+using AutoLoginNet.App.ViewModels;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Credentials;
@@ -20,7 +21,8 @@ namespace AutoLoginNet.App;
 /// </summary>
 public sealed class AppServices
 {
-    private readonly INetworkProbe _probe;
+    /// <summary>HTTP 探测用的基线实现；<see cref="HttpClient"/> 重建时必须一起重建。</summary>
+    private INetworkProbe _probe;
 
     /// <summary>「本次运行是否已经发起过启动时自动登录」的会话级标记。</summary>
     private int _autoLoginClaimed;
@@ -78,6 +80,10 @@ public sealed class AppServices
 
         SniFix = new SniFixService(Options, UiSettings, Log);
 
+        // 全局网络连接状态：外壳侧栏与首页必须共享同一个实例，否则两处状态会互相矛盾。
+        // 放在组合根上而不是某个页面里，页面重建（以及自启/正常两条启动路径）都不会产生第二份。
+        Connectivity = new ConnectivityViewModel(this);
+
         Log.Info(
             $"应用启动 v{AppVersion.Value}，认证服务器 {Options.Auth.Host}:{Options.Auth.Port}",
             "应用");
@@ -127,6 +133,15 @@ public sealed class AppServices
     public SniFixService SniFix { get; }
 
     /// <summary>
+    /// 全局网络连接状态：外壳侧栏与首页共享同一个实例。
+    /// <para>
+    /// 放在与进程同生命周期的组合根上：首页在 <c>MainWindow</c> 构造期间创建，
+    /// 此时 <see cref="App.MainWindow"/> 仍为 null，页面自己 new 一份会让侧栏订阅另一份实例。
+    /// </para>
+    /// </summary>
+    public ConnectivityViewModel Connectivity { get; }
+
+    /// <summary>
     /// 开机自启路径的静默登录结果：true 成功、false 失败、null 表示本进程没有走过静默登录。
     /// <para>
     /// 界面据此还原「已在线」状态——否则用户打开自启实例后，注销按钮会因为「还没检测过网络环境」而不可用。
@@ -174,6 +189,10 @@ public sealed class AppServices
         HttpClient old = HttpClient;
         HttpClient = CreateHttpClient(Options);
         old.Dispose();
+
+        // NetworkProbe 的 HTTP 探测直接使用 HttpClient，旧实例已 Dispose；
+        // 不重建它会让「改完 HTTP 超时」之后的网络检测恒定失败（ObjectDisposedException 被内部吞掉）。
+        _probe = new NetworkProbe(HttpClient, Log);
 
         Authenticator = new DrComAuthenticator(Options, HttpClient, Log);
         NetworkDetector = new NetworkDetector(Options, _probe, Log);

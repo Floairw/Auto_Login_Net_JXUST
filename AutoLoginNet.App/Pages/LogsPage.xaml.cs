@@ -27,17 +27,26 @@ public sealed partial class LogsPage : Page
         // 不在这里退订：页面被缓存后 Unloaded 会先于下次 Loaded 触发，
         // 退订后再回到本页就会失去自动滚动。视图模型与页面的生命周期本就一致。
         ViewModel.Flushed += OnFlushed;
-        Loaded += OnLoaded;
 
-        ViewModel.Refresh();
+        // 不在构造函数里读日志：紧接其后的 Loaded 会再加载一次，构造阶段的读盘纯属重复，
+        // 页面被缓存后再次显示时也只有 Loaded 触发，统一放在 Loaded 处理即可。
+        Loaded += OnLoaded;
     }
 
     public LogsViewModel ViewModel { get; }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        ViewModel.Refresh();
-        ScrollToLatestIfPinned();
+        try
+        {
+            await ViewModel.RefreshAsync();
+            ScrollToLatestIfPinned();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"加载运行日志失败：{ex}", "日志");
+        }
     }
 
     private void OnFlushed(object? sender, EventArgs e) => ScrollToLatestIfPinned();
@@ -72,10 +81,17 @@ public sealed partial class LogsPage : Page
         };
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e)
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        ViewModel.Refresh();
-        ScrollToLatestIfPinned();
+        try
+        {
+            await ViewModel.RefreshAsync();
+            ScrollToLatestIfPinned();
+        }
+        catch (Exception ex)
+        {
+            App.Services?.Log.Error($"刷新运行日志失败：{ex}", "日志");
+        }
     }
 
     private async void Clear_Click(object sender, RoutedEventArgs e)

@@ -148,16 +148,38 @@ public sealed class WindowsHostsFileService : IHostsFileService
             cancellationToken);
     }
 
-    public Task<HostsApplyResult> RemoveBlockAsync(HostsBlock block, CancellationToken cancellationToken = default)
+    public async Task<HostsApplyResult> RemoveBlockAsync(HostsBlock block, CancellationToken cancellationToken = default)
     {
-        return WriteAsync(
+        // 托管块未闭合（外部截断/断电半写）时边界不可信，删除会把块后的用户条目一起丢掉：
+        // 这里直接拒绝，绝不猜。
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                string content = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
+                if (!HostsFile.TryRemoveBlock(content, block, out _))
+                {
+                    const string message = "hosts 中的托管块缺少结束标记（可能被外部截断或被安全软件改写），"
+                        + "为安全起见未做任何修改；请手动检查 hosts，或先重新写入托管块再移除";
+                    _log.Error($"移除 hosts 托管块失败：{message}", "HOSTS");
+                    return HostsApplyResult.Failure(message);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"读取 hosts 文件失败：{ex.Message}", "HOSTS");
+            return HostsApplyResult.Failure($"读取 hosts 文件失败：{ex.Message}");
+        }
+
+        return await WriteAsync(
             // 用 lambda 包一层：RemoveBlock 带可选参数，方法组无法直接转成 Func<string,string>
             original => HostsFile.RemoveBlock(original, block),
             action: "移除",
             successMessage: $"已移除程序写入的{DescribeBlock(block)}规则，其余内容保持不变",
             block,
             Array.Empty<HostsEntry>(),
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static string DescribeBlock(HostsBlock block)

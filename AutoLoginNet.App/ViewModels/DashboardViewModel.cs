@@ -118,10 +118,21 @@ public sealed class DashboardViewModel : ObservableObject
         ? "已注册「登录时」触发的高优先级计划任务"
         : "未注册计划任务，开机后需要手动登录";
 
-    /// <summary>刷新开机自启状态（页面每次显示时调用）。</summary>
-    public void RefreshAutoStart()
+    /// <summary>
+    /// 刷新开机自启状态（页面每次显示时调用）。
+    /// <para>
+    /// <c>AutoStart.IsEnabled</c> 内部会同步调用 schtasks /Query 并等待进程退出（最长约 10 秒），
+    /// 直接在 UI 线程读取会把首页冻结住，因此查询放到后台线程，拿到结果后再回 UI 线程更新属性。
+    /// </para>
+    /// </summary>
+    /// <returns>最新的开机自启状态。</returns>
+    public async Task<bool> RefreshAutoStartAsync()
     {
-        AutoStartEnabled = _services.AutoStart.IsEnabled;
+        bool enabled = await Task.Run(() => _services.AutoStart.IsEnabled);
+
+        // await 默认回到调用方的 UI 上下文，这里写属性才不会跨线程触发 PropertyChanged
+        AutoStartEnabled = enabled;
+        return enabled;
     }
 
     /// <summary>
@@ -138,46 +149,14 @@ public sealed class DashboardViewModel : ObservableObject
 
         var command = new AutoStartCommand(ShellHelper.ExecutablePath, StartupRouter.AutoStartArgument);
 
-        if (ShellHelper.IsElevated())
-        {
-            bool ok = await _services.AutoStart.SetEnabledAsync(enabled, command);
-            RefreshAutoStart();
+        // 应用清单为 requireAdministrator，进程始终以管理员身份运行，直接注册/删除计划任务即可
+        bool ok = await _services.AutoStart.SetEnabledAsync(enabled, command);
+        await RefreshAutoStartAsync();
 
-            StatusTitle = ok ? "开机自启已更新" : "开机自启设置失败";
-            StatusMessage = ok
-                ? (enabled ? "已注册「登录时」触发的高优先级计划任务。" : "已移除开机自启计划任务。")
-                : _services.AutoStart.LastError ?? "未知错误";
-            return;
-        }
-
-        // 非管理员：由提权进程完成注册
-        System.Diagnostics.Process? elevated = ShellHelper.RunElevated(
-            ElevatedCommands.RegisterAutoStart, enabled ? "1" : "0");
-
-        if (elevated is null)
-        {
-            StatusTitle = "已取消";
-            StatusMessage = "未获得管理员授权，开机自启设置保持不变。";
-            RefreshAutoStart();
-            return;
-        }
-
-        StatusTitle = "已请求管理员授权";
-        StatusMessage = enabled
-            ? "在 UAC 窗口中确认后，登录时将自动完成认证。"
-            : "在 UAC 窗口中确认后，开机自启将被移除。";
-
-        // 等待提权进程真正退出后再回读状态，避免用固定延时猜时间
-        try
-        {
-            await elevated.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(45)).Token);
-        }
-        catch (OperationCanceledException)
-        {
-            // 超时也回读一次，界面以真实状态为准
-        }
-
-        RefreshAutoStart();
+        StatusTitle = ok ? "开机自启已更新" : "开机自启设置失败";
+        StatusMessage = ok
+            ? (enabled ? "已注册「登录时」触发的高优先级计划任务。" : "已移除开机自启计划任务。")
+            : _services.AutoStart.LastError ?? "未知错误";
     }
 
     public string UserName

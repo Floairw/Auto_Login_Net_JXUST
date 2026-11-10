@@ -90,10 +90,12 @@ public sealed class JsonCredentialStore : ICredentialStore
 
         string trimmedUserName = userName.Trim();
 
-        // 内容未变时不重复写入：每次登录成功都会调用 Save，
-        // 若每次都落盘会产生大量无意义的「凭据已保存」日志与磁盘写入。
+        // 判重、写盘与内存记录放在同一把锁里：否则两个线程同时 Save 时会各自写同一路径，
+        // 后写的覆盖先写的，_lastSaved 也可能与实际文件不一致。
         lock (_sync)
         {
+            // 内容未变时不重复写入：每次登录成功都会调用 Save，
+            // 若每次都落盘会产生大量无意义的「凭据已保存」日志与磁盘写入。
             if (_lastSaved is { } last
                 && string.Equals(last.UserName, trimmedUserName, StringComparison.Ordinal)
                 && string.Equals(last.Password, password, StringComparison.Ordinal)
@@ -101,32 +103,28 @@ public sealed class JsonCredentialStore : ICredentialStore
             {
                 return;
             }
-        }
 
-        try
-        {
-            var record = new CredentialRecord
+            try
             {
-                SchemaVersion = CredentialRecord.CurrentSchemaVersion,
-                UserName = trimmedUserName,
-                Password = _protector.Protect(password),
-                Operator = @operator,
-                SavedAt = DateTimeOffset.Now,
-            };
+                var record = new CredentialRecord
+                {
+                    SchemaVersion = CredentialRecord.CurrentSchemaVersion,
+                    UserName = trimmedUserName,
+                    Password = _protector.Protect(password),
+                    Operator = @operator,
+                    SavedAt = DateTimeOffset.Now,
+                };
 
-            string json = JsonSerializer.Serialize(record, AppJsonContext.Default.CredentialRecord);
-            AtomicFile.WriteAllText(FilePath, json);
-
-            lock (_sync)
-            {
+                string json = JsonSerializer.Serialize(record, AppJsonContext.Default.CredentialRecord);
+                AtomicFile.WriteAllText(FilePath, json);
                 _lastSaved = (trimmedUserName, password, @operator);
-            }
 
-            _log.Info($"凭据已保存（账号 {record.UserName}，运营商 {@operator.ToDisplayName()}）", "凭据");
-        }
-        catch (Exception ex)
-        {
-            _log.Error($"保存凭据失败：{ex.Message}", "凭据");
+                _log.Info($"凭据已保存（账号 {record.UserName}，运营商 {@operator.ToDisplayName()}）", "凭据");
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"保存凭据失败：{ex.Message}", "凭据");
+            }
         }
     }
 

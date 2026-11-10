@@ -13,8 +13,9 @@ public sealed partial class DashboardPage : Page
 
     public DashboardPage()
     {
-        var mainWindow = App.MainWindow;
-        Connectivity = mainWindow?.Connectivity ?? new ConnectivityViewModel(App.Services);
+        // 与外壳侧栏共用组合根上的同一份实例：此时 App.MainWindow 尚未完成构造（静态属性还是 null），
+        // 回退成 new 一份会让侧栏订阅的实例永远不被首页的检测结果刷新。
+        Connectivity = App.Services.Connectivity;
 
         ViewModel = new DashboardViewModel(App.Services, Connectivity);
 
@@ -65,33 +66,50 @@ public sealed partial class DashboardPage : Page
 
         _initialized = true;
 
-        UpdateResultBar();
-        RefreshAutoStartState();
-
-        // 优先执行「启动时自动登录」：勾选后无需手动点「立即登录」
-        if (await ViewModel.TryAutoLoginOnStartupAsync())
+        try
         {
             UpdateResultBar();
-            return;
+            await RefreshAutoStartStateAsync();
+
+            // 优先执行「启动时自动登录」：勾选后无需手动点「立即登录」
+            if (await ViewModel.TryAutoLoginOnStartupAsync())
+            {
+                UpdateResultBar();
+                return;
+            }
+
+            if (App.Services.UiSettings.Current.AutoDetectOnStartup && !Connectivity.HasResult)
+            {
+                await ViewModel.DetectAsync();
+                UpdateResultBar();
+            }
         }
-
-        if (App.Services.UiSettings.Current.AutoDetectOnStartup && !Connectivity.HasResult)
+        catch (Exception ex)
         {
-            await ViewModel.DetectAsync();
-            UpdateResultBar();
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"首页加载失败：{ex}", "首页");
         }
     }
 
     /// <summary>OnLoaded 是否已执行过（页面被缓存后 Loaded 可能再次触发）。</summary>
     private bool _initialized;
 
-    /// <summary>回读开机自启状态，并同步开关位置。</summary>
-    private void RefreshAutoStartState()
+    /// <summary>
+    /// 回读开机自启状态，并同步开关位置。
+    /// 状态查询在后台线程完成，抑制标记要一直保持到回写结束，避免中途触发 Toggled 回环。
+    /// </summary>
+    private async Task RefreshAutoStartStateAsync()
     {
         _suppressAutoStartToggle = true;
-        ViewModel.RefreshAutoStart();
-        AutoStartToggle.IsOn = ViewModel.AutoStartEnabled;
-        _suppressAutoStartToggle = false;
+        try
+        {
+            await ViewModel.RefreshAutoStartAsync();
+            AutoStartToggle.IsOn = ViewModel.AutoStartEnabled;
+        }
+        finally
+        {
+            _suppressAutoStartToggle = false;
+        }
     }
 
     private async void AutoStartToggle_Toggled(object sender, RoutedEventArgs e)
@@ -151,49 +169,78 @@ public sealed partial class DashboardPage : Page
 
     private async void Detect_Click(object sender, RoutedEventArgs e)
     {
-        await ViewModel.DetectAsync();
-        UpdateResultBar();
+        try
+        {
+            await ViewModel.DetectAsync();
+            UpdateResultBar();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"检测网络时出错：{ex}", "网络");
+        }
     }
 
     private async void Login_Click(object sender, RoutedEventArgs e)
     {
-        await ViewModel.LoginAsync();
-        UpdateResultBar();
+        try
+        {
+            await ViewModel.LoginAsync();
+            UpdateResultBar();
+        }
+        catch (Exception ex)
+        {
+            App.Services?.Log.Error($"登录时出错：{ex}", "登录");
+        }
     }
 
     private async void Logout_Click(object sender, RoutedEventArgs e)
     {
-        bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
-            XamlRoot,
-            "注销（断开校园网认证）",
-            "注销会立即断开当前认证会话，此后将无法访问外网，校内系统也会无法访问。\n\n确定要注销吗？",
-            "确定注销");
-
-        if (!confirmed)
+        try
         {
-            return;
-        }
+            bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
+                XamlRoot,
+                "注销（断开校园网认证）",
+                "注销会立即断开当前认证会话，此后将无法访问外网，校内系统也会无法访问。\n\n确定要注销吗？",
+                "确定注销");
 
-        await ViewModel.LogoutAsync();
-        UpdateResultBar();
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await ViewModel.LogoutAsync();
+            UpdateResultBar();
+        }
+        catch (Exception ex)
+        {
+            App.Services?.Log.Error($"注销时出错：{ex}", "注销");
+        }
     }
 
     private async void ClearCredential_Click(object sender, RoutedEventArgs e)
     {
-        bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
-            XamlRoot,
-            "清除已保存的凭据",
-            "清除后开机自启将无法自动登录，需要重新输入密码。确定继续吗？",
-            "清除");
-
-        if (!confirmed)
+        try
         {
-            return;
-        }
+            bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
+                XamlRoot,
+                "清除已保存的凭据",
+                "清除后开机自启将无法自动登录，需要重新输入密码。确定继续吗？",
+                "清除");
 
-        ViewModel.ClearCredential();
-        PasswordInput.Password = string.Empty;
-        UpdateResultBar();
+            if (!confirmed)
+            {
+                return;
+            }
+
+            ViewModel.ClearCredential();
+            PasswordInput.Password = string.Empty;
+            UpdateResultBar();
+        }
+        catch (Exception ex)
+        {
+            App.Services?.Log.Error($"清除保存的凭据时出错：{ex}", "凭据");
+        }
     }
 
     private void ForgetPassword_Click(object sender, RoutedEventArgs e)

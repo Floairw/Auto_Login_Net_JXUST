@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using AutoLoginNet.Diagnostics;
@@ -27,12 +28,23 @@ public sealed class SniFragmentProxy : IAsyncDisposable
     /// <summary>转发缓冲区大小。</summary>
     private const int BufferSize = 16384;
 
+    /// <summary>同时处理的连接上限：超过后直接断开，避免异常客户端耗尽句柄与缓冲。</summary>
+    private const int MaxConcurrentConnections = 256;
+
     private readonly Dictionary<string, SniFixDomain> _targets;
     private readonly ILogService _log;
     private readonly string _listenAddress;
     private readonly int _listenPort;
     private readonly IDnsAResolver _resolver;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
+
+    /// <summary>连接并发槽位；每个被接受的连接占一个，结束时归还。</summary>
+    private readonly SemaphoreSlim _connectionSlots = new(MaxConcurrentConnections, MaxConcurrentConnections);
+
+    /// <summary>在途连接任务（id → task）；StopAsync 用它等待连接收敛。</summary>
+    private readonly ConcurrentDictionary<int, Task> _connections = new();
+
+    private int _connectionSequence;
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -204,6 +216,21 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                 }
             }
 
+            // 等待在途连接收敛（最多 5 秒）：否则 StopAsync 返回后仍有连接在跑，
+            // 端口释放与连接计数会出现时间窗偏差。
+            Task[] pending = _connections.Values.ToArray();
+            if (pending.Length > 0)
+            {
+                try
+                {
+                    await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // 超时或单个连接的异常不影响停止流程
+                }
+            }
+
             cts?.Dispose();
             _log.Info("SNI 修复代理已停止", LogCategory);
         }
@@ -251,12 +278,43 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                 }
 
                 Interlocked.Increment(ref _acceptedConnections);
-                _ = HandleClientAsync(client, cancellationToken);
+                if (!_connectionSlots.Wait(0))
+                {
+                    Interlocked.Increment(ref _failedConnections);
+                    _log.Warn($"SNI 修复代理连接数已达上限（{MaxConcurrentConnections}），已拒绝新连接", LogCategory);
+                    client.Dispose();
+                    continue;
+                }
+
+                int connectionId = Interlocked.Increment(ref _connectionSequence);
+                Task connectionTask = HandleClientTrackedAsync(client, cancellationToken);
+                _connections[connectionId] = connectionTask;
+
+                // 先登记再挂 continuation：即使任务此刻已经完成，ContinueWith 也会同步执行并移除登记，
+                // 不会留下永远不回收的条目。
+                _ = connectionTask.ContinueWith(
+                    completed => _connections.TryRemove(connectionId, out _),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
         }
         finally
         {
             Volatile.Write(ref _running, 0);
+        }
+    }
+
+    /// <summary>带并发槽位的连接处理：无论成功失败都归还槽位。</summary>
+    private async Task HandleClientTrackedAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await HandleClientAsync(client, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _connectionSlots.Release();
         }
     }
 

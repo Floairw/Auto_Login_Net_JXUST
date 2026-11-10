@@ -247,18 +247,30 @@ public static class HostsFile
     public static string ApplyManagedBlock(string originalContent, IReadOnlyList<HostsEntry> entries)
         => ApplyBlock(originalContent, HostsBlocks.Campus, entries);
 
-    /// <summary>移除指定托管块，返回剩余内容。</summary>
-    public static string RemoveBlock(string content, HostsBlock block, string newline = "\r\n")
+    /// <summary>
+    /// 尝试移除指定托管块。
+    /// <para>
+    /// 起始标记存在但结束标记缺失时（写入被外部截断、断电半写），块的边界不可信：
+    /// 此时拒绝删除并返回 false，否则会把块后面的用户手写条目一起丢掉。
+    /// </para>
+    /// </summary>
+    /// <param name="content">原文件内容。</param>
+    /// <param name="block">要移除的托管块。</param>
+    /// <param name="updated">移除后的内容；返回 false 时等于原内容。</param>
+    /// <param name="newline">输出使用的换行符。</param>
+    public static bool TryRemoveBlock(string content, HostsBlock block, out string updated, string newline = "\r\n")
     {
         ArgumentNullException.ThrowIfNull(block);
 
         if (string.IsNullOrEmpty(content))
         {
-            return string.Empty;
+            updated = string.Empty;
+            return true;
         }
 
         var kept = new List<string>();
         bool insideBlock = false;
+        bool foundBegin = false;
 
         foreach (string line in content.Split('\n'))
         {
@@ -267,6 +279,7 @@ public static class HostsFile
             if (!insideBlock && trimmed.Trim() == block.BeginMarker)
             {
                 insideBlock = true;
+                foundBegin = true;
                 continue;
             }
 
@@ -283,12 +296,27 @@ public static class HostsFile
             kept.Add(trimmed);
         }
 
+        if (foundBegin && insideBlock)
+        {
+            // 未闭合：不猜边界，原样返回并让调用方报错
+            updated = content;
+            return false;
+        }
+
         while (kept.Count > 0 && string.IsNullOrWhiteSpace(kept[^1]))
         {
             kept.RemoveAt(kept.Count - 1);
         }
 
-        return kept.Count == 0 ? string.Empty : string.Join(newline, kept) + newline;
+        updated = kept.Count == 0 ? string.Empty : string.Join(newline, kept) + newline;
+        return true;
+    }
+
+    /// <summary>移除指定托管块，返回剩余内容；块未闭合时原样返回（不改动任何行）。</summary>
+    public static string RemoveBlock(string content, HostsBlock block, string newline = "\r\n")
+    {
+        TryRemoveBlock(content, block, out string updated, newline);
+        return updated;
     }
 
     /// <summary>移除校园网托管块（保留旧入口）。</summary>

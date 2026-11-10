@@ -13,6 +13,10 @@ public sealed partial class FileLogService : ILogService
     private const int MaxInMemoryEntries = 20000;
 
     private readonly object _sync = new();
+
+    /// <summary>串行化文件写入与滚动；与内存队列的锁分开，界面线程读内存不受写盘阻塞。</summary>
+    private readonly object _fileSync = new();
+
     private readonly Queue<LogEntry> _recent = new();
     private readonly long _maxBytes;
     private readonly int _maxFiles;
@@ -50,7 +54,12 @@ public sealed partial class FileLogService : ILogService
                 {
                     _recent.Dequeue();
                 }
+            }
 
+            // 文件 I/O 不放进 _sync：GetRecent（界面线程）只需要内存队列，
+            // 不该被写盘阻塞；文件写入由独立的 _fileSync 串行化。
+            lock (_fileSync)
+            {
                 AppendToFile(entry);
             }
         }
@@ -129,6 +138,10 @@ public sealed partial class FileLogService : ILogService
             lock (_sync)
             {
                 _recent.Clear();
+            }
+
+            lock (_fileSync)
+            {
                 for (int i = 1; i <= _maxFiles; i++)
                 {
                     string rotated = $"{LogFilePath}.{i}";
@@ -149,6 +162,7 @@ public sealed partial class FileLogService : ILogService
         }
     }
 
+    /// <summary>追加一条日志到文件；调用方必须持有 <see cref="_fileSync"/>。</summary>
     private void AppendToFile(LogEntry entry)
     {
         string? directory = Path.GetDirectoryName(LogFilePath);

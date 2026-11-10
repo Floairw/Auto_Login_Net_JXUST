@@ -130,8 +130,9 @@ public static class ProcessRunner
     {
         try
         {
-            // GetEncoding(0) 取得当前 ANSI 代码页；.NET 在 Windows 上将 0 映射为 UTF-8，
-            // 但配合 UseShellExecute=false 时仍能正确解码 GBK 控制台输出
+            // GetEncoding(0) 取系统 ANSI 代码页（中文系统为 936）。netsh 等控制台程序在
+            // 重定向输出时按 ANSI/OEM 代码页写字节，必须用同一代码页解码，
+            // 否则中文网卡名与路由表列名会变成乱码（曾踩过，见 CHANGELOG 2.0.0）。
             return Encoding.GetEncoding(0);
         }
         catch

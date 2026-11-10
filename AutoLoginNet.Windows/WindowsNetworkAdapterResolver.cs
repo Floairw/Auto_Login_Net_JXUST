@@ -16,11 +16,28 @@ namespace AutoLoginNet.Network;
 /// </summary>
 public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
 {
+    /// <summary>执行 Find-NetRoute 的超时：只读查询正常在 1 秒内返回，15 秒足够兜底。</summary>
+    private const int PowerShellTimeoutMs = 15000;
+
     private readonly ILogService _log;
+    private readonly Func<string, CancellationToken, Task<string?>> _runPowerShellAsync;
 
     public WindowsNetworkAdapterResolver(ILogService log)
+        : this(log, null)
+    {
+    }
+
+    /// <summary>
+    /// 测试用构造：注入 PowerShell 命令执行器，单元测试就能用假输出覆盖
+    /// 「成功 / 空输出 / 非法 JSON / 非 IPv4」这些解析分支，
+    /// 不必依赖真实 <c>Find-NetRoute</c> 与本机网卡状态。
+    /// </summary>
+    internal WindowsNetworkAdapterResolver(
+        ILogService log,
+        Func<string, CancellationToken, Task<string?>>? runPowerShellAsync)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _runPowerShellAsync = runPowerShellAsync ?? DefaultRunPowerShellAsync;
     }
 
     public async Task<AdapterInfo?> ResolveAsync(string? target = null, CancellationToken cancellationToken = default)
@@ -42,7 +59,11 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
         return fallback;
     }
 
-    private async Task<AdapterInfo?> ResolveByRoutingAsync(string destination, CancellationToken cancellationToken)
+    /// <summary>
+    /// 按系统路由表为具体目标地址选网卡。抽成 internal 便于测试直接注入假输出验证解析，
+    /// 而不触发 <see cref="ResolveAsync"/> 里的「按默认网关回退」（回退会读真实网卡，测试环境下结果不确定）。
+    /// </summary>
+    internal async Task<AdapterInfo?> ResolveByRoutingAsync(string destination, CancellationToken cancellationToken = default)
     {
         // 强制以 UTF-8 输出，避免网卡中文名（如「以太网」「WLAN」）在重定向时变成乱码
         string command =
@@ -51,7 +72,7 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
             $"$r = Find-NetRoute -RemoteIPAddress '{destination}' | Select-Object -First 1; " +
             "if ($r) { [pscustomobject]@{ ip = $r.IPAddress; idx = $r.InterfaceIndex; alias = $r.InterfaceAlias } | ConvertTo-Json -Compress }";
 
-        string? json = await ProcessRunner.RunPowerShellAsync(command, 15000, cancellationToken).ConfigureAwait(false);
+        string? json = await _runPowerShellAsync(command, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(json))
         {
             return null;
@@ -173,4 +194,8 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
     private static bool IsIPv4(string value)
         => System.Net.IPAddress.TryParse(value, out var address)
             && address.AddressFamily == AddressFamily.InterNetwork;
+
+    /// <summary>生产默认执行器：真实执行 PowerShell（重定向输出按 UTF-8 解码），失败返回 null。</summary>
+    private static Task<string?> DefaultRunPowerShellAsync(string command, CancellationToken cancellationToken)
+        => ProcessRunner.RunPowerShellAsync(command, PowerShellTimeoutMs, cancellationToken);
 }

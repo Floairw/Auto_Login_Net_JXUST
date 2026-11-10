@@ -1,27 +1,12 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Diagnostics;
-using System.Security.Principal;
 
 namespace AutoLoginNet.App.Infrastructure;
 
 /// <summary>界面通用辅助：消息条、对话框、外部程序调用与提权。</summary>
 public static class ShellHelper
 {
-    /// <summary>当前进程是否以管理员身份运行。</summary>
-    public static bool IsElevated()
-    {
-        try
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     /// <summary>当前可执行文件路径。</summary>
     public static string ExecutablePath
         => Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
@@ -107,36 +92,6 @@ public static class ShellHelper
         {
             // 用户取消 UAC 或提权失败
             return false;
-        }
-    }
-
-    /// <summary>
-    /// 以管理员权限重新启动自身并传入参数（触发 UAC）。
-    /// 返回非 null 表示提权进程已成功拉起（调用方可据此读取其结果文件）；
-    /// 返回 null 表示用户取消了 UAC 授权或提权失败。
-    /// </summary>
-    public static Process? RunElevated(params string[] arguments)
-    {
-        try
-        {
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = ExecutablePath,
-                UseShellExecute = true,
-                Verb = "runas",
-            };
-
-            foreach (string argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-
-            return Process.Start(startInfo);
-        }
-        catch
-        {
-            // 用户取消 UAC 或提权失败
-            return null;
         }
     }
 

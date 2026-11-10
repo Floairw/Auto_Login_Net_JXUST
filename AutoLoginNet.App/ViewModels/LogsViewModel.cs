@@ -82,7 +82,7 @@ public sealed class LogsViewModel : ObservableObject
         Filter = new LogFilter();
         Filter.PropertyChanged += (_, _) => Rebuild();
 
-        RefreshCommand = new RelayCommand(Refresh);
+        RefreshCommand = new AsyncRelayCommand(RefreshAsync);
         ClearCommand = new AsyncRelayCommand(ClearAsync);
         OpenFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.DataDirectory));
 
@@ -144,13 +144,21 @@ public sealed class LogsViewModel : ObservableObject
     /// 只取内存缓冲会漏掉本次运行之前写入的历史，只取磁盘又看不到尚未落盘的最新几条，
     /// 因此两边都要读：以磁盘尾部为底座，再补上内存里磁盘尚未包含的记录。
     /// </para>
+    /// <para>
+    /// ReadFromDisk 会同步读完整个日志文件再截取尾部，日志较大时在 UI 线程执行会冻结界面，
+    /// 因此磁盘读取与合并放到后台线程；await 默认回到 UI 上下文，之后才更新集合与属性。
+    /// </para>
     /// </summary>
-    public void Refresh()
+    public async Task RefreshAsync()
     {
-        IReadOnlyList<LogEntry> fromDisk = _services.Log.ReadFromDisk(MaxVisible);
-        IReadOnlyList<LogEntry> buffered = _services.Log.GetRecent();
-
-        IReadOnlyList<LogEntry> loaded = Merge(fromDisk, buffered);
+        // 磁盘读取最耗时，整体丢到后台线程执行；await 结束后已回到 UI 线程，
+        // 此时再改 _all 和 ObservableCollection 才是安全的。
+        IReadOnlyList<LogEntry> loaded = await Task.Run(() =>
+        {
+            IReadOnlyList<LogEntry> fromDisk = _services.Log.ReadFromDisk(MaxVisible);
+            IReadOnlyList<LogEntry> buffered = _services.Log.GetRecent();
+            return Merge(fromDisk, buffered);
+        });
 
         lock (_sync)
         {

@@ -345,7 +345,8 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
                     return await FailApplyWithRollbackAsync(
                         $"设置「{change.Name}」接口跃点为 {change.Ipv4Target} 失败",
                         appliedInterfaces,
-                        appliedRoutes).ConfigureAwait(false);
+                        appliedRoutes,
+                        previous).ConfigureAwait(false);
                 }
 
                 appliedInterfaces.Add(change);
@@ -354,7 +355,7 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
             string? mismatch = await FindMismatchAsync(appliedInterfaces, cancellationToken).ConfigureAwait(false);
             if (mismatch is not null)
             {
-                return await FailApplyWithRollbackAsync(mismatch, appliedInterfaces, appliedRoutes).ConfigureAwait(false);
+                return await FailApplyWithRollbackAsync(mismatch, appliedInterfaces, appliedRoutes, previous).ConfigureAwait(false);
             }
 
             foreach (AdapterRouteChange change in routePlan.Changes)
@@ -364,7 +365,8 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
                     return await FailApplyWithRollbackAsync(
                         $"设置「{change.AdapterName}」默认路由（网关 {change.NextHop}）跃点为 {change.TargetMetric} 失败",
                         appliedInterfaces,
-                        appliedRoutes).ConfigureAwait(false);
+                        appliedRoutes,
+                        previous).ConfigureAwait(false);
                 }
 
                 appliedRoutes.Add(change);
@@ -373,7 +375,7 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
             string? routeMismatch = await FindRouteMismatchAsync(appliedRoutes, cancellationToken).ConfigureAwait(false);
             if (routeMismatch is not null)
             {
-                return await FailApplyWithRollbackAsync(routeMismatch, appliedInterfaces, appliedRoutes).ConfigureAwait(false);
+                return await FailApplyWithRollbackAsync(routeMismatch, appliedInterfaces, appliedRoutes, previous).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -827,16 +829,32 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
         return allSucceeded;
     }
 
-    /// <summary>应用失败后的收尾：尽力回滚接口与路由；回滚完整才删除恢复记录，否则保留供用户重试。</summary>
+    /// <summary>
+    /// 应用失败后的收尾：尽力回滚接口与路由，并恢复调用前的恢复记录。
+    /// <para>
+    /// 回滚成功只说明系统回到了「本次应用之前」的状态，不等于回到了「最早的原始跃点」：
+    /// 如果调用前已有旧快照（用户之前应用过一次还没恢复），必须把它原样写回存储，
+    /// 否则含最早原值的记录被删掉，用户再也无法一键恢复原值（重复 apply 失败就会踩到）。
+    /// 只有调用前没有旧快照时，回滚成功才代表系统回到原始状态，此时才删除记录。
+    /// </para>
+    /// </summary>
     private async Task<AdapterPriorityOutcome> FailApplyWithRollbackAsync(
         string reason,
         IReadOnlyList<AdapterMetricChange> appliedInterfaces,
-        IReadOnlyList<AdapterRouteChange> appliedRoutes)
+        IReadOnlyList<AdapterRouteChange> appliedRoutes,
+        AdapterPrioritySnapshot? previous)
     {
         bool rolledBack = await RollbackAsync(appliedInterfaces, appliedRoutes).ConfigureAwait(false);
         if (rolledBack)
         {
-            _store.Delete();
+            if (previous is null)
+            {
+                _store.Delete();
+            }
+            else if (!TrySaveSnapshot(previous, out string? restoreError))
+            {
+                _log.Warn($"回滚成功，但恢复记录写回失败：{restoreError}（系统已回到本次应用之前的跃点）", LogCategory);
+            }
         }
 
         string message = rolledBack

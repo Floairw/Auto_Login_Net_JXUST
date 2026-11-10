@@ -9,7 +9,7 @@ namespace AutoLoginNet.App.Infrastructure;
 /// 游戏平台 SNI 修复的本机服务：按开关维护「TLS 分片代理 + UU 协议伪装」的生命周期。
 /// <para>
 /// 职责边界：只负责「按启用分组启动/重启/停止本机代理」与读取设置；
-/// hosts 托管块的写入需要管理员权限，由调用方走提权子命令完成。
+/// hosts 托管块由调用方直接写入（应用清单为 requireAdministrator，进程始终以管理员身份运行）。
 /// </para>
 /// <para>
 /// 两层是互补的：TLS 分片代理处理 443 上的 SNI 阻断；UU 协议伪装处理 8764/8080 等
@@ -201,22 +201,20 @@ public sealed class SniFixService : IAsyncDisposable
     }
 
     /// <summary>
-    /// 进程退出前调用：把 hosts 托管块移除。
+    /// 退出前移除 hosts 托管块（可等待版本）。
     /// <para>
     /// 代理跟着本进程活着，进程一退代理就没了；hosts 还指向 127.0.0.2 会让这些域名
-    /// 连到没人监听的端口，客户端表现为「连不上服务器」。应用以管理员运行时这一步不再弹 UAC。
+    /// 连到没人监听的端口，客户端表现为「连不上服务器」。正常退出路径必须 await 本方法，
+    /// 不能把清理只挂在 ProcessExit 上（强杀、崩溃或退出超时都会残留托管块）。
     /// </para>
     /// </summary>
-    public void RemoveHostsBlockOnExit(IHostsFileService hosts)
+    public async Task RemoveHostsBlockAsync(IHostsFileService hosts)
     {
-        if (EnabledGroups.Count == 0 && !IsRunning)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(hosts);
 
         try
         {
-            HostsApplyResult result = hosts.RemoveBlockAsync(HostsBlocks.SniFix).GetAwaiter().GetResult();
+            HostsApplyResult result = await hosts.RemoveBlockAsync(HostsBlocks.SniFix).ConfigureAwait(false);
             if (!result.Success)
             {
                 _log.Warn($"退出时移除 hosts 托管块失败：{result.Message}", "SNI修复");
@@ -227,6 +225,12 @@ public sealed class SniFixService : IAsyncDisposable
             _log.Warn($"退出时移除 hosts 托管块异常：{ex.Message}", "SNI修复");
         }
     }
+
+    /// <summary>
+    /// <see cref="RemoveHostsBlockAsync"/> 的同步兜底：只给 ProcessExit 这类无法 await 的收尾用。
+    /// </summary>
+    public void RemoveHostsBlockOnExit(IHostsFileService hosts)
+        => RemoveHostsBlockAsync(hosts).GetAwaiter().GetResult();
 
     public async ValueTask DisposeAsync()
     {

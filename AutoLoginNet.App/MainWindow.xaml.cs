@@ -36,10 +36,10 @@ public sealed partial class MainWindow : Window
     /// <summary>上网网卡选择（托盘菜单与网络页共用同一份偏好）。</summary>
     private readonly AdapterSwitcher _adapterSwitcher;
 
-    /// <summary>系统首选网卡的统一入口：托盘与网络工具页走同一条提权链路。</summary>
+    /// <summary>系统首选网卡的统一入口：托盘与网络工具页走同一条链路。</summary>
     private readonly AdapterPriorityLauncher _adapterPriorityLauncher;
 
-    /// <summary>托盘网卡切换是否正在进行（1 表示进行中）：防止连点叠出多个 UAC 窗口。</summary>
+    /// <summary>托盘网卡切换是否正在进行（1 表示进行中）：防止连点重复改系统跃点。</summary>
     private int _adapterSwitchRunning;
 
     /// <summary>
@@ -59,6 +59,9 @@ public sealed partial class MainWindow : Window
 
     private bool _hiddenToTray;
     private bool _exiting;
+
+    /// <summary>是否已允许真正关闭窗口（退出清理完成后的第二次 Close 才置 true）。</summary>
+    private bool _allowClose;
     private IntPtr _hwnd;
     private SubclassProc? _subclassProc;
     private bool _activateRetryHooked;
@@ -79,8 +82,8 @@ public sealed partial class MainWindow : Window
         Theme = new ThemeService(RootGrid);
         Theme.Apply(ThemeService.Parse(App.Services.UiSettings.Current.Theme));
 
-        // 侧栏状态与首页共享同一个连接状态模型
-        Connectivity = new ConnectivityViewModel(App.Services);
+        // 侧栏状态与首页共享同一个连接状态模型（进程级实例，见 AppServices.Connectivity）
+        Connectivity = App.Services.Connectivity;
         Connectivity.StatusChanged += (_, text) => PaneStatusText.Text = text;
 
         Nav.SelectedItem = Nav.MenuItems[0];
@@ -524,25 +527,38 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // 退出清理完成后的那次 Close 才是真关闭
+        if (_allowClose)
+        {
+            return;
+        }
+
+        // 清理期间用户再点关闭：继续取消，等清理完成由 ExitAsync 统一关闭
         if (_exiting)
         {
+            args.Cancel = true;
             return;
         }
 
         try
         {
-            if (!App.Services.UiSettings.Current.CloseToTray || _tray is null || !_tray.IsAvailable)
+            if (App.Services.UiSettings.Current.CloseToTray && _tray is not null && _tray.IsAvailable)
             {
+                args.Cancel = true;
+                HideToTray();
                 return;
             }
-
-            args.Cancel = true;
-            HideToTray();
         }
         catch
         {
             // 读取设置失败时按「关闭即退出」处理
         }
+
+        // 退出路径：先取消这次关闭，等 hosts 托管块清理完成后再真正关闭。
+        // 直接放行会立刻销毁窗口并结束进程，异步清理来不及执行。
+        args.Cancel = true;
+        _exiting = true;
+        _ = ExitAsync();
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args) => DisposeTray();
@@ -570,7 +586,7 @@ public sealed partial class MainWindow : Window
     /// 托盘菜单切换上网网卡。
     /// <para>
     /// 与网络工具页的「设为系统首选网卡」完全一致：先保存偏好，再真正修改系统跃点；
-    /// 进程未提权时会弹出 UAC（菜单是用户主动点的，UAC 本身就是确认步骤，不再多弹一个对话框）。
+    /// 应用以管理员身份运行，操作直接生效（不再弹 UAC）。
     /// </para>
     /// <para>
     /// 「自动选择」等价于「恢复系统自动跃点」：有快照就恢复，没有快照就只保存偏好。
@@ -637,12 +653,31 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>托盘菜单「退出程序」：先摘图标，再关窗口，最后确保进程退出。</summary>
-    private void ExitFromTray()
+    /// <summary>托盘菜单「退出程序」：先摘图标，再移除 hosts 托管块，最后关窗口并结束进程。</summary>
+    private async void ExitFromTray()
     {
+        if (_exiting)
+        {
+            return;
+        }
+
         _exiting = true;
         DisposeTray();
+        await ExitAsync();
+    }
 
+    /// <summary>
+    /// 退出前把 SNI 修复的 hosts 托管块移除，再关闭窗口并结束进程。
+    /// <para>
+    /// 清理必须在这里 await 完成：只挂在 <see cref="AppDomain.ProcessExit"/> 上时，
+    /// 强杀、崩溃或退出超时都会留下指向 127.0.0.2:443 的托管块，相关域名在下次启动前不可用。
+    /// </para>
+    /// </summary>
+    private async Task ExitAsync()
+    {
+        await CleanupHostsBlockAsync();
+
+        _allowClose = true;
         try
         {
             Close();
@@ -653,6 +688,24 @@ public sealed partial class MainWindow : Window
         }
 
         Environment.Exit(0);
+    }
+
+    /// <summary>退出前的 hosts 托管块清理；失败只记日志，不阻止退出。</summary>
+    private static async Task CleanupHostsBlockAsync()
+    {
+        if (App.Services is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await App.Services.SniFix.RemoveHostsBlockAsync(App.Services.HostsFile);
+        }
+        catch (Exception ex)
+        {
+            App.Services.Log.Warn($"退出前移除 hosts 托管块失败：{ex.Message}", "SNI修复");
+        }
     }
 
     private void DisposeTray()

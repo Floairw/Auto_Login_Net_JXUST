@@ -53,8 +53,16 @@ public sealed partial class NetworkPage : Page
 
     private async void RefreshAdapter_Click(object sender, RoutedEventArgs e)
     {
-        await ViewModel.InitializeAsync();
-        SyncAdapterSelection();
+        try
+        {
+            await ViewModel.InitializeAsync();
+            SyncAdapterSelection();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"刷新网卡列表时出错：{ex}", "网卡");
+        }
     }
 
     /// <summary>把下拉选中项对齐到当前偏好（初始化、刷新、托盘切换后都要对齐一次）。</summary>
@@ -81,8 +89,16 @@ public sealed partial class NetworkPage : Page
             return;
         }
 
-        await ViewModel.SelectAdapterAsync(choice.Name);
-        SyncAdapterSelection();
+        try
+        {
+            await ViewModel.SelectAdapterAsync(choice.Name);
+            SyncAdapterSelection();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"切换上网网卡时出错：{ex}", "网卡");
+        }
     }
 
     private async void Measure_Click(object sender, RoutedEventArgs e)
@@ -91,6 +107,11 @@ public sealed partial class NetworkPage : Page
         try
         {
             await ViewModel.MeasureAsync();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"测速时出错：{ex}", "测速");
         }
         finally
         {
@@ -105,6 +126,11 @@ public sealed partial class NetworkPage : Page
         {
             await ViewModel.ApplyRecommendedAsync();
         }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"应用推荐 DNS 时出错：{ex}", "DNS");
+        }
         finally
         {
             App.MainWindow?.SetBusy(false);
@@ -118,6 +144,11 @@ public sealed partial class NetworkPage : Page
         {
             await ViewModel.SetAutomaticAsync();
         }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"恢复自动 DNS 时出错：{ex}", "DNS");
+        }
         finally
         {
             App.MainWindow?.SetBusy(false);
@@ -129,8 +160,8 @@ public sealed partial class NetworkPage : Page
     /// <summary>
     /// 把当前网卡设为系统首选。
     /// <para>
-    /// 确认框必须讲清三件事：会改变系统选路、需要 UAC、可一键恢复——
-    /// 用户知道要发生什么、失败了怎么还原，才不会把网络异常误当成程序故障。
+    /// 确认框必须讲清三件事：会改变系统选路、失败怎么恢复、会不会再提权——
+    /// 用户知道要发生什么，才不会把网络异常误当成程序故障。
     /// </para>
     /// </summary>
     private async void SetSystemPreferred_Click(object sender, RoutedEventArgs e)
@@ -143,8 +174,8 @@ public sealed partial class NetworkPage : Page
                 "将修改系统 IPv4 接口跃点：选定的上网网卡改为 10，其余已连接网卡改为 9000，"
                 + "让系统优先从这张网卡上网。\n\n"
                 + "这会改变系统选路（可能影响其它网卡上的网络），但不会禁用任何网卡。\n"
-                + "需要管理员权限，点击「确定」后会弹出 UAC 授权窗口；之后可随时点「恢复系统自动跃点」还原。",
-                "确定并提权");
+                + "程序以管理员身份运行，点击「确定」后直接生效、不会再弹 UAC；之后可随时点「恢复系统自动跃点」还原。",
+                "确定");
 
             if (!confirmed)
             {
@@ -177,8 +208,8 @@ public sealed partial class NetworkPage : Page
                 XamlRoot,
                 "恢复系统自动跃点",
                 "将按上次应用前保存的快照，把各网卡的 IPv4 接口跃点恢复成原值，系统重新按默认跃点自动选路。\n\n"
-                + "需要管理员权限，点击「确定」后会弹出 UAC 授权窗口。是否继续？",
-                "确定并提权");
+                + "程序以管理员身份运行，点击「确定」后直接生效、不会再弹 UAC。是否继续？",
+                "确定");
 
             if (!confirmed)
             {
@@ -203,7 +234,15 @@ public sealed partial class NetworkPage : Page
 
     private async void Ping_Click(object sender, RoutedEventArgs e)
     {
-        await ViewModel.PingAsync();
+        try
+        {
+            await ViewModel.PingAsync();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"Ping 测试失败：{ex}", "网络工具");
+        }
     }
 
     private async void CampusSpeedTest_Click(object sender, RoutedEventArgs e)
@@ -261,16 +300,23 @@ public sealed partial class NetworkPage : Page
 
     private async void RefreshHosts_Click(object sender, RoutedEventArgs e)
     {
-        await ViewModel.RefreshHostsAsync();
+        try
+        {
+            await ViewModel.RefreshHostsAsync();
 
-        _suppressHostsToggle = true;
-        HostsToggle.IsOn = ViewModel.HostsIsOn;
-        _suppressHostsToggle = false;
+            _suppressHostsToggle = true;
+            HostsToggle.IsOn = ViewModel.HostsIsOn;
+            _suppressHostsToggle = false;
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"刷新 hosts 状态时出错：{ex}", "hosts");
+        }
     }
 
     /// <summary>
-    /// 以管理员权限用记事本打开 hosts 文件。
-    /// hosts 位于系统目录，普通权限下记事本无法保存修改，因此这里直接提权打开。
+    /// 用记事本打开 hosts 文件，并确保记事本具有管理员权限（否则无法保存修改）。
     /// </summary>
     private async void EditHosts_Click(object sender, RoutedEventArgs e)
     {
@@ -305,7 +351,8 @@ public sealed partial class NetworkPage : Page
     /// <summary>
     /// 某个分组开关被切换：交给视图模型改设置、启停代理并重写 hosts 托管块。
     /// <para>
-    /// 首次开启会弹 UAC 写 hosts；界面先把忙碌态打开，避免用户在提权窗口弹着时又点别的按钮。
+    /// 首次开启会写 hosts（程序以管理员身份运行，不会弹 UAC）；界面先把忙碌态打开，
+    /// 避免用户在写盘期间又点别的按钮。
     /// </para>
     /// </summary>
     /// <param name="group">传 null 表示 UU 合并开关（加速器 + 远程一起改）。</param>
@@ -344,11 +391,19 @@ public sealed partial class NetworkPage : Page
 
     private async void RefreshSniFix_Click(object sender, RoutedEventArgs e)
     {
-        await ViewModel.RefreshSniFixAsync();
-        WriteSniFixToggles();
+        try
+        {
+            await ViewModel.RefreshSniFixAsync();
+            WriteSniFixToggles();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"刷新 SNI 修复状态时出错：{ex}", "SNI修复");
+        }
     }
 
-    /// <summary>把两个开关回写为设置里的真实状态（提权被取消时尤其重要）。</summary>
+    /// <summary>把两个开关回写为设置里的真实状态（写入 hosts 失败时尤其重要）。</summary>
     private void WriteSniFixToggles()
     {
         _suppressSniFixToggle = true;

@@ -22,11 +22,33 @@ public sealed partial class WindowsDnsService : IDnsService
     private readonly string _campusTarget;
     private readonly ILogService _log;
 
+    /// <summary>netsh 命令执行器；抽成委托后单元测试可注入假输出，验证「写入失败怎么回滚」。</summary>
+    private readonly Func<string, IReadOnlyList<string>, int, CancellationToken, Task<ProcessOutcome>> _runNetshAsync;
+
+    /// <summary>PowerShell 命令执行器；与 netsh 分开是因为两者输出编码不同，测试也需分别注入。</summary>
+    private readonly Func<string, int, CancellationToken, Task<string?>> _runPowerShellAsync;
+
     public WindowsDnsService(INetworkAdapterResolver resolver, string campusTarget, ILogService log)
+        : this(resolver, campusTarget, log, null, null)
+    {
+    }
+
+    /// <summary>
+    /// 测试用构造：注入命令执行器，单元测试就能验证「写失败恢复原值、复位后回读确认」，
+    /// 而<b>不必真的改动机器网络设置</b>。
+    /// </summary>
+    internal WindowsDnsService(
+        INetworkAdapterResolver resolver,
+        string campusTarget,
+        ILogService log,
+        Func<string, IReadOnlyList<string>, int, CancellationToken, Task<ProcessOutcome>>? runNetshAsync,
+        Func<string, int, CancellationToken, Task<string?>>? runPowerShellAsync)
     {
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _campusTarget = string.IsNullOrWhiteSpace(campusTarget) ? "1.1.1.1" : campusTarget;
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _runNetshAsync = runNetshAsync ?? DefaultRunNetshAsync;
+        _runPowerShellAsync = runPowerShellAsync ?? DefaultRunPowerShellAsync;
     }
 
     public IReadOnlyList<DnsProvider> Providers { get; } = new[]
@@ -43,7 +65,7 @@ public sealed partial class WindowsDnsService : IDnsService
 
     public async Task<DnsPair?> GetCurrentDnsAsync(AdapterInfo adapter, CancellationToken cancellationToken = default)
     {
-        var outcome = await ProcessRunner.RunAsync(
+        var outcome = await _runNetshAsync(
             "netsh.exe",
             new[] { "interface", "ipv4", "show", "dnsservers", adapter.Name },
             8000,
@@ -68,6 +90,14 @@ public sealed partial class WindowsDnsService : IDnsService
             return false;
         }
 
+        // 先记住写入前的 DNS：两条命令路径都失败、或命令成功但回读未生效时要按原样恢复，
+        // 否则网卡可能停在「首选改了、备选没改」这类半改状态，用户还得手动去网络连接里改回来。
+        DnsPair? previous = await GetCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
+        if (previous is null)
+        {
+            _log.Warn($"读取写入前的 DNS 失败（{adapter.Display}），本次写入失败时将无法自动恢复原配置", "DNS");
+        }
+
         if (await TryApplyWithNetshAsync(adapter, dns, cancellationToken).ConfigureAwait(false)
             || await TryApplyWithPowerShellAsync(adapter, dns, cancellationToken).ConfigureAwait(false))
         {
@@ -82,16 +112,51 @@ public sealed partial class WindowsDnsService : IDnsService
             _log.Error(
                 $"DNS 设置未生效（{adapter.Display}）：期望首选 {dns.Primary}，实际 {applied?.AddressText ?? "无"}",
                 "DNS");
+            await TryRestorePreviousDnsAsync(adapter, previous, cancellationToken).ConfigureAwait(false);
             return false;
         }
 
         _log.Error($"设置 DNS 失败（{adapter.Display}）：netsh 与 PowerShell 两条路径均未成功", "DNS");
+        await TryRestorePreviousDnsAsync(adapter, previous, cancellationToken).ConfigureAwait(false);
         return false;
+    }
+
+    /// <summary>
+    /// 写入失败后的尽力恢复：原为手动配置就重新写回原地址，原为自动获取就改回 DHCP。
+    /// <para>
+    /// 恢复本身失败只记日志，不改变调用方已得出的「设置 DNS 失败」结论（返回值仍是 false）。
+    /// 读取写入前配置失败（previous 为 null）时无从恢复，直接返回。
+    /// </para>
+    /// </summary>
+    private async Task TryRestorePreviousDnsAsync(
+        AdapterInfo adapter,
+        DnsPair? previous,
+        CancellationToken cancellationToken)
+    {
+        if (previous is null)
+        {
+            return;
+        }
+
+        DnsPair original = previous.Value;
+        bool restored = original.IsStatic
+            ? await TryApplyWithNetshAsync(adapter, original, cancellationToken).ConfigureAwait(false)
+                || await TryApplyWithPowerShellAsync(adapter, original, cancellationToken).ConfigureAwait(false)
+            : await ResetToAutomaticAsync(adapter, cancellationToken).ConfigureAwait(false);
+
+        if (restored)
+        {
+            _log.Warn($"设置 DNS 失败，已恢复原 DNS 配置（{adapter.Display}）：{original}", "DNS");
+        }
+        else
+        {
+            _log.Error($"设置 DNS 失败，恢复原 DNS 配置也失败（{adapter.Display}）：{original.AddressText}", "DNS");
+        }
     }
 
     public async Task<bool> ResetToAutomaticAsync(AdapterInfo adapter, CancellationToken cancellationToken = default)
     {
-        var netsh = await ProcessRunner.RunAsync(
+        var netsh = await _runNetshAsync(
             "netsh.exe",
             new[] { "interface", "ipv4", "set", "dnsservers", adapter.Name, "source=dhcp" },
             10000,
@@ -107,16 +172,24 @@ public sealed partial class WindowsDnsService : IDnsService
             ok = await ResetWithPowerShellAsync(adapter, cancellationToken).ConfigureAwait(false);
         }
 
-        if (ok)
-        {
-            _log.Info($"已将 {adapter.Display} 的 DNS 改为自动获取", "DNS");
-        }
-        else
+        if (!ok)
         {
             _log.Error($"改为自动获取失败（{adapter.Display}）", "DNS");
+            return false;
         }
 
-        return ok;
+        // 退出码为 0 不代表真的变成了自动获取：必须回读确认静态配置已被清空，
+        // 否则组策略/驱动拒绝写入时会向用户报告「假成功」。
+        // 解析不到任何 DNS（null）按「没有静态配置」处理：DHCP 没下发 DNS 时 netsh 就显示 None。
+        DnsPair? current = await GetCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
+        if (current is { IsStatic: true } currentDns)
+        {
+            _log.Error($"改为自动获取未生效（{adapter.Display}）：仍为静态 {currentDns.AddressText}", "DNS");
+            return false;
+        }
+
+        _log.Info($"已将 {adapter.Display} 的 DNS 改为自动获取", "DNS");
+        return true;
     }
 
     /// <summary>主路径：netsh（使用接口名作为位置参数）。</summary>
@@ -125,7 +198,7 @@ public sealed partial class WindowsDnsService : IDnsService
         DnsPair dns,
         CancellationToken cancellationToken)
     {
-        var setPrimary = await ProcessRunner.RunAsync(
+        var setPrimary = await _runNetshAsync(
             "netsh.exe",
             new[]
             {
@@ -145,7 +218,7 @@ public sealed partial class WindowsDnsService : IDnsService
 
         if (!string.IsNullOrWhiteSpace(dns.Backup))
         {
-            var addBackup = await ProcessRunner.RunAsync(
+            var addBackup = await _runNetshAsync(
                 "netsh.exe",
                 new[]
                 {
@@ -216,8 +289,7 @@ public sealed partial class WindowsDnsService : IDnsService
         AdapterInfo adapter,
         CancellationToken cancellationToken)
     {
-        string? output = await ProcessRunner
-            .RunPowerShellAsync(command, 20000, cancellationToken)
+        string? output = await _runPowerShellAsync(command, 20000, cancellationToken)
             .ConfigureAwait(false);
 
         if (output is null)
@@ -328,6 +400,21 @@ public sealed partial class WindowsDnsService : IDnsService
         => (line.Contains("DNS", StringComparison.OrdinalIgnoreCase)
                 && line.Contains("DHCP", StringComparison.OrdinalIgnoreCase))
             || line.Contains("通过 DHCP 配置的 DNS 服务器", StringComparison.Ordinal);
+
+    /// <summary>生产默认 netsh 执行器：真实调用 netsh，输出按控制台 OEM 代码页解码。</summary>
+    private static Task<ProcessOutcome> DefaultRunNetshAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        int timeoutMs,
+        CancellationToken cancellationToken)
+        => ProcessRunner.RunAsync(fileName, arguments, timeoutMs, cancellationToken);
+
+    /// <summary>生产默认 PowerShell 执行器：重定向输出按 UTF-8 解码，执行失败返回 null。</summary>
+    private static Task<string?> DefaultRunPowerShellAsync(
+        string command,
+        int timeoutMs,
+        CancellationToken cancellationToken)
+        => ProcessRunner.RunPowerShellAsync(command, timeoutMs, cancellationToken);
 
     private static string FirstLine(string text)
     {
