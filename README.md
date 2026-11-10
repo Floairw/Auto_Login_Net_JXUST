@@ -114,7 +114,8 @@ Setup/                 # 打包与安装脚本 + WiX 工程（见「构建」）
                        #   AutoLoginNet.Setup.wixproj：接进解决方案，VS / 命令行一键出 MSI
 
 docs/                  # 技术记录（不含代码）
-                       #   uu-blocking-bypass.md：UU 加速器在校园网下的三层封锁分析与绕过方案
+                       #   uu-blocking-analysis-report.md：UU 阻断修复的完整分析报告（阻断方式 / 实现方法 / 验证 / 风险）
+                       #   uu-blocking-bypass.md：三层封锁与绕过的实验记录与数据
 
 tools/                 # 独立验证工具（不进安装包、不被解决方案引用）
                        #   wd-poc：WinDivert 协议伪装验证程序（见该目录 README）
