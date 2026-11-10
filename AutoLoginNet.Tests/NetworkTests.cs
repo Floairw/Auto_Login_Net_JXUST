@@ -1,4 +1,5 @@
 using AutoLoginNet.Configuration;
+using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -308,6 +309,63 @@ public sealed class AdapterInfoTests
 [TestClass]
 public sealed class WindowsNetworkAdapterResolverTests
 {
+    [TestMethod]
+    public async Task ResolveByRoutingAsync_ParsesIpv4SelectionFromJsonOutput()
+    {
+        var resolver = NewResolver("""{"ip":"10.22.0.5","idx":12,"alias":"以太网"}""");
+
+        AdapterInfo? resolved = await resolver.ResolveByRoutingAsync("10.17.8.18");
+
+        Assert.IsNotNull(resolved);
+        AdapterInfo adapter = resolved!.Value;
+        Assert.AreEqual(12, adapter.Index, "接口索引要用于 DnsClient 等按索引寻址的路径");
+        Assert.AreEqual("以太网", adapter.Name, "网卡别名（中文名）必须原样保留");
+        Assert.AreEqual("10.22.0.5", adapter.IPv4Address);
+    }
+
+    [TestMethod]
+    public async Task ResolveByRoutingAsync_EmptyOutput_ReturnsNull()
+    {
+        var resolver = NewResolver(string.Empty);
+
+        Assert.IsNull(
+            await resolver.ResolveByRoutingAsync("10.17.8.18"),
+            "PowerShell 没有输出（执行失败或路由表无结果）时应返回 null，交给默认网关回退");
+    }
+
+    [TestMethod]
+    public async Task ResolveByRoutingAsync_InvalidJson_ReturnsNullAndLogsDebug()
+    {
+        var log = new RecordingLogService();
+        var resolver = new WindowsNetworkAdapterResolver(
+            log,
+            (_, _) => Task.FromResult<string?>("这不是 JSON"));
+
+        Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), "非法输出不能抛异常，按解析失败处理");
+        Assert.IsTrue(log.Contains("解析路由网卡失败", LogLevel.Debug), "解析失败要留 Debug 日志便于排查编码/格式问题");
+    }
+
+    [TestMethod]
+    public async Task ResolveByRoutingAsync_NonIpv4Selection_ReturnsNull()
+    {
+        // Find-NetRoute 对 IPv6 目标会返回 IPv6 地址：不能当成 IPv4 网卡去改 DNS
+        var resolver = NewResolver("""{"ip":"fe80::1","idx":12,"alias":"以太网"}""");
+
+        Assert.IsNull(await resolver.ResolveByRoutingAsync("2001:4860:4860::8888"));
+    }
+
+    [TestMethod]
+    public async Task ResolveByRoutingAsync_MissingIp_ReturnsNull()
+    {
+        var resolver = NewResolver("""{"idx":12,"alias":"以太网"}""");
+
+        Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), "缺少 ip 字段的 JSON 不是有效选路结果");
+    }
+
+    /// <summary>用预置 JSON 构造解析器：不触发真实 Find-NetRoute，也不进入默认网关回退。</summary>
+    private static WindowsNetworkAdapterResolver NewResolver(string? json)
+        => new(new RecordingLogService(), (_, _) => Task.FromResult(json));
+
     [TestMethod]
     public async Task ResolveAsync_ReturnsAdapterWithIntactLocalizedName()
     {

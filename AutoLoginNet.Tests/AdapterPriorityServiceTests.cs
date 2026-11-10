@@ -675,6 +675,54 @@ public sealed class AdapterPriorityServiceTests
         Assert.AreEqual(0, saved.RoutesOrEmpty.Single(r => r.AdapterName == "WLAN").Metric);
     }
 
+    [TestMethod]
+    public async Task ApplyPreferred_SecondApplyFailureRestoresPreviousSnapshotInsteadOfDeletingIt()
+    {
+        using var fixture = new ServiceFixture();
+        // 第一次 apply 已成功：接口跃点已是 10/9000，但默认路由还停在 25/0（例如被系统重置），
+        // 这样第二次 apply 仍会真正进入写入路径，而不是因为「无需修改」提前返回。
+        fixture.Netsh
+            .With("以太网 2", AdapterPriorityPlanner.PreferredMetric)
+            .With("WLAN", AdapterPriorityPlanner.SecondaryMetric);
+        fixture.Netsh.SetRouteMetric("以太网 2", 25);
+        fixture.Netsh.SetRouteMetric("WLAN", 0);
+
+        // 第一次 apply 之前留下的原始快照：接口 25/35、默认路由 25/0。
+        var original = SnapshotWithRoutes(
+            "以太网 2",
+            new[] { ("以太网 2", 25), ("WLAN", 35) },
+            new[]
+            {
+                ("以太网 2", fixture.Netsh.GatewayOf("以太网 2"), 25),
+                ("WLAN", fixture.Netsh.GatewayOf("WLAN"), 0),
+            });
+        fixture.Store.Save(original);
+
+        // 第二次 apply 的第一条路由写入就失败：此时系统仍停在「第一次 apply 后」的状态，
+        // 回滚没有实际改动可撤，旧实现会因此把含最早原值的快照删掉。
+        fixture.Netsh.SetRouteFails = (name, _) => name == "以太网 2";
+
+        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
+
+        Assert.IsFalse(outcome.Success);
+        StringAssert.Contains(outcome.Message, "回滚");
+        Assert.IsTrue(
+            fixture.Store.Exists,
+            "第二次 apply 回滚成功只是回到第一次 apply 后的状态，最早的原始快照不能删");
+        AdapterPrioritySnapshot kept = fixture.Store.Load()!;
+        Assert.AreEqual("以太网 2", kept.PreferredName);
+        Assert.AreEqual(25, kept.Adapters.Single(a => a.Name == "以太网 2").Ipv4Metric, "快照必须仍是第一次 apply 前的原值");
+        Assert.AreEqual(35, kept.Adapters.Single(a => a.Name == "WLAN").Ipv4Metric);
+        Assert.AreEqual(25, kept.RoutesOrEmpty.Single(r => r.AdapterName == "以太网 2").Metric);
+        Assert.AreEqual(0, kept.RoutesOrEmpty.Single(r => r.AdapterName == "WLAN").Metric);
+
+        // 系统回到第二次 apply 之前的状态（即第一次 apply 后的 10/9000、路由 25/0），而不是原始值
+        Assert.AreEqual(AdapterPriorityPlanner.PreferredMetric, fixture.Netsh.MetricOf("以太网 2"));
+        Assert.AreEqual(AdapterPriorityPlanner.SecondaryMetric, fixture.Netsh.MetricOf("WLAN"));
+        Assert.AreEqual(25, fixture.Netsh.RouteMetricOf("以太网 2"));
+        Assert.AreEqual(0, fixture.Netsh.RouteMetricOf("WLAN"));
+    }
+
     // ===================== RestoreAsync =====================
 
     [TestMethod]

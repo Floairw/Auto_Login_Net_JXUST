@@ -324,6 +324,29 @@ public sealed class WindowsHostsFileServiceTests
     }
 
     [TestMethod]
+    public async Task Restore_UnclosedManagedBlock_RefusesAndKeepsContent()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+
+        // 起始标记存在、结束标记缺失：写入被截断后的真实形态
+        string original = HostsFile.BeginMarker + "\r\n"
+            + "1.2.3.4 stale.jxust.edu.cn\r\n"
+            + "\r\n"
+            + "127.0.0.1 localhost\r\n";
+        await File.WriteAllTextAsync(hostsPath, original);
+
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
+
+        HostsApplyResult result = await service.RestoreAsync();
+
+        Assert.IsFalse(result.Success, "托管块未闭合时必须拒绝移除，而不是猜边界");
+        Assert.AreEqual(original, await File.ReadAllTextAsync(hostsPath), "未闭合时不得改动 hosts 内容");
+    }
+
+    [TestMethod]
     public async Task Apply_CreatesBackupBeforeWriting()
     {
         using var dir = new TempDirectory();

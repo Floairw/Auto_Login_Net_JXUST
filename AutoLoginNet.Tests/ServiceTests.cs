@@ -36,6 +36,19 @@ public sealed class LoginServiceTests
     }
 
     [TestMethod]
+    public async Task LoginAsync_AlreadyOnline_DoesNotSaveCredential()
+    {
+        using var dir = new TempDirectory();
+        var store = new JsonCredentialStore(dir.File("c.json"), new FakeCredentialProtector(), new RecordingLogService());
+        var service = new LoginService(new StubAuthenticator(LoginStatus.AlreadyOnline), new StubDetector(), store, new RecordingLogService());
+
+        LoginAttempt attempt = await service.LoginAsync("2024001", "unverified", OperatorKind.Campus);
+
+        Assert.AreEqual(LoginStatus.AlreadyOnline, attempt.Result.Status);
+        Assert.IsFalse(store.Exists, "已在线是服务器按文案推断的状态、没有验证密码，不应把凭据落盘");
+    }
+
+    [TestMethod]
     public async Task LoginAsync_DetectsNetworkByDefault()
     {
         var detector = new StubDetector();
@@ -71,16 +84,21 @@ public sealed class LoginServiceTests
 
     private sealed class StubAuthenticator : IAuthenticator
     {
-        private readonly bool _succeed;
+        private readonly LoginStatus _status;
 
-        public StubAuthenticator(bool succeed) => _succeed = succeed;
+        public StubAuthenticator(bool succeed)
+            : this(succeed ? LoginStatus.Success : LoginStatus.InvalidCredentials)
+        {
+        }
+
+        public StubAuthenticator(LoginStatus status) => _status = status;
 
         public Task<LoginResult> LoginAsync(string account, string password, CancellationToken cancellationToken = default)
             => Task.FromResult(new LoginResult
             {
-                Status = _succeed ? LoginStatus.Success : LoginStatus.InvalidCredentials,
+                Status = _status,
                 RawResponse = account,
-                ServerMessage = _succeed ? "ok" : "账号或密码错误",
+                ServerMessage = _status == LoginStatus.Success ? "ok" : "账号或密码错误",
             });
     }
 

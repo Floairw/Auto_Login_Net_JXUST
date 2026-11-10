@@ -1,5 +1,6 @@
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
+using AutoLoginNet.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -275,4 +276,241 @@ internal sealed class StubAdapterResolver : INetworkAdapterResolver
 
     public IReadOnlyList<AdapterInfo> ListAdapters()
         => _adapter is null ? Array.Empty<AdapterInfo>() : new[] { _adapter.Value };
+}
+
+/// <summary>
+/// <see cref="WindowsDnsService"/> 的回滚与回读测试：通过注入的命令执行器驱动，
+/// 覆盖「写入失败恢复原 DNS 配置」与「复位后回读确认」两条修复路径，不依赖真实网卡。
+/// </summary>
+[TestClass]
+public sealed class WindowsDnsServiceRollbackTests
+{
+    private static AdapterInfo Adapter => new(7, "以太网", "10.22.0.5");
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenBothCommandPathsFail_RestoresPreviousStaticDns()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
+        // 只让「写入新首选」失败；回滚写回原值必须成功，否则测不到「恢复成功」分支
+        fake.StaticSetFails = address => address == "223.5.5.5";
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
+
+        Assert.IsFalse(ok);
+        Assert.IsTrue(fake.HasStaticDns, "两条命令路径都失败后，必须恢复写入前的静态 DNS，不能留在半改状态");
+        Assert.AreEqual("114.114.114.114", fake.StaticPrimary);
+        Assert.IsTrue(
+            fake.Commands.Any(command => command.Contains("address=114.114.114.114", StringComparison.Ordinal)),
+            "应重新写回原首选 DNS");
+        Assert.IsTrue(log.Contains("设置 DNS 失败", LogLevel.Error));
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenReadBackDoesNotMatch_RestoresPreviousDns()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
+        // netsh 退出码 0 但设置没生效（组策略/驱动拒绝写入）：只能靠回读发现，并恢复原配置
+        fake.StaticSetIgnored = address => address == "223.5.5.5";
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
+
+        Assert.IsFalse(ok);
+        Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "回读未生效时要恢复原 DNS，而不是停在错误状态");
+        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error));
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenPreviousWasAutomatic_RestoresDhcpOnFailure()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithDhcp("10.16.1.3");
+        fake.StaticSetFails = _ => true;
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
+
+        Assert.IsFalse(ok);
+        Assert.IsTrue(
+            fake.Commands.Any(command => command.Contains("source=dhcp", StringComparison.Ordinal)),
+            "原为自动获取时，写入失败必须改回 DHCP，而不是写回某个静态地址");
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task ResetToAutomaticAsync_WhenCommandSucceedsButStaticRemains_ReturnsFalseAndLogsError()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
+        // netsh 退出码 0，但静态配置没被清掉：只信退出码会向用户报告假成功
+        fake.DhcpResetIgnored = true;
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ResetToAutomaticAsync(Adapter);
+
+        Assert.IsFalse(ok, "回读仍看到静态 DNS 时不能报告成功");
+        Assert.IsTrue(fake.HasStaticDns);
+        Assert.IsTrue(log.Contains("改为自动获取未生效", LogLevel.Error));
+    }
+
+    [TestMethod]
+    public async Task ResetToAutomaticAsync_WhenStaticDnsCleared_ReturnsTrue()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ResetToAutomaticAsync(Adapter);
+
+        Assert.IsTrue(ok);
+        Assert.IsFalse(fake.HasStaticDns, "回读确认静态 DNS 已清空才返回 true");
+        Assert.IsTrue(log.Contains("改为自动获取", LogLevel.Info));
+    }
+}
+
+/// <summary>
+/// 假 DNS 命令执行器：在内存里维护「静态 DNS / DHCP DNS」状态，按真实 netsh 的本地化输出格式渲染 show 结果，
+/// 并解析 set/add dnsservers 命令（绝不启动真实进程）。可配置「命令失败」或「假成功」。
+/// </summary>
+internal sealed class FakeDnsCommandRunner
+{
+    private string? _staticBackup;
+    private string? _dhcpPrimary;
+    private string? _dhcpBackup;
+
+    public List<string> Commands { get; } = new();
+
+    /// <summary>返回 true 表示这次写入静态 DNS（source=static）以非 0 退出码失败。</summary>
+    public Func<string, bool>? StaticSetFails { get; set; }
+
+    /// <summary>返回 true 表示这次写入静态 DNS 退出码为 0 但配置不变（模拟组策略/驱动拒绝写入）。</summary>
+    public Func<string, bool>? StaticSetIgnored { get; set; }
+
+    /// <summary>true 表示「改回自动获取」退出码为 0 但静态配置没被清掉。</summary>
+    public bool DhcpResetIgnored { get; set; }
+
+    /// <summary>PowerShell 兜底路径的输出；null 表示执行失败（默认即失败）。</summary>
+    public string? PowerShellOutput { get; set; }
+
+    public string? StaticPrimary { get; private set; }
+
+    public string? StaticBackup => _staticBackup;
+
+    public bool HasStaticDns => StaticPrimary is not null;
+
+    public FakeDnsCommandRunner WithStatic(string primary, string? backup = null)
+    {
+        StaticPrimary = primary;
+        _staticBackup = backup;
+        return this;
+    }
+
+    public FakeDnsCommandRunner WithDhcp(string primary, string? backup = null)
+    {
+        _dhcpPrimary = primary;
+        _dhcpBackup = backup;
+        return this;
+    }
+
+    public Task<ProcessOutcome> RunNetshAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        int timeoutMs,
+        CancellationToken cancellationToken)
+    {
+        Assert.AreEqual("netsh.exe", fileName, "被测服务只应执行 netsh.exe");
+        string[] args = arguments.ToArray();
+        Commands.Add(string.Join(" ", args));
+
+        // interface ipv4 show dnsservers <网卡名>
+        if (args.Length == 5 && args[2] == "show" && args[3] == "dnsservers")
+        {
+            return Task.FromResult(new ProcessOutcome(0, RenderShow(), string.Empty));
+        }
+
+        // interface ipv4 set dnsservers <网卡名> source=static address=<地址> register=PRIMARY validate=no
+        if (args.Length == 9 && args[2] == "set" && args[5] == "source=static")
+        {
+            string address = args[6]["address=".Length..];
+            if (StaticSetFails?.Invoke(address) == true)
+            {
+                return Task.FromResult(new ProcessOutcome(1, string.Empty, "拒绝访问。"));
+            }
+
+            if (StaticSetIgnored?.Invoke(address) == true)
+            {
+                return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+            }
+
+            StaticPrimary = address;
+            _staticBackup = null;
+            return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+        }
+
+        // interface ipv4 add dnsservers <网卡名> address=<地址> index=2 validate=no
+        if (args.Length == 8 && args[2] == "add" && args[3] == "dnsservers")
+        {
+            _staticBackup = args[5]["address=".Length..];
+            return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+        }
+
+        // interface ipv4 set dnsservers <网卡名> source=dhcp
+        if (args.Length == 6 && args[2] == "set" && args[5] == "source=dhcp")
+        {
+            if (DhcpResetIgnored)
+            {
+                return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+            }
+
+            StaticPrimary = null;
+            _staticBackup = null;
+            return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+        }
+
+        return Task.FromResult(new ProcessOutcome(87, string.Empty, "参数错误。"));
+    }
+
+    public Task<string?> RunPowerShellAsync(string command, int timeoutMs, CancellationToken cancellationToken)
+        => Task.FromResult(PowerShellOutput);
+
+    /// <summary>按真实 netsh 的本地化输出格式渲染：静态小节优先，没有静态时给出 DHCP 小节。</summary>
+    private string RenderShow()
+    {
+        var builder = new System.Text.StringBuilder();
+        builder.AppendLine("接口 \"以太网\" 的配置");
+        if (HasStaticDns)
+        {
+            builder.AppendLine($"    静态配置的 DNS 服务器:    {StaticPrimary}");
+            if (!string.IsNullOrEmpty(_staticBackup))
+            {
+                builder.AppendLine($"                              {_staticBackup}");
+            }
+        }
+        else
+        {
+            builder.AppendLine("    静态配置的 DNS 服务器:    None");
+        }
+
+        if (!string.IsNullOrEmpty(_dhcpPrimary))
+        {
+            builder.AppendLine($"    通过 DHCP 配置的 DNS 服务器:  {_dhcpPrimary}");
+            if (!string.IsNullOrEmpty(_dhcpBackup))
+            {
+                builder.AppendLine($"                                  {_dhcpBackup}");
+            }
+        }
+
+        builder.AppendLine("    用哪个后缀注册:           仅主后缀");
+        return builder.ToString();
+    }
 }
