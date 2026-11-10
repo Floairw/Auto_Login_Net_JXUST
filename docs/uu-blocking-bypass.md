@@ -28,7 +28,7 @@ win.uu.163.com          log.uu.163.com          login.uu.163.com
 service.uu.163.com      pay.uu.163.com          archive.uu.163.com
 tglg.uu.163.com         sdk.uu.163.com          uu.163.com
 dl.uu.163.com           update.uu.163.com       uu.res.netease.com
-uu.fp.ps.netease.com    uum.fp.ps.netease.com
+uu.fp.ps.netease.com    uum.fp.ps.netease.com   uu.gdl.netease.com
 api.nrd.nie.163.com     api-ipv4.nrd.nie.163.com
 api-dcdn.nrd.nie.163.com  api-event.nrd.nie.163.com
 relay-mg-3303-d.nrd.nie.163.com

@@ -96,6 +96,8 @@ public static class SniFixTargets
             new("uu.res.netease.com", "117.21.231.90"),
             new("uu.fp.ps.netease.com", "59.63.238.82"),
             new("uum.fp.ps.netease.com", "117.21.231.92"),
+            // 客户端更新包的下载域名；不接管时更新检查与下载会被重置
+            new("uu.gdl.netease.com", "182.106.195.147"),
         },
 
         // 腾讯 HTTPDNS：QQ / 微信在用 HTTPDNS 时先连这些接口做域名解析。
