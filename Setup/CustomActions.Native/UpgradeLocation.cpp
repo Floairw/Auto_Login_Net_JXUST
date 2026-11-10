@@ -594,21 +594,124 @@ static bool ReadSessionProperty(MSIHANDLE session, const wchar_t* name, wchar_t*
     return MsiGetPropertyW(session, name, buffer, &length) == ERROR_SUCCESS && buffer[0] != L'\0';
 }
 
-// 汇总「值得去查实际安装路径」的产品码，写入以分号分隔的字符串。
+// 已知旧代的 UpgradeCode 清单（定向枚举用）。
 //
-// 为什么需要它：WIX_UPGRADE_DETECTED 只包含 UpgradeCode 与当前包相同的产品，而 1.0.0
-// 当年的 UpgradeCode 与现在不同，该属性为空。所以必须能枚举全部已装产品。
+// 1.x 与 2.x 不在同一条升级链上：1.0.0 缓存 MSI 里的 UpgradeCode 是下面这个，
+// 与当前包的 {80D113DF-2411-D8B9-A63B-B0FCC546EF9B} 不同，所以 WIX_UPGRADE_DETECTED
+// 覆盖不到它。MsiEnumRelatedProducts 按 UpgradeCode 直接枚举，代价只与命中数有关。
+static const wchar_t* kLegacyUpgradeCodes[] = {
+    L"{6F5D0F1B-9C24-4E8A-9B3E-2A1C7D0E5B44}", // 1.x
+};
+
+// 本产品的发布者与产品名：用于轻量筛选全机产品，不读缓存 MSI。
+static const wchar_t* kOurPublisher = L"AutoLoginNet";
+static const wchar_t* kOurProductName = L"校园网认证客户端";
+
+// 轻量判断某个已装产品是不是我们的产品：只查 Publisher / ProductName 两项注册信息，
+// 不打开缓存 MSI。全机四百个产品逐个做这一步是毫秒级；只有命中的少数产品才需要
+// 走 ReadProductInfo（读缓存 MSI 的 File 表），这正是本函数要避免的那件慢事。
+static bool LooksLikeOurProduct(const wchar_t* productCode)
+{
+    wchar_t value[256];
+
+    DWORD length = ARRAYSIZE(value);
+    if (MsiGetProductInfoW(productCode, INSTALLPROPERTY_PUBLISHER, value, &length) == ERROR_SUCCESS &&
+        _wcsicmp(value, kOurPublisher) == 0)
+    {
+        return true;
+    }
+
+    length = ARRAYSIZE(value);
+    if (MsiGetProductInfoW(productCode, INSTALLPROPERTY_PRODUCTNAME, value, &length) == ERROR_SUCCESS &&
+        _wcsicmp(value, kOurProductName) == 0)
+    {
+        return true;
+    }
+
+    return false;
+}
+
+// 把产品码追加到「;」分隔的缓冲区；已存在则跳过（两条来源可能命中同一个产品）。
+static void AppendProductCode(wchar_t* buffer, DWORD bufferCount, const wchar_t* productCode)
+{
+    if (productCode == NULL || productCode[0] == L'\0')
+    {
+        return;
+    }
+
+    wchar_t existing[8192];
+    wcsncpy_s(existing, ARRAYSIZE(existing), buffer, _TRUNCATE);
+    wchar_t* context = NULL;
+    for (wchar_t* code = wcstok_s(existing, L";", &context); code != NULL; code = wcstok_s(NULL, L";", &context))
+    {
+        if (_wcsicmp(code, productCode) == 0)
+        {
+            return;
+        }
+    }
+
+    size_t used = wcslen(buffer);
+    if (used != 0)
+    {
+        if (used + 1 >= bufferCount)
+        {
+            return;
+        }
+
+        buffer[used++] = L';';
+        buffer[used] = L'\0';
+    }
+
+    if (used + wcslen(productCode) >= bufferCount)
+    {
+        return;
+    }
+
+    wcsncpy_s(buffer + used, bufferCount - used, productCode, _TRUNCATE);
+}
+
+// 汇总「值得去查实际安装路径」的产品码，写入分号分隔的字符串。
 //
-// 为什么先筛：本机装了 429 个产品，逐个去读缓存 MSI 会拖慢安装界面。筛选依据是各产品
-// **缓存 MSI 的 File 表里有没有 AutoLoginNet.exe / AutoLoginNet.App.exe**（早期版本还试过
-// 用 Installer\Folders 或注册表里的安装位置，前者不区分产品、后者对本产品是空的，都不可靠）。
+// 为什么要它：WIX_UPGRADE_DETECTED 只包含 UpgradeCode 与当前包相同的产品；从 1.x 升级上来时
+// 该属性为空，必须能自己找到旧产品。
 //
-// 这里只做「是不是我们的产品」这一层筛选，刻意**不**按代排序：同代优先、版本最大的选择
-// 已经在 TryFindPreviousInstallLocation 里做了，在这里排一遍等于白读一遍 MSI（踩过）。
+// 为什么不再是「枚举全部产品、逐个打开缓存 MSI」：本机约有 400 个已装产品、6.5 GB 缓存 MSI，
+// 逐个 MsiOpenDatabase 在实时防护下会让安装向导停数分钟（2.1.3 之前就是这么卡在「验证安装」的）。
+// 现在改为两条定向来源，且都只做不读 MSI 的轻量判断：
+//   1) 已知旧代 UpgradeCode 的 MsiEnumRelatedProducts —— 直接命中 1.x；
+//   2) 全机产品的 Publisher / ProductName 筛选 —— 覆盖未知旧代，成本是每个产品两次注册表查询。
+// 只有命中的产品才走 ReadProductInfo（读缓存 MSI 的 File 表 + MsiGetComponentPath）。
+// 排序仍在 TryFindPreviousInstallLocation 里做，这里不重复读 MSI。
 static bool CollectCandidateProducts(wchar_t* buffer, DWORD bufferCount)
 {
     buffer[0] = L'\0';
 
+    ULONGLONG started = GetTickCount64();
+
+    // 来源 1：已知旧代 UpgradeCode 定向枚举。
+    for (int i = 0; i < ARRAYSIZE(kLegacyUpgradeCodes); ++i)
+    {
+        for (DWORD index = 0;; ++index)
+        {
+            wchar_t productCode[64];
+            if (MsiEnumRelatedProductsW(kLegacyUpgradeCodes[i], 0, index, productCode) != ERROR_SUCCESS)
+            {
+                break;
+            }
+
+            if (LooksLikeOurProduct(productCode))
+            {
+                AppendProductCode(buffer, bufferCount, productCode);
+            }
+
+            if (GetTickCount64() - started > 15000)
+            {
+                return buffer[0] != L'\0';
+            }
+        }
+    }
+
+    // 来源 2：全机产品的轻量筛选（不打开缓存 MSI）。
     ProductEnumerator products;
     for (;;)
     {
@@ -618,30 +721,16 @@ static bool CollectCandidateProducts(wchar_t* buffer, DWORD bufferCount)
             break;
         }
 
-        ProductInfo info;
-        if (!ReadProductInfo(productCode, &info))
+        if (LooksLikeOurProduct(productCode))
         {
-            continue;
+            AppendProductCode(buffer, bufferCount, productCode);
         }
 
-        size_t used = wcslen(buffer);
-        if (used != 0)
-        {
-            if (used + 1 >= bufferCount)
-            {
-                break;
-            }
-
-            buffer[used++] = L';';
-            buffer[used] = L'\0';
-        }
-
-        if (used + wcslen(productCode) >= bufferCount)
+        // 兜底保护：异常环境下最多 15 秒，超时按「找不到旧目录」处理（安装退回默认目录继续）。
+        if (GetTickCount64() - started > 15000)
         {
             break;
         }
-
-        wcsncpy_s(buffer + used, bufferCount - used, productCode, _TRUNCATE);
     }
 
     return buffer[0] != L'\0';
@@ -668,7 +757,8 @@ static UINT DetectCore(MSIHANDLE session)
 
     // 两段解析：
     //   1) WIX_UPGRADE_DETECTED —— UpgradeCode 与当前包相同的旧产品，最可信；
-    //   2) 枚举本机全部已装 MSI 产品 —— 覆盖旧版 UpgradeCode 与当前不同的情形。
+    //   2) 定向枚举已知旧产品（已知旧代 UpgradeCode + Publisher/ProductName 筛选）——
+    //      覆盖旧版 UpgradeCode 与当前不同的情形（例如 1.x）。
     // 实测本机 1.0.0 的 UpgradeCode 与当前包不同，因此从 1.0.0 升级时第 1 段为空；
     // 早期版本正是在这里「属性为空就直接返回」，导致 1.0.0 → 新版永远装不回旧目录。
     //
@@ -775,8 +865,9 @@ extern "C" void __cdecl AlnSelfTestDetect()
         codes[0] = L'\0';
     }
 
-    // 第二段：全量枚举本机已装产品后自己筛 —— 覆盖「旧版 UpgradeCode 与当前不同、
-    // WIX_UPGRADE_DETECTED 里只有当前版本」这种从 1.x 升级上来的情形。允许异族兜底。
+    // 第二段：定向枚举已知旧产品（已知旧代 UpgradeCode + Publisher/ProductName 轻量筛选）——
+    // 覆盖「旧版 UpgradeCode 与当前不同、WIX_UPGRADE_DETECTED 里只有当前版本」这种从 1.x
+    // 升级上来的情形。允许异族兜底。
     wchar_t allProducts[8192];
     allProducts[0] = L'\0';
     if (CollectCandidateProducts(allProducts, ARRAYSIZE(allProducts)))
