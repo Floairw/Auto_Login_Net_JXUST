@@ -1,0 +1,523 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using AutoLoginNet.Diagnostics;
+
+namespace AutoLoginNet.SniFix;
+
+/// <summary>UU 私有协议的伪装参数。</summary>
+public sealed record UuDisguiseOptions
+{
+    /// <summary>TCP 首包拆分粒度（字节）。实测 10 字节能绕过内容匹配，100 字节不能。</summary>
+    public int TcpChunkSize { get; init; } = 10;
+
+    /// <summary>每个 TCP 分段之间的等待（毫秒）。留空会让系统把几段合并成一个 TCP 段，失去拆分意义。</summary>
+    public int TcpChunkDelayMs { get; init; } = 15;
+
+    /// <summary>UU 节点探测使用的 UDP 目标端口。</summary>
+    public int UdpProbePort { get; init; } = 9999;
+
+    /// <summary>需要拆分的 TCP 目标端口（UU 私有协议）。</summary>
+    public IReadOnlyList<int> TcpPorts { get; init; } = new[] { 8764, 8080 };
+
+    /// <summary>
+    /// 这些 IP 的 443 端口跑的是 UU 私有协议而不是 TLS，同样需要拆分。
+    /// 服务器地址可能变化，长期运行应改为按「首包不是 TLS 握手」判断。
+    /// </summary>
+    public IReadOnlyList<string> HostIps { get; init; } = new[]
+    {
+        "42.186.111.140",
+        "42.186.111.111",
+        "42.186.78.193",
+        "42.186.225.91",
+        "42.186.118.60",
+        "59.111.44.23",
+    };
+}
+
+/// <summary>
+/// UU 私有协议与节点探测的协议伪装层。
+/// <para>
+/// 解决 TLS 分片够不着的两类封锁：
+/// </para>
+/// <list type="number">
+/// <item>
+/// <b>TCP 私有协议</b>（8764/8080/部分 443）：按报文内容匹配后注入 RST。对策是把每个连接的
+/// 首包拆成多个小段依次发出——与 TLS 不同，这里的分段不会被 DPI 重组。
+/// </item>
+/// <item>
+/// <b>UDP 节点探测</b>（9999）：按报文前 6 字节特征静默丢弃。对策是翻转 payload 末字节，
+/// <b>但绝不改变报文长度</b>：长度一变，系统的 UDP 连接跟踪就失效，回包会被上游防火墙驱动
+/// 当作无主包丢弃（表现为抓包能看到回包、应用层收不到）。服务端是 echo 服务，入站再翻回来即可。
+/// </item>
+/// </list>
+/// <para>
+/// 依赖 WinDivert 驱动，需要管理员权限；安全软件可能拦截驱动加载，此时由
+/// <see cref="WinDivertDriverLoader"/> 给出可操作的说明。
+/// </para>
+/// </summary>
+public sealed class UuProtocolDisguiser : IAsyncDisposable
+{
+    private const string LogCategory = "SNI修复";
+    private const int AddressSize = WinDivertNative.AddressSize;
+
+    /// <summary>UDP payload 末字节的翻转掩码。</summary>
+    private const byte UdpFlipMask = 0xFF;
+
+    private readonly ILogService _log;
+    private readonly UuDisguiseOptions _options;
+    private readonly string _outFilter;
+    private readonly string _inFilter;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private IntPtr _outHandle = IntPtr.Zero;
+    private IntPtr _inHandle = IntPtr.Zero;
+    private CancellationTokenSource? _cts;
+    private Thread? _outThread;
+    private Thread? _inThread;
+    private volatile bool _running;
+
+    private long _tcpFragmented;
+    private long _udpOut;
+    private long _udpIn;
+
+    public UuProtocolDisguiser(ILogService log, UuDisguiseOptions? options = null)
+    {
+        _log = log ?? throw new ArgumentNullException(nameof(log));
+        _options = options ?? new UuDisguiseOptions();
+        _outFilter = BuildOutboundFilter(_options);
+        _inFilter = $"inbound and udp and udp.SrcPort == {_options.UdpProbePort}";
+    }
+
+    /// <summary>是否正在拦截。</summary>
+    public bool IsRunning => _running;
+
+    /// <summary>已做首包拆分的 TCP 连接数。</summary>
+    public long TcpFragmentedConnections => Interlocked.Read(ref _tcpFragmented);
+
+    /// <summary>已伪装的 UDP 探测包数量。</summary>
+    public long UdpProbesOut => Interlocked.Read(ref _udpOut);
+
+    /// <summary>已还原的 UDP 回包数量。</summary>
+    public long UdpRepliesIn => Interlocked.Read(ref _udpIn);
+
+    /// <summary>启动失败的原因（成功时为 null）。</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>开始拦截。重复调用安全。</summary>
+    public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_running)
+            {
+                return;
+            }
+
+            LastError = null;
+            IntPtr outHandle = OpenHandle(_outFilter, "出站");
+            IntPtr inHandle = IntPtr.Zero;
+
+            try
+            {
+                inHandle = OpenHandle(_inFilter, "入站");
+            }
+            catch
+            {
+                if (outHandle != IntPtr.Zero)
+                {
+                    WinDivertNative.WinDivertClose(outHandle);
+                }
+
+                throw;
+            }
+
+            _outHandle = outHandle;
+            _inHandle = inHandle;
+            _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _running = true;
+
+            _outThread = new Thread(() => RunOutboundLoop(_cts.Token))
+            {
+                IsBackground = true,
+                Name = "UuDisguise-Out",
+            };
+            _inThread = new Thread(() => RunInboundLoop(_cts.Token))
+            {
+                IsBackground = true,
+                Name = "UuDisguise-In",
+            };
+            _outThread.Start();
+            _inThread.Start();
+
+            _log.Info(
+                $"UU 协议伪装已启动（TCP 首包拆分 {_options.TcpChunkSize}B/段，UDP {_options.UdpProbePort} 端口末字节翻转）",
+                LogCategory);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>停止拦截并卸载驱动。</summary>
+    public async Task StopAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!_running)
+            {
+                return;
+            }
+
+            _running = false;
+
+            try
+            {
+                _cts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 已经释放过，忽略
+            }
+
+            // 关闭句柄会让阻塞中的 WinDivertRecv 返回失败，线程随之退出。
+            // 最后一个句柄关闭时驱动服务会被自动卸载。
+            CloseHandle(ref _outHandle);
+            CloseHandle(ref _inHandle);
+
+            Thread? outThread = _outThread;
+            Thread? inThread = _inThread;
+            _outThread = null;
+            _inThread = null;
+
+            outThread?.Join(TimeSpan.FromSeconds(2));
+            inThread?.Join(TimeSpan.FromSeconds(2));
+
+            _cts?.Dispose();
+            _cts = null;
+
+            _log.Info("UU 协议伪装已停止", LogCategory);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync().ConfigureAwait(false);
+        _gate.Dispose();
+    }
+
+    /// <summary>构造出站 filter。内部可见以便单元测试直接断言生成的表达式。</summary>
+    internal static string BuildOutboundFilter(UuDisguiseOptions options)
+    {
+        var tcpParts = new List<string>();
+        foreach (int port in options.TcpPorts)
+        {
+            tcpParts.Add($"tcp.DstPort == {port}");
+        }
+
+        if (options.HostIps.Count > 0)
+        {
+            string ipPart = string.Join(" or ", options.HostIps.Select(ip => $"ip.DstAddr == {ip}"));
+            tcpParts.Add($"(tcp.DstPort == 443 and ({ipPart}))");
+        }
+
+        string tcpFilter = $"tcp and tcp.PayloadLength > 0 and ({string.Join(" or ", tcpParts)})";
+        string udpFilter = $"udp and udp.DstPort == {options.UdpProbePort} and udp.PayloadLength > 0";
+        return $"outbound and (({tcpFilter}) or ({udpFilter}))";
+    }
+
+    /// <summary>打开句柄；失败时尝试清理残留服务并重试一次，仍失败则抛出带说明的异常。</summary>
+    private IntPtr OpenHandle(string filter, string direction)
+    {
+        IntPtr handle = WinDivertNative.WinDivertOpen(filter, WinDivertNative.LayerNetwork, 0, 0);
+        if (handle != IntPtr.Zero && handle != WinDivertNative.InvalidHandle)
+        {
+            return handle;
+        }
+
+        int error = Marshal.GetLastWin32Error();
+
+        // 残留服务（服务存在但驱动文件已丢失）会导致 FILE_NOT_FOUND，清理后重试
+        if (error == 2 && WinDivertDriverLoader.TryCleanupStaleService(_log))
+        {
+            handle = WinDivertNative.WinDivertOpen(filter, WinDivertNative.LayerNetwork, 0, 0);
+            if (handle != IntPtr.Zero && handle != WinDivertNative.InvalidHandle)
+            {
+                return handle;
+            }
+
+            error = Marshal.GetLastWin32Error();
+        }
+
+        string message = $"{direction}拦截启动失败：{WinDivertDriverLoader.DescribeFailure(error)}";
+        LastError = message;
+        _log.Error(message, LogCategory);
+        throw new InvalidOperationException(message);
+    }
+
+    private void CloseHandle(ref IntPtr handle)
+    {
+        IntPtr current = handle;
+        handle = IntPtr.Zero;
+        if (current == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            WinDivertNative.WinDivertClose(current);
+        }
+        catch
+        {
+            // 关闭失败不影响退出流程
+        }
+    }
+
+    /// <summary>出站循环：TCP 首包拆分、UDP 探测包翻转末字节。</summary>
+    private void RunOutboundLoop(CancellationToken cancellationToken)
+    {
+        byte[] buffer = new byte[65535];
+        IntPtr address = Marshal.AllocHGlobal(AddressSize);
+        var seenConnections = new HashSet<string>();
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (!WinDivertNative.WinDivertRecv(_outHandle, buffer, (uint)buffer.Length, out uint length, address))
+                {
+                    break;
+                }
+
+                int total = (int)length;
+                if (total < 20)
+                {
+                    Send(_outHandle, buffer, (uint)total, address);
+                    continue;
+                }
+
+                int ipHeaderLength = (buffer[0] & 0x0F) * 4;
+                byte protocol = buffer[9];
+
+                if (protocol == 17)
+                {
+                    HandleOutboundUdp(buffer, total, ipHeaderLength, address);
+                    continue;
+                }
+
+                if (protocol == 6)
+                {
+                    HandleOutboundTcp(buffer, total, ipHeaderLength, address, seenConnections);
+                    continue;
+                }
+
+                Send(_outHandle, buffer, (uint)total, address);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                _log.Warn($"UU 协议伪装的出站循环异常退出：{ex.Message}", LogCategory);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(address);
+        }
+    }
+
+    /// <summary>UDP 探测包：只翻末字节，长度不变。</summary>
+    private void HandleOutboundUdp(byte[] packet, int total, int ipHeaderLength, IntPtr address)
+    {
+        int udpOffset = ipHeaderLength;
+        int payloadOffset = udpOffset + 8;
+        int payloadLength = total - payloadOffset;
+        if (payloadLength < 1)
+        {
+            Send(_outHandle, packet, (uint)total, address);
+            return;
+        }
+
+        byte[] disguised = new byte[total];
+        Array.Copy(packet, disguised, total);
+        disguised[payloadOffset + payloadLength - 1] ^= UdpFlipMask;
+
+        Send(_outHandle, disguised, (uint)disguised.Length, address);
+        Interlocked.Increment(ref _udpOut);
+    }
+
+    /// <summary>TCP 首包拆成多段；同一连接的后续数据原样转发。</summary>
+    private void HandleOutboundTcp(
+        byte[] packet,
+        int total,
+        int ipHeaderLength,
+        IntPtr address,
+        HashSet<string> seenConnections)
+    {
+        int tcpOffset = ipHeaderLength;
+        if (total < tcpOffset + 20)
+        {
+            Send(_outHandle, packet, (uint)total, address);
+            return;
+        }
+
+        int payloadLength = total - tcpOffset - (((packet[tcpOffset + 12] >> 4) & 0x0F) * 4);
+        if (payloadLength <= 0)
+        {
+            Send(_outHandle, packet, (uint)total, address);
+            return;
+        }
+
+        int sourcePort = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(tcpOffset));
+        int destinationPort = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(tcpOffset + 2));
+        uint destinationIp = BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(16));
+        string key = $"{sourcePort}-{destinationIp}-{destinationPort}";
+
+        if (!seenConnections.Add(key))
+        {
+            Send(_outHandle, packet, (uint)total, address);
+            return;
+        }
+
+        uint sequence = BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(tcpOffset + 4));
+        int payloadOffset = total - payloadLength;
+        int chunkSize = Math.Max(1, _options.TcpChunkSize);
+
+        try
+        {
+            for (int offset = 0; offset < payloadLength; offset += chunkSize)
+            {
+                int chunkLength = Math.Min(chunkSize, payloadLength - offset);
+                byte[] fragment = new byte[payloadOffset + chunkLength];
+                Array.Copy(packet, fragment, payloadOffset);
+                Array.Copy(packet, payloadOffset + offset, fragment, payloadOffset, chunkLength);
+
+                // IP 总长度
+                BinaryPrimitives.WriteUInt16BigEndian(fragment.AsSpan(2), (ushort)fragment.Length);
+                // TCP 序号前移
+                BinaryPrimitives.WriteUInt32BigEndian(fragment.AsSpan(tcpOffset + 4), sequence + (uint)offset);
+
+                Send(_outHandle, fragment, (uint)fragment.Length, address);
+
+                if (_options.TcpChunkDelayMs > 0 && offset + chunkLength < payloadLength)
+                {
+                    Thread.Sleep(_options.TcpChunkDelayMs);
+                }
+            }
+
+            Interlocked.Increment(ref _tcpFragmented);
+            _log.Debug(
+                $"已拆分 {DescribeEndpoint(packet, tcpOffset, destinationPort)} 的首包 {payloadLength} 字节",
+                LogCategory);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"拆分 TCP 首包失败：{ex.Message}", LogCategory);
+            Send(_outHandle, packet, (uint)total, address);
+        }
+    }
+
+    /// <summary>入站循环：把出站翻转的末字节翻回来。</summary>
+    private void RunInboundLoop(CancellationToken cancellationToken)
+    {
+        byte[] buffer = new byte[65535];
+        IntPtr address = Marshal.AllocHGlobal(AddressSize);
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (!WinDivertNative.WinDivertRecv(_inHandle, buffer, (uint)buffer.Length, out uint length, address))
+                {
+                    break;
+                }
+
+                int total = (int)length;
+                int ipHeaderLength = total > 0 ? (buffer[0] & 0x0F) * 4 : 0;
+                int payloadOffset = ipHeaderLength + 8;
+                int payloadLength = total - payloadOffset;
+                if (payloadLength < 1)
+                {
+                    Send(_inHandle, buffer, (uint)total, address);
+                    continue;
+                }
+
+                byte[] restored = new byte[total];
+                Array.Copy(buffer, restored, total);
+                restored[payloadOffset + payloadLength - 1] ^= UdpFlipMask;
+
+                Send(_inHandle, restored, (uint)restored.Length, address);
+                Interlocked.Increment(ref _udpIn);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                _log.Warn($"UU 协议伪装的入站循环异常退出：{ex.Message}", LogCategory);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(address);
+        }
+    }
+
+    /// <summary>注入报文，并按协议类型标记需要重算的校验和。</summary>
+    private void Send(IntPtr handle, byte[] packet, uint length, IntPtr address)
+    {
+        if (handle == IntPtr.Zero || packet.Length == 0)
+        {
+            return;
+        }
+
+        WinDivertNative.Address packetAddress = WinDivertNative.Address.Read(address);
+        packetAddress.Flags |= WinDivertNative.Address.FlagIpChecksum;
+
+        if (packet.Length > 9)
+        {
+            switch (packet[9])
+            {
+                case 6:
+                    packetAddress.Flags |= WinDivertNative.Address.FlagTcpChecksum;
+                    break;
+                case 17:
+                    packetAddress.Flags |= WinDivertNative.Address.FlagUdpChecksum;
+                    break;
+            }
+        }
+
+        packetAddress.Write(address);
+
+        if (!WinDivertNative.WinDivertSend(handle, packet, length, out _, address))
+        {
+            int error = Marshal.GetLastWin32Error();
+            // 句柄关闭时注入必然失败，属于正常退出路径，不刷日志
+            if (_running && error != 0)
+            {
+                _log.Debug($"注入报文失败（错误码 {error}）", LogCategory);
+            }
+        }
+    }
+
+    /// <summary>把连接描述成「源端口->目的IP:端口」，用于日志。</summary>
+    private static string DescribeEndpoint(byte[] packet, int tcpOffset, int destinationPort)
+    {
+        int sourcePort = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(tcpOffset));
+        var builder = new StringBuilder();
+        builder.Append(sourcePort).Append("->");
+        builder.Append(new IPAddress(packet.AsSpan(16, 4))).Append(':').Append(destinationPort);
+        return builder.ToString();
+    }
+}

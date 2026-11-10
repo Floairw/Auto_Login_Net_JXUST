@@ -317,7 +317,10 @@ public sealed class SniFixTests
     {
         IReadOnlyList<AutoLoginNet.Hosts.HostsEntry> entries = SniFixTargets.BuildHostsEntries(SniFixTargets.AllGroups);
 
-        Assert.AreEqual(17, entries.Count);
+        // 数量随域名表调整而变，这里断言的是「与域名表一致且没有重复」而非固定数字
+        int expected = SniFixTargets.GetDomains(SniFixTargets.AllGroups).Count;
+        Assert.AreEqual(expected, entries.Count);
+        Assert.AreEqual(expected, entries.Select(e => e.HostName).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.IsTrue(entries.All(e => e.IpAddress == SniFixTargets.ListenAddress));
         Assert.IsTrue(entries.All(e => e.Comment.Contains("SNI 修复", StringComparison.Ordinal)));
         Assert.IsTrue(entries.Any(e => e.HostName == "api.nrd.nie.163.com"));

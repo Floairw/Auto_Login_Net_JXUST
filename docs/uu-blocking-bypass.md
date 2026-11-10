@@ -195,18 +195,38 @@ wd_poc.exe 10 15 9999 8764,8080
 
 ---
 
-## 6. 工程化路线（未实施）
+## 6. 工程化实现（2.1.2.0 起）
 
-若要把三层能力整合进客户端，需要：
+三层能力已整合进客户端，实现位置：
 
-1. **驱动打包**：`WinDivert.dll` + `WinDivert64.sys` 打进 MSI；关于页加第三方声明。
-2. **Core 封装**：新增 `AutoLoginNet.Core/WinDivert/`，与现有 `SniFix/` 平级，不改动已稳定的 TLS 分片逻辑。
-3. **生命周期整合**：由 `SniFixService` 统一管理，与现有分片代理同启同停；关闭功能时**必须真正卸载驱动**，不能留空跑。
-4. **首次启用引导**：检测驱动加载失败 → 提示用户去安全软件放行（给出具体文件路径）。
-5. **僵尸服务自愈**：加载失败时检测同名服务并尝试清理。
-6. **界面**：「UU 加速器」开关同时控制三层；状态栏展示三层各自的连接计数，便于排障。
+| 文件 | 职责 |
+| --- | --- |
+| `AutoLoginNet.Core/SniFix/WinDivertNative.cs` | WinDivert 的 P/Invoke 声明与报文地址结构 |
+| `AutoLoginNet.Core/SniFix/WinDivertDriverLoader.cs` | 驱动加载失败的诊断文案与残留服务自愈 |
+| `AutoLoginNet.Core/SniFix/UuProtocolDisguiser.cs` | 协议伪装本体（TCP 首包拆分 + UDP 末字节翻转） |
+| `AutoLoginNet.App/Infrastructure/SniFixService.cs` | 生命周期编排：与 TLS 分片代理同启同停 |
+| `AutoLoginNet.App/ViewModels/NetworkToolsViewModel.SniFix.cs` | 两层分别报数的状态文本 |
 
-**风险评估**：驱动部署是最大不确定性。不同安全软件（火绒/360/腾讯管家/卡巴）策略各异，无法保证一次成功，需要在引导文案上做足准备。
+关键设计：
+
+- **驱动随程序目录部署**：`WinDivert.dll` 与 `WinDivert64.sys` 通过 csproj 的 `Link` 落到输出根目录（P/Invoke 按程序目录解析，dll 按同目录找 sys），并随 MSI 打包。
+- **失败降级**：协议伪装启动失败只记日志、不抛出，TLS 分片继续工作。驱动被安全软件拦截时，界面会显示具体原因和放行指引，而不是让整个功能不可用。
+- **残留服务自愈**：加载失败且错误码为 2 时，检查同名服务的驱动文件是否真的不存在，确认后才 `sc delete` 并重试一次——不会误伤正常安装的 WinDivert。
+- **退出即卸载**：所有句柄关闭后驱动服务自动停止，不留后台驱动。
+- **只在需要时启用**：仅当启用 UU 分组时才启动协议伪装（腾讯 HTTPDNS 分组只需 TLS 分片）。
+
+### 部署限制（必须告知用户）
+
+内核驱动需要安全软件放行，**这一步无法自动完成**。安装后首次启用 UU 开关时，若驱动被拦截，界面会提示把以下文件加入信任区：
+
+```
+<安装目录>\WinDivert64.sys
+<安装目录>\WinDivert.dll
+<安装目录>\AutoLoginNet.exe
+C:\Windows\System32\drivers\WinDivert64.sys
+```
+
+不同安全软件策略不同（火绒/360/腾讯管家/卡巴），文案只能给出通用指引，无法保证一次成功。
 
 ---
 

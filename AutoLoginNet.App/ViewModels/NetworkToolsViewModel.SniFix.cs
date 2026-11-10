@@ -242,10 +242,40 @@ public sealed partial class NetworkToolsViewModel
 
         return info.State switch
         {
-            HostsState.Applied => $"已接管 {entryCount} 个域名，{proxyText}。连接统计：接受 {_services.SniFix.AcceptedConnections} 次，已分片 {_services.SniFix.FragmentedConnections} 次，失败 {_services.SniFix.FailedConnections} 次。正确顺序是先在客户端里启动、再开启接管：接管之后再启动的客户端，它启动阶段走的非 TLS 私有协议会被本机代理打断。",
+            HostsState.Applied => BuildAppliedStatus(entryCount, proxyText),
             HostsState.Outdated => "hosts 托管块内容与当前规则不一致，请重新开关任一分组。",
             HostsState.Unknown => "无法读取 hosts 文件，请检查权限或文件是否存在。",
             _ => "hosts 中尚未写入托管块（这类加速工具常会互相覆盖 hosts，例如 Steamcommunity_302），请点击下方「修改 hosts 文件」重新写入。",
         };
+    }
+
+    /// <summary>
+    /// 已接管时的状态说明：TLS 分片与协议伪装分开报数，便于判断卡在哪一层。
+    /// 两层解决的是不同层面的封锁，任一层失效都会让客户端出现不同症状。
+    /// </summary>
+    private string BuildAppliedStatus(int entryCount, string proxyText)
+    {
+        string tls = $"TLS 层：接受 {_services.SniFix.AcceptedConnections} 次，分片 {_services.SniFix.FragmentedConnections} 次"
+            + (_services.SniFix.FailedConnections > 0 ? $"，失败 {_services.SniFix.FailedConnections} 次" : string.Empty)
+            + "。";
+
+        string disguise;
+        if (_services.SniFix.IsDisguiseRunning)
+        {
+            disguise = $"协议伪装层：拆分 {_services.SniFix.DisguisedTcpConnections} 个私有协议连接，"
+                + $"UDP 探测 {_services.SniFix.DisguisedUdpProbes} 个、回包 {_services.SniFix.DisguisedUdpReplies} 个。";
+        }
+        else if (!string.IsNullOrEmpty(_services.SniFix.DisguiseError))
+        {
+            disguise = "协议伪装层不可用（登录仍可正常，云联机等依赖私有协议的功能会受限）："
+                + _services.SniFix.DisguiseError;
+        }
+        else
+        {
+            disguise = "协议伪装层未运行。";
+        }
+
+        return $"已接管 {entryCount} 个域名，{proxyText}。{tls}{disguise}"
+            + "正确顺序是先在客户端里启动、再开启接管：接管之后再启动的客户端，它启动阶段走的非 TLS 私有协议会被本机代理打断。";
     }
 }

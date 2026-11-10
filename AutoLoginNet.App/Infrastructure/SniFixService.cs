@@ -6,13 +6,18 @@ using AutoLoginNet.SniFix;
 namespace AutoLoginNet.App.Infrastructure;
 
 /// <summary>
-/// 游戏平台 SNI 修复的本机服务：按开关维护 TLS 分片代理的生命周期。
+/// 游戏平台 SNI 修复的本机服务：按开关维护「TLS 分片代理 + UU 协议伪装」的生命周期。
 /// <para>
 /// 职责边界：只负责「按启用分组启动/重启/停止本机代理」与读取设置；
 /// hosts 托管块的写入需要管理员权限，由调用方走提权子命令完成。
 /// </para>
 /// <para>
-/// 代理跟随应用进程运行：进程退出代理即消失，不注册计划任务、不残留后台进程。
+/// 两层是互补的：TLS 分片代理处理 443 上的 SNI 阻断；UU 协议伪装处理 8764/8080 等
+/// 私有协议与 UDP 节点探测。后者依赖 WinDivert 驱动，可能被安全软件拦截，
+/// 因此启动失败时降级为「仅 TLS 层」，不影响已可用的部分。
+/// </para>
+/// <para>
+/// 两者都跟随应用进程运行：进程退出即消失，不注册计划任务、不残留后台进程与驱动。
 /// </para>
 /// </summary>
 public sealed class SniFixService : IAsyncDisposable
@@ -23,6 +28,7 @@ public sealed class SniFixService : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private SniFragmentProxy? _proxy;
+    private UuProtocolDisguiser? _disguiser;
     private IReadOnlyList<SniFixGroup> _activeGroups = Array.Empty<SniFixGroup>();
 
     public SniFixService(AppOptions options, UiSettingsStore settings, ILogService log)
@@ -49,6 +55,21 @@ public sealed class SniFixService : IAsyncDisposable
 
     /// <summary>失败关闭的连接数（排障用）。</summary>
     public long FailedConnections => _proxy?.FailedConnections ?? 0;
+
+    /// <summary>协议伪装层是否在拦截（WinDivert）。</summary>
+    public bool IsDisguiseRunning => _disguiser?.IsRunning == true;
+
+    /// <summary>被拆分首包的 UU 私有协议连接数。</summary>
+    public long DisguisedTcpConnections => _disguiser?.TcpFragmentedConnections ?? 0;
+
+    /// <summary>已伪装的 UDP 节点探测包数量。</summary>
+    public long DisguisedUdpProbes => _disguiser?.UdpProbesOut ?? 0;
+
+    /// <summary>已还原的 UDP 回包数量。</summary>
+    public long DisguisedUdpReplies => _disguiser?.UdpRepliesIn ?? 0;
+
+    /// <summary>协议伪装不可用的原因（正常时为 null）。</summary>
+    public string? DisguiseError { get; private set; }
 
     /// <summary>设置里的分组开关。</summary>
     public SniFixSettings Settings => _settings.Current.SniFix;
@@ -112,6 +133,12 @@ public sealed class SniFixService : IAsyncDisposable
                     await proxy.StartAsync().ConfigureAwait(false);
                     _proxy = proxy;
                     _log.Info($"SNI 修复代理已启动（{groups.Count} 组，{targets.Count} 个域名）", "SNI修复");
+                }
+
+                // UU 的私有协议与节点探测需要内核级拦截；只有在启用 UU 分组时才需要
+                if (groups.Contains(SniFixGroup.UuAccelerator))
+                {
+                    await StartDisguiserCoreAsync().ConfigureAwait(false);
                 }
             }
         }
@@ -209,6 +236,9 @@ public sealed class SniFixService : IAsyncDisposable
 
     private async Task StopProxyCoreAsync()
     {
+        // 先停协议伪装：它依赖驱动，异常退出时也不该拖累 TLS 代理的停止流程
+        await StopDisguiserCoreAsync().ConfigureAwait(false);
+
         SniFragmentProxy? proxy = _proxy;
         _proxy = null;
         if (proxy is null)
@@ -223,6 +253,45 @@ public sealed class SniFixService : IAsyncDisposable
         catch (Exception ex)
         {
             _log.Warn($"停止 SNI 修复代理失败：{ex.Message}", "SNI修复");
+        }
+    }
+
+    /// <summary>
+    /// 启动协议伪装。失败只降级、不抛出：TLS 层已经能解决登录问题，
+    /// 驱动被安全软件拦截时不应该让整个功能不可用。
+    /// </summary>
+    private async Task StartDisguiserCoreAsync()
+    {
+        DisguiseError = null;
+
+        try
+        {
+            _disguiser ??= new UuProtocolDisguiser(_log);
+            await _disguiser.StartAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            DisguiseError = ex.Message;
+            _log.Warn($"UU 协议伪装不可用，仅保留 TLS 分片：{ex.Message}", "SNI修复");
+        }
+    }
+
+    private async Task StopDisguiserCoreAsync()
+    {
+        UuProtocolDisguiser? disguiser = _disguiser;
+        _disguiser = null;
+        if (disguiser is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await disguiser.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"停止 UU 协议伪装失败：{ex.Message}", "SNI修复");
         }
     }
 

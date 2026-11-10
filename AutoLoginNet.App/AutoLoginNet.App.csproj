@@ -54,11 +54,11 @@
       InformationalVersion；打包脚本用 InformationalVersion 作产物文件名（AutoLoginNet-2.0.9.5.dev-was-fd-x64.msi），
       用 Version 写 MSI（ARP 里显示 2.0.9.5）——两者自动对应，不会写出 WiX 编不过的包。
     -->
-    <Version>2.1.1.0</Version>
+    <Version>2.1.2.0</Version>
     <!-- AssemblyVersion/FileVersion 最多 4 段：2.1.0.1 已经是四段，不能再补 .0 -->
-    <AssemblyVersion>2.1.1.0</AssemblyVersion>
-    <FileVersion>2.1.1.0</FileVersion>
-    <InformationalVersion>2.1.1.0.dev</InformationalVersion>
+    <AssemblyVersion>2.1.2.0</AssemblyVersion>
+    <FileVersion>2.1.2.0</FileVersion>
+    <InformationalVersion>2.1.2.0.dev</InformationalVersion>
     <!-- 别让 SDK 往 InformationalVersion 后面追加 "+<git sha>"，否则界面会显示 2.1.0.1.dev+81fbfa3 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>校园网认证客户端</Product>
@@ -69,6 +69,23 @@
   <ItemGroup>
     <Content Include="Assets\app.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!--
+    WinDivert：UU 协议伪装层需要的内核级报文拦截库。
+    Link 让两个文件落在程序目录根部（而不是 WinDivert 子目录）：
+    WinDivert.dll 由 P/Invoke 按程序目录解析，WinDivert64.sys 由 dll 在同目录寻找。
+    首次加载会自动安装驱动服务，需要管理员权限；进程退出时自动卸载。
+  -->
+  <ItemGroup>
+    <Content Include="WinDivert\WinDivert.dll" Link="WinDivert.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="WinDivert\WinDivert64.sys" Link="WinDivert64.sys">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
 
