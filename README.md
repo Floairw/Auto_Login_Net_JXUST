@@ -108,7 +108,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ Infrastructure/     # 主题、界面设置、托盘图标、网卡切换、单实例守卫、Shell 辅助
 └─ Mvvm/               # 轻量 MVVM 基类（无第三方依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest，274 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest，326 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见「构建」）
                        #   AutoLoginNet.Setup.wixproj：接进解决方案，VS / 命令行一键出 MSI
@@ -117,8 +117,6 @@ docs/                  # 技术记录（不含代码）
                        #   uu-blocking-analysis-report.md：UU 阻断修复的完整分析报告（阻断方式 / 实现方法 / 验证 / 风险）
                        #   uu-blocking-bypass.md：三层封锁与绕过的实验记录与数据
 
-tools/                 # 独立验证工具（不进安装包、不被解决方案引用）
-                       #   wd-poc：WinDivert 协议伪装验证程序（见该目录 README）
 ```
 
 依赖方向严格单向：`App → Windows → Core`。Core 不引用任何 Windows API，因此认证解析、凭据格式、日志脱敏等关键逻辑都能在测试中直接验证。
@@ -355,7 +353,7 @@ IPv4 接口跃点与默认路由跃点（程序以管理员身份运行，操作
 dotnet test Auto_Login_Net_JXUST.sln -c Release
 ```
 
-274 个用例，覆盖认证响应解析、凭据加解密、日志脱敏、配置校验与回退、网络判定、hosts 托管块生成与写入（含「原地写入不替换文件」的回归断言）、系统首选网卡的跃点计划与回滚。
+326 个用例，覆盖认证响应解析、凭据加解密、日志脱敏、配置校验与回退、网络判定、hosts 托管块生成与写入（含「原地写入不替换文件」的回归断言）、系统首选网卡的跃点计划与回滚、DNS 写入回滚与复位回读、SNI 分片与协议伪装选项。
 
 ---
 
@@ -382,6 +380,19 @@ dotnet test Auto_Login_Net_JXUST.sln -c Release
 | 最小化后找不到程序、只在任务栏「^」里看到图标 | Windows 11 默认把新托盘图标折叠进「^」。程序会自动把自己的条目设为常驻显示（见「托盘图标与退出」）；仍然折叠时点「^」展开图标即可，或右键把图标拖到任务栏。第一次最小化时程序会弹一次说明 |
 | 日志说「托盘图标不可用，已改为普通最小化」 | 进程与资源管理器通信失败（低完整性级别、资源管理器刚重启等）。重新启动程序通常就好；若从命令行运行构建产物，先取消 exe 的低完整性标签（`icacls AutoLoginNet.exe /setintegritylevel Medium`） |
 | 需要详细排查 | 「运行日志」页可实时查看并过滤，或点「打开日志目录」 |
+
+---
+
+## 第三方组件与参考项目
+
+本项目使用了以下第三方项目的代码/二进制，或参考了其实现，在此声明并致谢（各项目遵循其自身仓库中的许可条款）：
+
+| 项目 | 用途 | 链接 |
+| --- | --- | --- |
+| WinDivert | UU 协议伪装所依赖的内核级报文拦截库；`WinDivert.dll` / `WinDivert64.sys` 随安装包分发 | https://github.com/basil00/WinDivert |
+| uu-remote-tls-fix-portable | TLS SNI 分片修复方案的参考实现 | https://github.com/Earth3Dragon/uu-remote-tls-fix-portable |
+
+> 上述项目版权归各自作者所有；分发或再发布本项目时，请同时遵守对应项目的许可要求（详见各仓库的 LICENSE 文件）。
 
 ---
 

@@ -34,8 +34,6 @@ public sealed class NetworkDetector : INetworkDetector
                 return true;
             }
 
-            _log.Debug($"网络尚未就绪，{startup.NetworkReadyRetryDelayMs} ms 后重试（{attempt}/{startup.NetworkReadyMaxRetries}）", "网络");
-
             try
             {
                 await Task.Delay(startup.NetworkReadyRetryDelayMs, cancellationToken).ConfigureAwait(false);

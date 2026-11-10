@@ -50,13 +50,8 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
             return resolved;
         }
 
-        AdapterInfo? fallback = ResolveByGateway();
-        if (fallback is not null)
-        {
-            _log.Debug($"按默认网关回退选择网卡：{fallback.Value.Display}", "网络");
-        }
-
-        return fallback;
+        // 路由表解析失败时按默认网关回退（回退结果不记日志）
+        return ResolveByGateway();
     }
 
     /// <summary>
@@ -104,9 +99,8 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
 
             return new AdapterInfo(index, alias, ip);
         }
-        catch (Exception ex)
+        catch
         {
-            _log.Debug($"解析路由网卡失败：{ex.Message}", "网络");
             return null;
         }
     }
@@ -126,9 +120,9 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
                 }
             }
         }
-        catch (Exception ex)
+        catch
         {
-            _log.Debug($"枚举网卡失败：{ex.Message}", "网络");
+            // 枚举失败返回已收集到的网卡（通常为空），不阻断界面
         }
 
         return adapters;

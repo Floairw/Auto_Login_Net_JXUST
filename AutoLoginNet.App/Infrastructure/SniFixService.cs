@@ -81,17 +81,6 @@ public sealed class SniFixService : IAsyncDisposable
     public IReadOnlyList<HostsEntry> BuildEntries(IEnumerable<SniFixGroup> groups)
         => SniFixTargets.BuildHostsEntries(groups);
 
-    /// <summary>启动时调用：有启用的分组就把代理拉起来；失败只记日志，不影响应用启动。</summary>
-    public void StartInBackground()
-    {
-        if (!_featureEnabled || EnabledGroups.Count == 0)
-        {
-            return;
-        }
-
-        _ = StartIfEnabledAsync();
-    }
-
     /// <summary>按设置启动代理（失败只记日志）。</summary>
     public async Task StartIfEnabledAsync()
     {

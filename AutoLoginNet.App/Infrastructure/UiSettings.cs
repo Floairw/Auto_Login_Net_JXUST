@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AutoLoginNet.Diagnostics;
 
 namespace AutoLoginNet.App.Infrastructure;
 
@@ -49,10 +50,12 @@ public sealed class UiSettingsStore
     };
 
     private readonly string _filePath;
+    private readonly ILogService? _log;
 
-    public UiSettingsStore(string filePath)
+    public UiSettingsStore(string filePath, ILogService? log = null)
     {
         _filePath = filePath;
+        _log = log;
     }
 
     public string FilePath => _filePath;
@@ -68,9 +71,10 @@ public sealed class UiSettingsStore
                 ? JsonSerializer.Deserialize<UiSettings>(File.ReadAllText(_filePath), Options) ?? new UiSettings()
                 : new UiSettings();
         }
-        catch
+        catch (Exception ex)
         {
-            // 设置损坏时回退默认，保证界面仍可打开
+            // 设置损坏时回退默认，保证界面仍可打开；留一条日志便于排查
+            _log?.Warn($"读取界面设置失败，已回退默认值：{ex.Message}", "界面");
             Current = new UiSettings();
         }
     }
@@ -87,9 +91,10 @@ public sealed class UiSettingsStore
 
             File.WriteAllText(_filePath, JsonSerializer.Serialize(Current, Options));
         }
-        catch
+        catch (Exception ex)
         {
-            // 忽略界面设置写入失败
+            // 写入失败不阻塞界面操作，但要留痕，否则用户重启后设置悄悄丢失
+            _log?.Warn($"保存界面设置失败：{ex.Message}", "界面");
         }
     }
 }

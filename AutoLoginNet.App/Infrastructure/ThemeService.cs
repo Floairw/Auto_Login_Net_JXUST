@@ -55,9 +55,13 @@ public sealed class ThemeService
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(PersonalizeKey);
-            return key?.GetValue(AppsUseLightThemeValue) is int value && value == 0
-                ? ElementTheme.Dark
-                : ElementTheme.Light;
+            if (key?.GetValue(AppsUseLightThemeValue) is int value)
+            {
+                return value == 0 ? ElementTheme.Dark : ElementTheme.Light;
+            }
+
+            // 读不到值（新系统 / 组策略 / 键不存在）时交给系统默认，别强行按浅色
+            return ElementTheme.Default;
         }
         catch
         {

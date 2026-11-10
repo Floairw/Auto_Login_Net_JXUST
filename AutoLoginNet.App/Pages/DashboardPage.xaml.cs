@@ -126,6 +126,11 @@ public sealed partial class DashboardPage : Page
             await ViewModel.SetAutoStartAsync(toggle.IsOn);
             UpdateResultBar();
         }
+        catch (Exception ex)
+        {
+            // async void 漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"切换开机自启时出错：{ex}", "开机自启");
+        }
         finally
         {
             // 用真实状态回写开关，避免界面与实际情况不一致

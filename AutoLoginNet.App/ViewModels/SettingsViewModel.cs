@@ -43,10 +43,10 @@ public sealed class SettingsViewModel : ObservableObject
         _campusSpeedTestUrl = options.Tools.CampusSpeedTestUrl;
         _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
 
-        SaveCommand = new AsyncRelayCommand(SaveAsync);
+        SaveCommand = new RelayCommand(Save);
         OpenDataFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.DataDirectory));
         OpenConfigFileCommand = new RelayCommand(OpenConfigFile);
-        ResetCommand = new AsyncRelayCommand(ResetToDefaultsAsync);
+        ResetCommand = new RelayCommand(ResetToDefaults);
     }
 
     public ICommand SaveCommand { get; }
@@ -202,7 +202,7 @@ public sealed class SettingsViewModel : ObservableObject
 
 
     /// <summary>保存认证与工具配置。</summary>
-    public async Task SaveAsync()
+    public void Save()
     {
         if (!int.TryParse(_httpTimeoutSeconds, out int timeout) || timeout is < 1 or > 120)
         {
@@ -239,12 +239,10 @@ public sealed class SettingsViewModel : ObservableObject
             "设置已保存",
             $"配置已写入 {_services.Settings.FilePath}{(timeoutChanged ? "，HTTP 超时已生效。" : "。")}",
             isError: false);
-
-        await Task.CompletedTask;
     }
 
     /// <summary>恢复默认配置（不含已保存的凭据）。</summary>
-    public async Task ResetToDefaultsAsync()
+    public void ResetToDefaults()
     {
         _services.Settings.Save(new AppOptions());
         AppOptions defaults = new();
@@ -266,7 +264,6 @@ public sealed class SettingsViewModel : ObservableObject
             nameof(InternetSpeedTestUrl));
 
         ShowStatus("已恢复默认配置", "重启应用后生效；已保存的凭据未被删除。", isError: false);
-        await Task.CompletedTask;
     }
 
     private void OpenConfigFile()

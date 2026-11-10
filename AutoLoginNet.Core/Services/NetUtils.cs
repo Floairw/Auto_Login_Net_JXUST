@@ -13,6 +13,15 @@ public static class NetUtils
             return value;
         }
 
-        return "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+        string escaped = value.Replace("\"", "\\\"", StringComparison.Ordinal);
+
+        // 参数以反斜杠结尾时，Windows 命令行会把结尾反斜杠与闭合引号一起当成转义序列，
+        // 引号被吞掉后参数就错了（例如 "C:\foo\" 变成 "C:\foo）。按惯例再补一个反斜杠。
+        if (escaped.EndsWith('\\'))
+        {
+            escaped += "\\";
+        }
+
+        return "\"" + escaped + "\"";
     }
 }

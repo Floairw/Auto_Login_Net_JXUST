@@ -641,10 +641,6 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
     private static partial Regex InterfaceRowRegex();
 
     /// <summary>
-    /// 状态列判定：英文 connected / 中文 已连接 视为已连接，其余（disconnected、已断开…）视为断开。
-    /// 断开的网卡不参与改跃点，所以只有「明确连上」才返回 true，宁可少改也不误改。
-    /// </summary>
-    /// <summary>
     /// 是否回环接口。Windows 上显示为 <c>Loopback Pseudo-Interface 1</c>，中文系统也可能出现「回环」字样；
     /// 本地化名称不保证统一，因此英文关键字与中文关键字都按「包含」匹配。
     /// </summary>
@@ -654,6 +650,10 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
                 || name.Contains("Pseudo-Interface", StringComparison.OrdinalIgnoreCase)
                 || name.Contains("回环", StringComparison.Ordinal));
 
+    /// <summary>
+    /// 状态列判定：英文 connected / 中文 已连接 视为已连接，其余（disconnected、已断开…）视为断开。
+    /// 断开的网卡不参与改跃点，所以只有「明确连上」才返回 true，宁可少改也不误改。
+    /// </summary>
     private static bool IsConnectedState(string state)
         => state.Equals("connected", StringComparison.OrdinalIgnoreCase)
             || state.Equals("已连接", StringComparison.Ordinal);

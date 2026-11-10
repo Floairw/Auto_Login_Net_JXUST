@@ -59,6 +59,9 @@ public sealed class SilentLoginRunner
         LoginCredential? credential,
         CancellationToken cancellationToken = default)
     {
+        // 实例可能被复用（测试、重复自启），每次运行从 0 开始计数，统计才可信
+        AttemptCount = 0;
+
         if (credential is null)
         {
             _log.Warn("未找到已保存的凭据，自动登录跳过（请先在界面登录一次）", "自启");

@@ -20,19 +20,12 @@ public interface ISettingsService
 public sealed class JsonSettingsService : ISettingsService
 {
     private readonly ILogService _log;
-    private readonly JsonSerializerOptions _options;
 
     public JsonSettingsService(string filePath, ILogService log)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         FilePath = filePath;
         _log = log ?? throw new ArgumentNullException(nameof(log));
-        _options = new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            TypeInfoResolver = AppJsonContext.Default,
-        };
     }
 
     public string FilePath { get; }

@@ -51,8 +51,8 @@ public sealed partial class MainWindow : Window
     /// <summary>15 秒一轮的重试最多盯 10 分钟，之后改成 5 分钟一轮（用户可能过很久才点开「^」）。</summary>
     private const int TrayPromotionQuickAttempts = 40;
 
-    /// <summary>「图标在哪」的提示每次运行只弹一次。</summary>
-    private static bool _trayHintShown;
+    /// <summary>「图标在哪」的提示每次运行只弹一次（进程内只有一个主窗口，实例字段即可）。</summary>
+    private bool _trayHintShown;
 
     /// <summary>提示对话框正在显示（防止连点最小化按钮弹出多个）。</summary>
     private bool _trayHintPending;

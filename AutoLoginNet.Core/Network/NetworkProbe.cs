@@ -123,7 +123,6 @@ public sealed class NetworkProbe : INetworkProbe
         catch (Exception ex)
         {
             stopwatch.Stop();
-            _log.Debug($"HTTP 探测 {uri} 失败：{ex.Message}", "网络");
             return new ProbeResult(uri.Host, false, stopwatch.Elapsed, ex.Message, "HTTP");
         }
     }

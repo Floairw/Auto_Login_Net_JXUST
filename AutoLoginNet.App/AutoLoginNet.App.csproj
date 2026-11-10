@@ -54,11 +54,11 @@
       InformationalVersion；打包脚本用 InformationalVersion 作产物文件名（AutoLoginNet-2.0.9.5.dev-was-fd-x64.msi），
       用 Version 写 MSI（ARP 里显示 2.0.9.5）——两者自动对应，不会写出 WiX 编不过的包。
     -->
-    <Version>2.1.2.4</Version>
+    <Version>2.2.0.0</Version>
     <!-- AssemblyVersion/FileVersion 最多 4 段：2.1.0.1 已经是四段，不能再补 .0 -->
-    <AssemblyVersion>2.1.2.4</AssemblyVersion>
-    <FileVersion>2.1.2.4</FileVersion>
-    <InformationalVersion>2.1.2.4.dev</InformationalVersion>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
+    <FileVersion>2.2.0.0</FileVersion>
+    <InformationalVersion>2.2.0.0.dev</InformationalVersion>
     <!-- 别让 SDK 往 InformationalVersion 后面追加 "+<git sha>"，否则界面会显示 2.1.0.1.dev+81fbfa3 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>校园网认证客户端</Product>

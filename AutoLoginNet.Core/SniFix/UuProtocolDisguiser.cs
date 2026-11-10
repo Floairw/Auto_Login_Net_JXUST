@@ -436,7 +436,6 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         if (payloadLength > MaxFragmentedPayloadBytes)
         {
             seenConnections[key] = now;
-            _log.Debug($"首包 {payloadLength} 字节超过拆分上限（{MaxFragmentedPayloadBytes}），按原样转发", LogCategory);
             Send(_outHandle, packet, (uint)total, address);
             return;
         }
@@ -470,9 +469,6 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
             }
 
             Interlocked.Increment(ref _tcpFragmented);
-            _log.Debug(
-                $"已拆分 {DescribeEndpoint(packet, tcpOffset, destinationPort)} 的首包 {payloadLength} 字节",
-                LogCategory);
         }
         catch (Exception ex)
         {
@@ -553,24 +549,7 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
         packetAddress.Write(address);
 
-        if (!WinDivertNative.WinDivertSend(handle, packet, length, out _, address))
-        {
-            int error = Marshal.GetLastWin32Error();
-            // 句柄关闭时注入必然失败，属于正常退出路径，不刷日志
-            if (_running && error != 0)
-            {
-                _log.Debug($"注入报文失败（错误码 {error}）", LogCategory);
-            }
-        }
-    }
-
-    /// <summary>把连接描述成「源端口->目的IP:端口」，用于日志。</summary>
-    private static string DescribeEndpoint(byte[] packet, int tcpOffset, int destinationPort)
-    {
-        int sourcePort = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(tcpOffset));
-        var builder = new StringBuilder();
-        builder.Append(sourcePort).Append("->");
-        builder.Append(new IPAddress(packet.AsSpan(16, 4))).Append(':').Append(destinationPort);
-        return builder.ToString();
+        // 句柄关闭时注入必然失败，属于正常退出路径；失败不再记录日志
+        WinDivertNative.WinDivertSend(handle, packet, length, out _, address);
     }
 }

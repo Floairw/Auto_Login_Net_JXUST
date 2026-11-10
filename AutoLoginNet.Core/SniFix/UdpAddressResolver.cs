@@ -26,7 +26,8 @@ public sealed class UdpAddressResolver : IDnsAResolver
 
     private static readonly string[] DefaultServers = { "223.5.5.5", "114.114.114.114" };
 
-    private static ushort _queryId = (ushort)Random.Shared.Next(1, ushort.MaxValue);
+    // 查询 ID 用原子自增：并发解析时两个请求拿到同一个 ID，应答会被误判为无效。
+    private static int _queryId = Random.Shared.Next(1, ushort.MaxValue);
 
     private readonly IPAddress[] _servers;
     private readonly int _timeoutMs;
@@ -278,7 +279,10 @@ public sealed class UdpAddressResolver : IDnsAResolver
     }
 
     private static ushort NextQueryId()
-        => unchecked(_queryId = _queryId == ushort.MaxValue ? (ushort)1 : (ushort)(_queryId + 1));
+    {
+        int value = Interlocked.Increment(ref _queryId) & 0xFFFF;
+        return (ushort)(value == 0 ? 1 : value);
+    }
 
     private sealed record CacheEntry(IPAddress Address, DateTimeOffset ExpiresAt);
 }

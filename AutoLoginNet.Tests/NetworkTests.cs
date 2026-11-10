@@ -334,7 +334,7 @@ public sealed class WindowsNetworkAdapterResolverTests
     }
 
     [TestMethod]
-    public async Task ResolveByRoutingAsync_InvalidJson_ReturnsNullAndLogsDebug()
+    public async Task ResolveByRoutingAsync_InvalidJson_ReturnsNull()
     {
         var log = new RecordingLogService();
         var resolver = new WindowsNetworkAdapterResolver(
@@ -342,7 +342,6 @@ public sealed class WindowsNetworkAdapterResolverTests
             (_, _) => Task.FromResult<string?>("这不是 JSON"));
 
         Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), "非法输出不能抛异常，按解析失败处理");
-        Assert.IsTrue(log.Contains("解析路由网卡失败", LogLevel.Debug), "解析失败要留 Debug 日志便于排查编码/格式问题");
     }
 
     [TestMethod]

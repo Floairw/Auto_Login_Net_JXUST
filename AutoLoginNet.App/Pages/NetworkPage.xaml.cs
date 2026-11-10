@@ -247,17 +247,25 @@ public sealed partial class NetworkPage : Page
 
     private async void CampusSpeedTest_Click(object sender, RoutedEventArgs e)
     {
-        string url = App.Services.Options.Tools.CampusSpeedTestUrl;
-        if (string.IsNullOrWhiteSpace(url))
+        try
         {
-            await ShellHelper.ShowMessageAsync(
-                XamlRoot,
-                "尚未配置内网测速地址",
-                "校园内网测速页地址因校而异，请在「设置 → 工具」中填写后再试。");
-            return;
-        }
+            string url = App.Services.Options.Tools.CampusSpeedTestUrl;
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                await ShellHelper.ShowMessageAsync(
+                    XamlRoot,
+                    "尚未配置内网测速地址",
+                    "校园内网测速页地址因校而异，请在「设置 → 工具」中填写后再试。");
+                return;
+            }
 
-        ShellHelper.OpenUrl(url);
+            ShellHelper.OpenUrl(url);
+        }
+        catch (Exception ex)
+        {
+            // async void 漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"打开内网测速页失败：{ex}", "网络工具");
+        }
     }
 
     private void InternetSpeedTest_Click(object sender, RoutedEventArgs e)
@@ -320,18 +328,26 @@ public sealed partial class NetworkPage : Page
     /// </summary>
     private async void EditHosts_Click(object sender, RoutedEventArgs e)
     {
-        if (ShellHelper.OpenFileAsAdministrator(App.Services.HostsFile.FilePath))
+        try
         {
-            return;
-        }
+            if (ShellHelper.OpenFileAsAdministrator(App.Services.HostsFile.FilePath))
+            {
+                return;
+            }
 
-        await ShellHelper.ShowMessageAsync(
-            XamlRoot,
-            "未能打开 hosts 文件",
-            "未获得管理员授权，hosts 文件未被打开。\n\n"
-            + "如需手动修改，请在开始菜单搜索「记事本」，右键选择「以管理员身份运行」，"
-            + "再通过「文件 → 打开」定位到：\n"
-            + App.Services.HostsFile.FilePath);
+            await ShellHelper.ShowMessageAsync(
+                XamlRoot,
+                "未能打开 hosts 文件",
+                "未获得管理员授权，hosts 文件未被打开。\n\n"
+                + "如需手动修改，请在开始菜单搜索「记事本」，右键选择「以管理员身份运行」，"
+                + "再通过「文件 → 打开」定位到：\n"
+                + App.Services.HostsFile.FilePath);
+        }
+        catch (Exception ex)
+        {
+            // async void 漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"打开 hosts 文件失败：{ex}", "hosts");
+        }
     }
 
     // ---------------- 游戏平台 SNI 修复 ----------------

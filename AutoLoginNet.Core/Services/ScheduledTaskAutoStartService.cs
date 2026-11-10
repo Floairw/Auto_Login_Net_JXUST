@@ -150,9 +150,10 @@ public sealed class ScheduledTaskAutoStartService : IAutoStartService
                 return -1;
             }
 
-            // 必须先读完输出，否则进程可能因管道写满而阻塞
-            process.StandardOutput.ReadToEnd();
-            process.StandardError.ReadToEnd();
+            // 两个流并行读取：先读 stdout 再读 stderr 时，若 stderr 的写入量超过管道缓冲，
+            // 子进程会阻塞在写 stderr 上，而父进程还在等 stdout 结束，互相等待。
+            Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderr = process.StandardError.ReadToEndAsync();
 
             if (!process.WaitForExit(10000))
             {
@@ -165,6 +166,16 @@ public sealed class ScheduledTaskAutoStartService : IAutoStartService
                     // 忽略终止失败
                 }
                 return -1;
+            }
+
+            // 进程已退出，输出流即将结束；给一点时间收尾，读取失败不影响退出码
+            try
+            {
+                Task.WaitAll(new[] { stdout, stderr }, 5000);
+            }
+            catch
+            {
+                // 输出读取失败不影响退出码
             }
 
             return process.ExitCode;

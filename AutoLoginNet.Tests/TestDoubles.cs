@@ -16,7 +16,8 @@ internal sealed class RecordingLogService : ILogService
 
     public void Log(LogLevel level, string message, string category = "应用")
     {
-        var entry = new LogEntry(DateTimeOffset.Now, level, category, LogRedactor.Redact(message));
+        // 刻意不做脱敏：测试替身保留原始消息，生产代码若忘记脱敏，断言才能发现。
+        var entry = new LogEntry(DateTimeOffset.Now, level, category, message);
         _entries.Add(entry);
         EntryWritten?.Invoke(this, entry);
     }

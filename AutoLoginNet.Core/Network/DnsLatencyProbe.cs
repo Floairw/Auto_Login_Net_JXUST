@@ -41,7 +41,8 @@ public sealed class UdpDnsLatencyProbe : IDnsLatencyProbe
     /// <summary>探测用域名。选国内可达性最好的公共域名，避免域名本身影响测量结果。</summary>
     private const string ProbeDomain = "www.baidu.com";
 
-    private static ushort _queryId = (ushort)Random.Shared.Next(1, ushort.MaxValue);
+    // 查询 ID 用原子自增：并发测量时两个请求拿到同一个 ID，应答会被误判为无效。
+    private static int _queryId = Random.Shared.Next(1, ushort.MaxValue);
 
     public async Task<ProbeResult> MeasureAsync(
         string serverAddress,
@@ -135,7 +136,11 @@ public sealed class UdpDnsLatencyProbe : IDnsLatencyProbe
         }
     }
 
-    private static ushort NextQueryId() => unchecked(_queryId = _queryId == ushort.MaxValue ? (ushort)1 : (ushort)(_queryId + 1));
+    private static ushort NextQueryId()
+    {
+        int value = Interlocked.Increment(ref _queryId) & 0xFFFF;
+        return (ushort)(value == 0 ? 1 : value);
+    }
 
     /// <summary>构造一个标准的 A 记录查询报文（RD=1，单问题，类 IN）。</summary>
     internal static byte[] BuildQuery(ushort queryId, string domain)

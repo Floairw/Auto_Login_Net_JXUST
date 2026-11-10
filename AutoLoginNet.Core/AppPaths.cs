@@ -32,7 +32,15 @@ public static class AppPaths
         string? overridden = Environment.GetEnvironmentVariable(DataDirectoryOverrideVariable);
         if (!string.IsNullOrWhiteSpace(overridden))
         {
-            return Path.GetFullPath(overridden.Trim());
+            try
+            {
+                return Path.GetFullPath(overridden.Trim());
+            }
+            catch
+            {
+                // 覆盖值非法（含非法字符等）时回退默认目录：
+                // 这里处于静态初始化，抛出去会让整个进程以 TypeInitializationException 启动失败。
+            }
         }
 
         return Path.Combine(

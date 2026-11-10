@@ -33,7 +33,7 @@ public sealed partial class SettingsPage : Page
         App.MainWindow?.SetBusy(true);
         try
         {
-            await ViewModel.SaveAsync();
+            ViewModel.Save();
         }
         finally
         {
@@ -54,7 +54,7 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        await ViewModel.ResetToDefaultsAsync();
+        ViewModel.ResetToDefaults();
     }
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)

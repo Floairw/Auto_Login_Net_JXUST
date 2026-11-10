@@ -75,7 +75,7 @@ public sealed class AppServices
 
         HostsFile = new WindowsHostsFileService(Options, Log);
 
-        UiSettings = new UiSettingsStore(Path.Combine(AppPaths.DataDirectory, "ui-settings.json"));
+        UiSettings = new UiSettingsStore(Path.Combine(AppPaths.DataDirectory, "ui-settings.json"), Log);
         UiSettings.Load();
 
         SniFix = new SniFixService(Options, UiSettings, Log);

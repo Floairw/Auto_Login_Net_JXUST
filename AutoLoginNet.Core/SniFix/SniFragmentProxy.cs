@@ -361,9 +361,6 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                     return;
                 }
 
-                _log.Debug(
-                    $"ClientHello 没有 SNI，原样转发到 {upstreamAddress}（完整={hello.IsHandshakeComplete}，record={hello.RecordCount} 条，已读 {hello.RawBytes.Length} 字节，开头 {DescribeBytes(hello.RawBytes)}）",
-                    LogCategory);
             }
             else if (!_targets.TryGetValue(sni.HostName, out SniFixDomain? target) || target is null)
             {
@@ -375,7 +372,6 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                     return;
                 }
 
-                _log.Debug($"域名 {sni.HostName} 不在 SNI 修复列表，原样转发到 {upstreamAddress}", LogCategory);
             }
             else
             {
@@ -411,21 +407,11 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                 : null;
             if (fragmented is not null)
             {
-                _log.Debug(
-                    $"已分片转发 {sni!.HostName} -> {upstreamAddress}（{fragmented.Length} 字节）",
-                    LogCategory);
                 await upstreamStream.WriteAsync(fragmented, cancellationToken).ConfigureAwait(false);
                 Interlocked.Increment(ref _fragmentedConnections);
             }
             else
             {
-                if (sni is not null)
-                {
-                    _log.Debug(
-                        $"域名 {sni.HostName} 命中但握手不完整，原样转发（完整={hello.IsHandshakeComplete}，多出 {hello.ExtraByteCount} 字节）",
-                        LogCategory);
-                }
-
                 await upstreamStream.WriteAsync(hello.RawBytes, cancellationToken).ConfigureAwait(false);
             }
 
@@ -500,33 +486,10 @@ public sealed class SniFragmentProxy : IAsyncDisposable
     private void CountFailure(string reason, bool warning)
     {
         Interlocked.Increment(ref _failedConnections);
-        string message = $"SNI 修复连接失败：{reason}";
         if (warning)
         {
-            _log.Warn(message, LogCategory);
+            _log.Warn($"SNI 修复连接失败：{reason}", LogCategory);
         }
-        else
-        {
-            _log.Debug(message, LogCategory);
-        }
-    }
-
-    /// <summary>读满指定字节数；对端提前关闭时返回 false。</summary>
-    private static async Task<bool> ReadExactAsync(Stream stream, Memory<byte> buffer, CancellationToken cancellationToken)
-    {
-        int total = 0;
-        while (total < buffer.Length)
-        {
-            int read = await stream.ReadAsync(buffer.Slice(total), cancellationToken).ConfigureAwait(false);
-            if (read <= 0)
-            {
-                return false;
-            }
-
-            total += read;
-        }
-
-        return true;
     }
 
     /// <summary>把一个流的数据原样搬到另一个流，直到任一方结束。</summary>

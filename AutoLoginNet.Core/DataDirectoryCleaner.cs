@@ -254,7 +254,6 @@ public sealed class DataDirectoryCleaner
     {
         if (report.DeletedTotal == 0 && report.Failures == 0)
         {
-            _log.Debug("数据目录清理：没有需要清理的文件", "维护");
             return;
         }
 

@@ -165,7 +165,7 @@ C:\Windows\System32\drivers\WinDivert64.sys
 
 ## 4. POC 源码
 
-完整可运行的最小实现见 [tools/wd-poc](../tools/wd-poc/README.md)，三个能力：
+完整可运行的最小实现当时放在仓库的 `tools/wd-poc`，后随仓库精简移除；其验证方法与本文件记录一致，三个能力：
 
 1. TCP 首包拆 10 字节（按端口 + UU 服务器 IP 过滤）
 2. UDP 出站末字节翻转 / 入站还原
