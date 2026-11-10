@@ -112,6 +112,12 @@ AutoLoginNet.Tests     # 单元测试（MSTest，274 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见「构建」）
                        #   AutoLoginNet.Setup.wixproj：接进解决方案，VS / 命令行一键出 MSI
+
+docs/                  # 技术记录（不含代码）
+                       #   uu-blocking-bypass.md：UU 加速器在校园网下的三层封锁分析与绕过方案
+
+tools/                 # 独立验证工具（不进安装包、不被解决方案引用）
+                       #   wd-poc：WinDivert 协议伪装验证程序（见该目录 README）
 ```
 
 依赖方向严格单向：`App → Windows → Core`。Core 不引用任何 Windows API，因此认证解析、凭据格式、日志脱敏等关键逻辑都能在测试中直接验证。
