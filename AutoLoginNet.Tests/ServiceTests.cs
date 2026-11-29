@@ -36,7 +36,7 @@ public sealed class LoginServiceTests
     }
 
     [TestMethod]
-    public async Task LoginAsync_AlreadyOnline_DoesNotSaveCredential()
+    public async Task LoginAsync_AlreadyOnline_SavesCredential()
     {
         using var dir = new TempDirectory();
         var store = new JsonCredentialStore(dir.File("c.json"), new FakeCredentialProtector(), new RecordingLogService());
@@ -45,7 +45,7 @@ public sealed class LoginServiceTests
         LoginAttempt attempt = await service.LoginAsync("2024001", "unverified", OperatorKind.Campus);
 
         Assert.AreEqual(LoginStatus.AlreadyOnline, attempt.Result.Status);
-        Assert.IsFalse(store.Exists, "已在线是服务器按文案推断的状态、没有验证密码，不应把凭据落盘");
+        Assert.IsNotNull(store.Load(), "已在线时也要保存，否则已在线场景下重启读不到凭据（密码未经校验，失效时下次登录会失败提示）");
     }
 
     [TestMethod]

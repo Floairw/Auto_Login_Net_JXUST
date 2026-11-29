@@ -70,9 +70,10 @@ public sealed class LoginService : ILoginService
             .ConfigureAwait(false);
 
         // 认证成功后立即落盘，保证下次开机自启可直接登录。
-        // 只认明确的 Success：AlreadyOnline 是服务器按文件/文案推断的「该 IP 已在线」，
-        // 并没有验证这组账号密码，不能把它当作凭据有效的证据写盘。
-        if (result.Status == LoginStatus.Success)
+        // AlreadyOnline 也保存：它是服务器按当前 IP 已在线推断的状态、没有校验密码，
+        // 但若此处不保存，已在线状态下的登录永远不会落盘，重启后读不到凭据；
+        // 若这组密码已失效，下次真实认证会明确失败并提示重新输入。
+        if (result.Status is LoginStatus.Success or LoginStatus.AlreadyOnline)
         {
             _credentialStore.Save(userName, password, @operator);
         }
