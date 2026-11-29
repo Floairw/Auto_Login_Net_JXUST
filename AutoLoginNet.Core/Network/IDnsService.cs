@@ -9,8 +9,9 @@ public readonly record struct AdapterInfo(int Index, string Name, string IPv4Add
     /// <summary>界面展示文本。</summary>
     public string Display => Index > 0 ? $"{Name}（{IPv4Address}）" : Name;
 
-    /// <summary>netsh 的接口索引参数写法，仅在明确支持 idx 的场景使用。</summary>
-    public string NetshSelector => $"idx={Index}";
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>netsh 的接口索引参数写法，仅在明确支持 idx 的场景使用。</summary>
+    //     public string NetshSelector => $"idx={Index}";
 }
 
 /// <summary>DNS 提供商候选。</summary>

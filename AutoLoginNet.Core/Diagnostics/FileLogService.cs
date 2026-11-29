@@ -37,8 +37,9 @@ public sealed partial class FileLogService : ILogService
     /// <summary>内存中保留的日志条数上限。</summary>
     public int InMemoryCapacity { get; }
 
-    /// <inheritdoc />
-    public bool IsVerboseEnabled => _verbose;
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <inheritdoc />
+    //     public bool IsVerboseEnabled => _verbose;
 
     /// <inheritdoc />
     public void SetVerbose(bool enabled) => _verbose = enabled;

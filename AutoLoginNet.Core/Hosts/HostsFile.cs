@@ -9,9 +9,10 @@ namespace AutoLoginNet.Hosts;
 /// <param name="Comment">行尾注释，例如「官网」。</param>
 public sealed record HostsEntry(string IpAddress, string HostName, string Comment = "")
 {
-    /// <summary>是否为 IPv6 地址。</summary>
-    public bool IsIPv6 => IPAddress.TryParse(IpAddress, out var address)
-        && address.AddressFamily == AddressFamily.InterNetworkV6;
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>是否为 IPv6 地址。</summary>
+    //     public bool IsIPv6 => IPAddress.TryParse(IpAddress, out var address)
+    //         && address.AddressFamily == AddressFamily.InterNetworkV6;
 
     /// <summary>是否为合法的 IPv4 / IPv6 地址。</summary>
     public bool IsValidIp => IPAddress.TryParse(IpAddress, out _);
@@ -75,11 +76,12 @@ public sealed record HostsEntry(string IpAddress, string HostName, string Commen
 /// </summary>
 public static class HostsFile
 {
-    /// <summary>校园网托管块起始标记（保留旧名，等价于 <see cref="HostsBlocks.CampusBeginMarker"/>）。</summary>
-    public const string BeginMarker = HostsBlocks.CampusBeginMarker;
-
-    /// <summary>校园网托管块结束标记（等价于 <see cref="HostsBlocks.CampusEndMarker"/>）。</summary>
-    public const string EndMarker = HostsBlocks.CampusEndMarker;
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>校园网托管块起始标记（保留旧名，等价于 <see cref="HostsBlocks.CampusBeginMarker"/>）。</summary>
+    //     public const string BeginMarker = HostsBlocks.CampusBeginMarker;
+    //
+    //     /// <summary>校园网托管块结束标记（等价于 <see cref="HostsBlocks.CampusEndMarker"/>）。</summary>
+    //     public const string EndMarker = HostsBlocks.CampusEndMarker;
 
     /// <summary>从文件内容中解析出所有映射规则（含用户手写与托管块内的）。</summary>
     public static List<HostsEntry> ParseEntries(string content)
@@ -266,9 +268,10 @@ public static class HostsFile
         return updated;
     }
 
-    /// <summary>生成校园网托管块的完整文件内容（保留旧入口）。</summary>
-    public static string ApplyManagedBlock(string originalContent, IReadOnlyList<HostsEntry> entries)
-        => ApplyBlock(originalContent, HostsBlocks.Campus, entries);
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>生成校园网托管块的完整文件内容（保留旧入口）。</summary>
+    //     public static string ApplyManagedBlock(string originalContent, IReadOnlyList<HostsEntry> entries)
+    //         => ApplyBlock(originalContent, HostsBlocks.Campus, entries);
 
     /// <summary>
     /// 尝试移除指定托管块。
@@ -342,9 +345,10 @@ public static class HostsFile
         return updated;
     }
 
-    /// <summary>移除校园网托管块（保留旧入口）。</summary>
-    public static string RemoveManagedBlock(string content, string newline = "\r\n")
-        => RemoveBlock(content, HostsBlocks.Campus, newline);
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>移除校园网托管块（保留旧入口）。</summary>
+    //     public static string RemoveManagedBlock(string content, string newline = "\r\n")
+    //         => RemoveBlock(content, HostsBlocks.Campus, newline);
 
     /// <summary>探测文件使用的换行风格，默认 CRLF（Windows hosts 文件的常规写法）。</summary>
     public static string DetectNewline(string content)

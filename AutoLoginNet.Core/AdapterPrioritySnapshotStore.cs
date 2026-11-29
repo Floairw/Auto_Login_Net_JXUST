@@ -26,12 +26,14 @@ public sealed class AdapterPrioritySnapshotStore
             : path;
     }
 
-    /// <summary>默认存储位置（安装目录下的 Backup）。</summary>
-    public static AdapterPrioritySnapshotStore CreateDefault()
-        => new(Path.Combine(AppPaths.BackupDirectory, FileName));
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>默认存储位置（安装目录下的 Backup）。</summary>
+    //     public static AdapterPrioritySnapshotStore CreateDefault()
+    //         => new(Path.Combine(AppPaths.BackupDirectory, FileName));
 
-    /// <summary>快照文件路径。</summary>
-    public string FilePath => _path;
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>快照文件路径。</summary>
+    //     public string FilePath => _path;
 
     /// <summary>快照文件是否存在。</summary>
     public bool Exists => File.Exists(_path);

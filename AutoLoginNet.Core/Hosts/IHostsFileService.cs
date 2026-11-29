@@ -45,11 +45,13 @@ public interface IHostsFileService
     /// <summary>内置的校园网域名映射规则。</summary>
     IReadOnlyList<HostsEntry> DefaultEntries { get; }
 
-    /// <summary>校园网域名解析托管块。</summary>
-    HostsBlock CampusBlock { get; }
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>校园网域名解析托管块。</summary>
+    //     HostsBlock CampusBlock { get; }
 
-    /// <summary>读取当前状态，并返回文件中已有的映射规则（校园网托管块）。</summary>
-    Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetStateAsync(CancellationToken cancellationToken = default);
+    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
+    //     /// <summary>读取当前状态，并返回文件中已有的映射规则（校园网托管块）。</summary>
+    //     Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetStateAsync(CancellationToken cancellationToken = default);
 
     /// <summary>读取状态详情（含「用户已手工映射多少条」）。</summary>
     Task<HostsStatusInfo> GetStatusInfoAsync(CancellationToken cancellationToken = default);

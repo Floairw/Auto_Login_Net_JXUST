@@ -29,7 +29,7 @@ public sealed class NetworkDetectorTests
         NetworkSnapshot snapshot = await detector.DetectAsync();
 
         Assert.AreEqual(AuthRequirement.Required, snapshot.Requirement);
-        Assert.IsTrue(snapshot.NeedsAuthentication);
+        // Assert.IsTrue(snapshot.NeedsAuthentication); // NetworkSnapshot.NeedsAuthentication 已注释（仅测试引用）
         Assert.IsFalse(snapshot.IsOnline);
         Assert.IsTrue(snapshot.Campus.Reachable);
         Assert.IsFalse(snapshot.External.Reachable);
@@ -118,78 +118,79 @@ public sealed class NetworkDetectorTests
 [TestClass]
 public sealed class WindowsDnsParsingTests
 {
-    [TestMethod]
-    public void ParseStaticallyConfiguredDns_ReadsEnglishOutput()
-    {
-        const string output = """
-        Configuration for interface "Ethernet"
-            Statically Configured DNS Servers:    114.114.114.114
-                                                  223.5.5.5
-            Register with which suffix:           Primary only
-        """;
-
-        var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
-
-        CollectionAssert.AreEqual(
-            new[] { "114.114.114.114", "223.5.5.5" },
-            addresses.ToArray(),
-            $"实际解析结果：[{string.Join(",", addresses)}]");
-    }
-
-    [TestMethod]
-    public void ParseStaticallyConfiguredDns_ReadsChineseOutput()
-    {
-        const string output = "接口 \"以太网\" 的配置\r\n    静态配置的 DNS 服务器:    114.114.114.114\r\n                              223.5.5.5\r\n    用哪个后缀注册:           仅主后缀\r\n";
-
-        var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
-
-        CollectionAssert.AreEqual(new[] { "114.114.114.114", "223.5.5.5" }, addresses.ToArray());
-    }
-
-    [TestMethod]
-    public void ParseStaticallyConfiguredDns_DhcpOutput_ReturnsEmpty()
-    {
-        const string output = """
-        Configuration for interface "Ethernet"
-            DNS servers configured through DHCP:  10.22.0.1
-            Register with which suffix:           Primary only
-        """;
-
-        // 静态小节为空 → 静态解析结果必须为空
-        var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
-
-        CollectionAssert.AreEqual(Array.Empty<string>(), addresses.ToArray());
-    }
-
-    [TestMethod]
-    public void ParseStaticallyConfiguredDns_ChineseDhcpHeader_ReturnsEmpty()
-    {
-        // 中文标题「通过 DHCP 配置的 DNS 服务器:」同样含 "DNS"，必须不被误判为静态配置
-        const string output = "接口 \"以太网\" 的配置\r\n    通过 DHCP 配置的 DNS 服务器:  10.22.0.1\r\n    用哪个后缀注册:            仅主后缀\r\n";
-
-        var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
-
-        CollectionAssert.AreEqual(Array.Empty<string>(), addresses.ToArray(), "自动获取的 DNS 不得被当作静态配置");
-    }
-
-    [TestMethod]
-    public void ParseStaticallyConfiguredDns_NoneValue_ReturnsEmpty()
-    {
-        const string output = """
-        Configuration for interface "vEthernet"
-            Statically Configured DNS Servers:    None
-            Register with which suffix:           None
-        """;
-
-        CollectionAssert.AreEqual(Array.Empty<string>(), WindowsDnsService.ParseStaticallyConfiguredDns(output).ToArray());
-    }
-
-    [TestMethod]
-    public void ParseStaticallyConfiguredDns_EmptyOrGarbage_ReturnsEmpty()
-    {
-        Assert.AreEqual(0, WindowsDnsService.ParseStaticallyConfiguredDns(string.Empty).Count);
-        Assert.AreEqual(0, WindowsDnsService.ParseStaticallyConfiguredDns("完全无关的输出").Count);
-    }
+    // 2026-11-29：WindowsDnsService.ParseStaticallyConfiguredDns 已注释（仅测试引用），以下 6 个用例同步注释保留。
+    // [TestMethod]
+    // public void ParseStaticallyConfiguredDns_ReadsEnglishOutput()
+    // {
+    //     const string output = """
+    //     Configuration for interface "Ethernet"
+    //         Statically Configured DNS Servers:    114.114.114.114
+    //                                               223.5.5.5
+    //         Register with which suffix:           Primary only
+    //     """;
+    //
+    //     var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
+    //
+    //     CollectionAssert.AreEqual(
+    //         new[] { "114.114.114.114", "223.5.5.5" },
+    //         addresses.ToArray(),
+    //         $"实际解析结果：[{string.Join(",", addresses)}]");
+    // }
+    //
+    // [TestMethod]
+    // public void ParseStaticallyConfiguredDns_ReadsChineseOutput()
+    // {
+    //     const string output = "接口 \"以太网\" 的配置\r\n    静态配置的 DNS 服务器:    114.114.114.114\r\n                              223.5.5.5\r\n    用哪个后缀注册:           仅主后缀\r\n";
+    //
+    //     var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
+    //
+    //     CollectionAssert.AreEqual(new[] { "114.114.114.114", "223.5.5.5" }, addresses.ToArray());
+    // }
+    //
+    // [TestMethod]
+    // public void ParseStaticallyConfiguredDns_DhcpOutput_ReturnsEmpty()
+    // {
+    //     const string output = """
+    //     Configuration for interface "Ethernet"
+    //         DNS servers configured through DHCP:  10.22.0.1
+    //         Register with which suffix:           Primary only
+    //     """;
+    //
+    //     // 静态小节为空 → 静态解析结果必须为空
+    //     var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
+    //
+    //     CollectionAssert.AreEqual(Array.Empty<string>(), addresses.ToArray());
+    // }
+    //
+    // [TestMethod]
+    // public void ParseStaticallyConfiguredDns_ChineseDhcpHeader_ReturnsEmpty()
+    // {
+    //     // 中文标题「通过 DHCP 配置的 DNS 服务器:」同样含 "DNS"，必须不被误判为静态配置
+    //     const string output = "接口 \"以太网\" 的配置\r\n    通过 DHCP 配置的 DNS 服务器:  10.22.0.1\r\n    用哪个后缀注册:            仅主后缀\r\n";
+    //
+    //     var addresses = WindowsDnsService.ParseStaticallyConfiguredDns(output);
+    //
+    //     CollectionAssert.AreEqual(Array.Empty<string>(), addresses.ToArray(), "自动获取的 DNS 不得被当作静态配置");
+    // }
+    //
+    // [TestMethod]
+    // public void ParseStaticallyConfiguredDns_NoneValue_ReturnsEmpty()
+    // {
+    //     const string output = """
+    //     Configuration for interface "vEthernet"
+    //         Statically Configured DNS Servers:    None
+    //         Register with which suffix:           None
+    //     """;
+    //
+    //     CollectionAssert.AreEqual(Array.Empty<string>(), WindowsDnsService.ParseStaticallyConfiguredDns(output).ToArray());
+    // }
+    //
+    // [TestMethod]
+    // public void ParseStaticallyConfiguredDns_EmptyOrGarbage_ReturnsEmpty()
+    // {
+    //     Assert.AreEqual(0, WindowsDnsService.ParseStaticallyConfiguredDns(string.Empty).Count);
+    //     Assert.AreEqual(0, WindowsDnsService.ParseStaticallyConfiguredDns("完全无关的输出").Count);
+    // }
 
     // ---------- ParseDnsConfiguration：静态优先，其次 DHCP ----------
 
@@ -298,12 +299,13 @@ public sealed class AdapterInfoTests
         Assert.IsFalse(adapter.Name.Contains('"'));
     }
 
-    [TestMethod]
-    public void Index_WrapsNetshIndexArgument()
-    {
-        var adapter = new AdapterInfo(3, "Ethernet", "10.0.0.2");
-        Assert.AreEqual("idx=3", adapter.NetshSelector);
-    }
+    // 2026-11-29：AdapterInfo.NetshSelector 已注释（仅测试引用），本用例同步注释保留。
+    // [TestMethod]
+    // public void Index_WrapsNetshIndexArgument()
+    // {
+    //     var adapter = new AdapterInfo(3, "Ethernet", "10.0.0.2");
+    //     Assert.AreEqual("idx=3", adapter.NetshSelector);
+    // }
 }
 
 [TestClass]

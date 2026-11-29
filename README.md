@@ -271,7 +271,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ UiSupport/          # 值转换器
 └─ WinDivert/          # WinDivert.dll / WinDivert64.sys（协议伪装层依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，364 个用例，本轮新增 7 个）
+AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，349 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMENT.md）
 

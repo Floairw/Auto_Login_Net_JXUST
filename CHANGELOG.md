@@ -62,6 +62,12 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 
 测试用例由 357 增至 364，新增 hosts 未闭合写入、TLS 首包超时、WinDivert 过滤器、配置保存失败与「迁移不覆盖已有 YAML」的回归断言。
 
+### 测试专用 API 注释保留
+
+- 生产代码零引用、仅单元测试使用的 API 统一注释保留（不删除，需要时取消注释即可）：`Operators.FromAccount`、`NetworkSnapshot.NeedsAuthentication`、`AdapterInfo.NetshSelector`、`HostsEntry.IsIPv6`、`HostsFile.BeginMarker` / `EndMarker`、`HostsFile.ApplyManagedBlock` / `RemoveManagedBlock`、`TlsRecordFragmenter.TryFragment(record)`、`AdapterPrioritySnapshotStore.CreateDefault` / `FilePath`、`AppPaths.LegacySettingsFile`、`ILogService.IsVerboseEnabled`（含实现）、`IHostsFileService.CampusBlock` / `GetStateAsync`（含实现）、`WindowsHostsFileService.ExtractManagedEntries`、`WindowsDnsService.ParseStaticallyConfiguredDns`。
+- 测试侧同步调整：能用等价生产 API 的改为等价调用（`ApplyManagedBlock` → `ApplyBlock(.., HostsBlocks.Campus, ..)`、`BeginMarker` → `HostsBlocks.CampusBeginMarker`、`GetStateAsync` → `GetBlockStateAsync`、`ExtractManagedEntries` → `ExtractBlockEntries`）；没有等价入口的 15 个用例随 API 一起整块注释保留。
+- 用例数由 364 调整为 349（15 个仅验证被注释 API 的用例注释保留，断言内容未删除）。
+
 ## 2026-11-24
 
 **业务配置从单一 `appsettings.json` 改为六个 YAML 文件按功能拆分：DNS 提供商与 SNI 修复域名表不再硬编码在代码里，旧 JSON 在首次启动时自动迁移并改名为 `.bak`。**

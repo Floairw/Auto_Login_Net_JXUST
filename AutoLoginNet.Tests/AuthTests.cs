@@ -85,15 +85,16 @@ public sealed class OperatorsTests
     public void ApplySuffix_TrimsWhitespace()
         => Assert.AreEqual("2024001@cmcc", OperatorKind.Mobile.ApplySuffix("  2024001  "));
 
-    [TestMethod]
-    public void FromAccount_DetectsOperator()
-    {
-        Assert.AreEqual(OperatorKind.Telecom, Operators.FromAccount("2024001@telecom"));
-        Assert.AreEqual(OperatorKind.Mobile, Operators.FromAccount("2024001@cmcc"));
-        Assert.AreEqual(OperatorKind.Unicom, Operators.FromAccount("2024001@unicom"));
-        Assert.AreEqual(OperatorKind.Campus, Operators.FromAccount("2024001"));
-        Assert.AreEqual(OperatorKind.Campus, Operators.FromAccount(null));
-    }
+    // 2026-11-29：Operators.FromAccount 已注释（仅测试引用），本用例同步注释保留。
+    // [TestMethod]
+    // public void FromAccount_DetectsOperator()
+    // {
+    //     Assert.AreEqual(OperatorKind.Telecom, Operators.FromAccount("2024001@telecom"));
+    //     Assert.AreEqual(OperatorKind.Mobile, Operators.FromAccount("2024001@cmcc"));
+    //     Assert.AreEqual(OperatorKind.Unicom, Operators.FromAccount("2024001@unicom"));
+    //     Assert.AreEqual(OperatorKind.Campus, Operators.FromAccount("2024001"));
+    //     Assert.AreEqual(OperatorKind.Campus, Operators.FromAccount(null));
+    // }
 
     [TestMethod]
     public void AllOperators_HaveDisplayNames()

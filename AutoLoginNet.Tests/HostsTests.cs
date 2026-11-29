@@ -35,11 +35,11 @@ public sealed class HostsEntryTests
         HostsEntry? entry = HostsEntry.Parse("2001:250:6c0b:6010::10:50 jxust.edu.cn");
 
         Assert.IsNotNull(entry);
-        Assert.IsTrue(entry!.IsIPv6, "IPv6 地址必须被识别，不能因为含冒号而误判");
+        // Assert.IsTrue(entry!.IsIPv6, "IPv6 地址必须被识别，不能因为含冒号而误判"); // HostsEntry.IsIPv6 已注释（仅测试引用）
         Assert.IsTrue(entry.IsValidIp);
 
         var ipv4 = new HostsEntry("219.229.232.50", "jxust.edu.cn");
-        Assert.IsFalse(ipv4.IsIPv6);
+        // Assert.IsFalse(ipv4.IsIPv6); // HostsEntry.IsIPv6 已注释（仅测试引用）
         Assert.IsTrue(ipv4.IsValidIp);
     }
 
@@ -94,33 +94,33 @@ public sealed class HostsFileManagedBlockTests
     [TestMethod]
     public void ApplyManagedBlock_AppendsBlockAndKeepsUserContent()
     {
-        string result = HostsFile.ApplyManagedBlock(UserContent, Defaults());
+        string result = HostsFile.ApplyBlock(UserContent, HostsBlocks.Campus, Defaults());
 
         Assert.IsTrue(result.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "用户原有条目必须保留");
         Assert.IsTrue(result.Contains("nas.local", StringComparison.Ordinal));
-        Assert.IsTrue(result.Contains(HostsFile.BeginMarker, StringComparison.Ordinal));
-        Assert.IsTrue(result.Contains(HostsFile.EndMarker, StringComparison.Ordinal));
+        Assert.IsTrue(result.Contains(HostsBlocks.CampusBeginMarker, StringComparison.Ordinal));
+        Assert.IsTrue(result.Contains(HostsBlocks.CampusEndMarker, StringComparison.Ordinal));
         Assert.IsTrue(result.Contains("jw.jxust.edu.cn", StringComparison.Ordinal));
     }
 
     [TestMethod]
     public void ApplyManagedBlock_IsIdempotent()
     {
-        string once = HostsFile.ApplyManagedBlock(UserContent, Defaults());
-        string twice = HostsFile.ApplyManagedBlock(once, Defaults());
+        string once = HostsFile.ApplyBlock(UserContent, HostsBlocks.Campus, Defaults());
+        string twice = HostsFile.ApplyBlock(once, HostsBlocks.Campus, Defaults());
 
         Assert.AreEqual(once, twice, "重复应用不得累积重复的托管块");
-        Assert.AreEqual(1, CountOccurrences(twice, HostsFile.BeginMarker));
+        Assert.AreEqual(1, CountOccurrences(twice, HostsBlocks.CampusBeginMarker));
     }
 
     [TestMethod]
     public void RemoveManagedBlock_RestoresUserContentExactly()
     {
-        string applied = HostsFile.ApplyManagedBlock(UserContent, Defaults());
-        string restored = HostsFile.RemoveManagedBlock(applied);
+        string applied = HostsFile.ApplyBlock(UserContent, HostsBlocks.Campus, Defaults());
+        string restored = HostsFile.RemoveBlock(applied, HostsBlocks.Campus);
 
         // 恢复后不应残留任何托管规则或标记
-        Assert.IsFalse(restored.Contains(HostsFile.BeginMarker, StringComparison.Ordinal));
+        Assert.IsFalse(restored.Contains(HostsBlocks.CampusBeginMarker, StringComparison.Ordinal));
         Assert.IsFalse(restored.Contains("jw.jxust.edu.cn", StringComparison.Ordinal));
         Assert.IsTrue(restored.Contains("nas.local", StringComparison.Ordinal));
         Assert.AreEqual(
@@ -132,7 +132,7 @@ public sealed class HostsFileManagedBlockTests
     [TestMethod]
     public void RemoveManagedBlock_OnFileWithoutBlock_IsNoOp()
     {
-        string restored = HostsFile.RemoveManagedBlock(UserContent);
+        string restored = HostsFile.RemoveBlock(UserContent, HostsBlocks.Campus);
 
         CollectionAssert.AreEqual(
             HostsFile.ParseEntries(UserContent).Select(e => (e.IpAddress, e.HostName)).ToList(),
@@ -146,7 +146,7 @@ public sealed class HostsFileManagedBlockTests
         string unclosed = $"""
         # 用户条目
         127.0.0.1 localhost
-        {HostsFile.BeginMarker}
+        {HostsBlocks.CampusBeginMarker}
         10.16.17.37 jw.jxust.edu.cn # 教务系统
         """;
 
@@ -166,9 +166,9 @@ public sealed class HostsFileManagedBlockTests
         string original = $"""
         # 用户条目
         127.0.0.1 localhost
-        {HostsFile.BeginMarker}
+        {HostsBlocks.CampusBeginMarker}
         10.16.17.37 jw.jxust.edu.cn # 旧规则
-        {HostsFile.EndMarker}
+        {HostsBlocks.CampusEndMarker}
         192.168.1.10 nas.local
         """;
 
@@ -183,7 +183,7 @@ public sealed class HostsFileManagedBlockTests
     [TestMethod]
     public void ApplyManagedBlock_RoundTripsThroughParse()
     {
-        string applied = HostsFile.ApplyManagedBlock(string.Empty, Defaults());
+        string applied = HostsFile.ApplyBlock(string.Empty, HostsBlocks.Campus, Defaults());
 
         List<HostsEntry> parsed = HostsFile.ParseEntries(applied);
         List<HostsEntry> expected = Defaults();
@@ -206,9 +206,9 @@ public sealed class HostsFileManagedBlockTests
         string content = $"""
         # 用户条目
         127.0.0.1 localhost
-        {HostsFile.BeginMarker}
+        {HostsBlocks.CampusBeginMarker}
         10.16.17.37 jw.jxust.edu.cn # 教务系统
-        {HostsFile.EndMarker}
+        {HostsBlocks.CampusEndMarker}
         192.168.1.10 nas.local
         """;
 
@@ -247,7 +247,7 @@ public sealed class HostsFileManagedBlockTests
     public void CountExistingMappings_IgnoresManagedBlockItself()
     {
         // 已注入的情况下不应把托管块自己算作「用户手工覆盖」
-        string applied = HostsFile.ApplyManagedBlock("# 空文件", Defaults());
+        string applied = HostsFile.ApplyBlock("# 空文件", HostsBlocks.Campus, Defaults());
 
         int mapped = HostsFile.CountExistingMappings(applied, Defaults());
 
@@ -302,7 +302,7 @@ public sealed class WindowsHostsFileServiceTests
         var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
 
         // 初始：未注入
-        (HostsState initial, _) = await service.GetStateAsync();
+        (HostsState initial, _) = await service.GetBlockStateAsync(HostsBlocks.Campus, service.DefaultEntries);
         Assert.AreEqual(HostsState.NotApplied, initial);
 
         // 注入
@@ -319,7 +319,7 @@ public sealed class WindowsHostsFileServiceTests
         // 重复注入保持幂等
         await service.ApplyAsync();
         string twice = await File.ReadAllTextAsync(hostsPath);
-        int markerCount = twice.Split(HostsFile.BeginMarker).Length - 1;
+        int markerCount = twice.Split(HostsBlocks.CampusBeginMarker).Length - 1;
         Assert.AreEqual(1, markerCount, "托管块只能存在一个");
 
         // 恢复
@@ -359,16 +359,16 @@ public sealed class WindowsHostsFileServiceTests
 
         // 手写一个内容与当前配置不符的托管块
         await File.WriteAllTextAsync(hostsPath, $"""
-        {HostsFile.BeginMarker}
+        {HostsBlocks.CampusBeginMarker}
         1.2.3.4 stale.jxust.edu.cn
-        {HostsFile.EndMarker}
+        {HostsBlocks.CampusEndMarker}
         """);
 
         var options = new AppOptions();
         options.Normalize();
         var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
 
-        (HostsState state, _) = await service.GetStateAsync();
+        (HostsState state, _) = await service.GetBlockStateAsync(HostsBlocks.Campus, service.DefaultEntries);
 
         Assert.AreEqual(HostsState.Outdated, state, "被改动过的托管块应提示需要重新注入");
     }
@@ -379,7 +379,7 @@ public sealed class WindowsHostsFileServiceTests
         using var dir = new TempDirectory();
         var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), dir.File("nope"), dir.Path);
 
-        (HostsState state, _) = await service.GetStateAsync();
+        (HostsState state, _) = await service.GetBlockStateAsync(HostsBlocks.Campus, service.DefaultEntries);
 
         Assert.AreEqual(HostsState.Unknown, state);
     }
@@ -391,7 +391,7 @@ public sealed class WindowsHostsFileServiceTests
         string hostsPath = dir.File("hosts");
 
         // 起始标记存在、结束标记缺失：写入被截断后的真实形态
-        string original = HostsFile.BeginMarker + "\r\n"
+        string original = HostsBlocks.CampusBeginMarker + "\r\n"
             + "1.2.3.4 stale.jxust.edu.cn\r\n"
             + "\r\n"
             + "127.0.0.1 localhost\r\n";
@@ -481,13 +481,13 @@ public sealed class WindowsHostsFileServiceTests
         string content = $"""
         # 用户条目
         127.0.0.1 localhost
-        {HostsFile.BeginMarker}
+        {HostsBlocks.CampusBeginMarker}
         10.16.17.37 jw.jxust.edu.cn # 教务系统
-        {HostsFile.EndMarker}
+        {HostsBlocks.CampusEndMarker}
         10.0.0.1 after.jxust.edu.cn
         """;
 
-        List<HostsEntry> managed = WindowsHostsFileService.ExtractManagedEntries(content);
+        List<HostsEntry> managed = HostsFile.ExtractBlockEntries(content, HostsBlocks.Campus);
 
         Assert.AreEqual(1, managed.Count);
         Assert.AreEqual("jw.jxust.edu.cn", managed[0].HostName);
