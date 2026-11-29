@@ -22,11 +22,14 @@
 #include <msiquery.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <wchar.h>
+#include <wctype.h>
 
 // x64 没有名字修饰（stdcall 的 @N 后缀只在 x86 上出现），
 // 所以这里导出的是无修饰名；msiexec 按 CustomAction 表里的 DllEntry 原样查找。
 #pragma comment(linker, "/EXPORT:DetectPreviousInstallLocation,PRIVATE")
 #pragma comment(linker, "/EXPORT:DetectPreviousInstallLocationA,PRIVATE")
+#pragma comment(linker, "/EXPORT:ValidateInstallPath,PRIVATE")
 
 // 与托管夹具 CustomActions.Harness 里的属性名保持一致。
 static const wchar_t* kInstallFolderProperty = L"INSTALLFOLDER";
@@ -803,6 +806,135 @@ extern "C" UINT __stdcall DetectPreviousInstallLocation(MSIHANDLE session)
 extern "C" UINT __stdcall DetectPreviousInstallLocationA(MSIHANDLE session)
 {
     return DetectCore(session);
+}
+
+// ---------------------------------------------------------------------------
+// 安装目录校验（UI 序列）。
+//
+// 背景：自定义安装向导（Setup\UiWizard.wxs）复刻了 WixUI 的「浏览文件夹」对话框，
+// 但按注释去掉了 WixUI 扩展的自定义动作；对话框里的 SpawnDialog 条件却仍在读
+// WIXUI_INSTALLDIR_VALID，该属性从未被设置，导致点「确定」必然弹
+// 「安装目录必须位于本地硬盘驱动器上」。这里补回等价校验。
+//
+// 与标准 WixUIValidatePath 的差异：不做写权限探测（安装程序以管理员运行，
+// Program Files 也可写）；目标目录不存在时只看最近存在的父目录（安装时会创建）；
+// 拒绝 UNC 路径与非法字符，允许盘根（如 D:\）。
+// ---------------------------------------------------------------------------
+
+static bool IsLocalFixedDrivePath(const wchar_t* path)
+{
+    if (path == NULL || path[0] == L'\0')
+    {
+        return false;
+    }
+
+    // UNC（\\server\share）与设备路径一律拒绝：安装目录必须在本地固定盘上。
+    if (path[0] == L'\\' || path[0] == L'/')
+    {
+        return false;
+    }
+
+    if (iswalpha(path[0]) == 0 || path[1] != L':')
+    {
+        return false;
+    }
+
+    wchar_t probe[2048];
+    if (wcsncpy_s(probe, ARRAYSIZE(probe), path, _TRUNCATE) != 0)
+    {
+        return false;
+    }
+
+    for (const wchar_t* p = probe; *p != L'\0'; ++p)
+    {
+        if (*p == L'<' || *p == L'>' || *p == L'|' || *p == L'"' ||
+            *p == L'?' || *p == L'*' || *p < 0x20)
+        {
+            return false;
+        }
+    }
+
+    // 去掉末尾的分隔符（保留 "X:\" 形式的盘根）。
+    size_t length = wcslen(probe);
+    while (length > 3 && (probe[length - 1] == L'\\' || probe[length - 1] == L'/'))
+    {
+        probe[--length] = L'\0';
+    }
+
+    // 逐级向上找最近存在的目录；连盘根都打不开时视为无效。
+    DWORD attributes = GetFileAttributesW(probe);
+    while (attributes == INVALID_FILE_ATTRIBUTES && length > 3)
+    {
+        size_t last = length;
+        while (last > 0 && probe[last - 1] != L'\\' && probe[last - 1] != L'/')
+        {
+            --last;
+        }
+        if (last == 0 || last - 1 < 2)
+        {
+            break;
+        }
+
+        length = (last - 1 < 3) ? 3 : last - 1;
+        probe[length] = L'\0';
+        attributes = GetFileAttributesW(probe);
+    }
+
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+    {
+        return false;
+    }
+
+    // 已存在的部分必须是目录：安装目录不能落在某个文件下面。
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+    {
+        return false;
+    }
+
+    const wchar_t root[4] = { path[0], L':', L'\\', L'\0' };
+    return GetDriveTypeW(root) == DRIVE_FIXED;
+}
+
+static UINT ValidateInstallPathCore(MSIHANDLE session)
+{
+    wchar_t value[2048];
+    value[0] = L'\0';
+    if (!ReadSessionProperty(session, L"WIXUI_INSTALLDIR", value, ARRAYSIZE(value)))
+    {
+        // 没有目标属性时按无效处理，行为与标准 WixUIValidatePath 一致。
+        MsiSetPropertyW(session, L"WIXUI_INSTALLDIR_VALID", L"0");
+        return ERROR_SUCCESS;
+    }
+
+    // WIXUI_INSTALLDIR 在 WiX 的 InstallDir 流程里是目录标识符（INSTALLFOLDER），
+    // 自定义对话框的 PathEdit 也可能已把它改成路径；两种形态都要兼容。
+    wchar_t resolved[2048];
+    resolved[0] = L'\0';
+    const bool looksLikePath = wcschr(value, L':') != NULL ||
+                               wcschr(value, L'\\') != NULL ||
+                               wcschr(value, L'/') != NULL;
+    if (looksLikePath)
+    {
+        wcsncpy_s(resolved, ARRAYSIZE(resolved), value, _TRUNCATE);
+    }
+    else
+    {
+        DWORD size = ARRAYSIZE(resolved);
+        if (MsiGetTargetPathW(session, value, resolved, &size) != ERROR_SUCCESS)
+        {
+            size = ARRAYSIZE(resolved);
+            MsiGetTargetPathW(session, L"INSTALLFOLDER", resolved, &size);
+        }
+    }
+
+    const bool valid = IsLocalFixedDrivePath(resolved);
+    MsiSetPropertyW(session, L"WIXUI_INSTALLDIR_VALID", valid ? L"1" : L"0");
+    return ERROR_SUCCESS;
+}
+
+extern "C" UINT __stdcall ValidateInstallPath(MSIHANDLE session)
+{
+    return ValidateInstallPathCore(session);
 }
 
 #ifdef ALN_SELFTEST

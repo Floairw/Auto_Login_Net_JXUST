@@ -76,6 +76,17 @@
                   DllEntry="DetectPreviousInstallLocation"
                   Execute="immediate"
                   Return="ignore" />
+    <!--
+      安装目录校验（仅 UI 序列）。自定义安装向导复刻了 WixUI 的「浏览文件夹」对话框，
+      但去掉了 WixUI 扩展的自定义动作，而对话框仍按 WIXUI_INSTALLDIR_VALID 判断路径是否合法；
+      这里补回等价校验：目标目录必须是本地固定盘上的合法路径，结果写回该属性。
+      由 BrowseDlg 的「确定」按钮通过 DoAction 调用，不进入 Execute 序列。
+    -->
+    <CustomAction Id="ValidateInstallPath"
+                  BinaryRef="UpgradeLocationCa"
+                  DllEntry="ValidateInstallPath"
+                  Execute="immediate"
+                  Return="check" />
     <InstallExecuteSequence>
       <Custom Action="DetectPreviousInstallLocation" Before="CostFinalize" Condition="1" />
       <!--

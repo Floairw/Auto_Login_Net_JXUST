@@ -54,8 +54,9 @@
         <Control Id="PathEdit" Type="PathEdit" X="25" Y="202" Width="320" Height="18" Indirect="yes" Property="_BrowseProperty" TabSkip="no" />
         <Control Id="OK" Type="PushButton" X="240" Y="243" Width="56" Height="17" Text="确定" TabSkip="no" Default="yes">
           <Publish Event="SetTargetPath" Value="[_BrowseProperty]" />
-          <Publish Event="EndDialog" Value="Return" />
+          <Publish Condition="NOT WIXUI_DONTVALIDATEPATH" Event="DoAction" Value="ValidateInstallPath" />
           <Publish Condition="NOT WIXUI_DONTVALIDATEPATH AND WIXUI_INSTALLDIR_VALID&lt;&gt;&quot;1&quot;" Event="SpawnDialog" Value="InvalidDirDlg" />
+          <Publish Event="EndDialog" Value="Return" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Text="取消" TabSkip="no" Cancel="yes">
           <Publish Event="Reset" Value="0" />
