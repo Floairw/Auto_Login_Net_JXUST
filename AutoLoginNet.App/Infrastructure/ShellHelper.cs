@@ -47,22 +47,6 @@ public static class ShellHelper
         }
     }
 
-    /// <summary>用系统默认程序打开文件。</summary>
-    public static void OpenFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
-            }
-        }
-        catch
-        {
-            // 忽略打开失败
-        }
-    }
-
     /// <summary>
     /// 以管理员权限用记事本打开文件（hosts 需要管理员权限才能保存修改）。
     /// </summary>

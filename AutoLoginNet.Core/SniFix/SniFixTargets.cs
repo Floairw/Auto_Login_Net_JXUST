@@ -68,15 +68,6 @@ public static class SniFixTargets
         _ => group.ToString(),
     };
 
-    /// <summary>分组的界面说明（一句话讲清它在修什么）。</summary>
-    public static string GetDescription(SniFixGroup group) => group switch
-    {
-        SniFixGroup.UuRemote => "UU 远程连接、信令与中继接口被 SNI 阻断时的修复。",
-        SniFixGroup.UuAccelerator => "UU 加速器登录与日志接口被 SNI 阻断时的修复。",
-        SniFixGroup.TencentHttpDns => "QQ、微信等腾讯系应用用 HTTPDNS 解析域名时的阻断修复。",
-        _ => string.Empty,
-    };
-
     /// <summary>命令行与配置文件里使用的稳定键名。</summary>
     public static string ToKey(SniFixGroup group) => group switch
     {
@@ -126,10 +117,6 @@ public static class SniFixTargets
 
         return result;
     }
-
-    /// <summary>把分组集合格式化为逗号分隔的键名（提权子命令用）。</summary>
-    public static string FormatGroups(IEnumerable<SniFixGroup> groups)
-        => string.Join(',', groups.Select(ToKey).Where(k => k.Length > 0));
 
     /// <summary>
     /// 生成要注入 hosts 的映射：所有启用的域名都指向本机监听地址。

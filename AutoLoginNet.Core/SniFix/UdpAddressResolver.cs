@@ -22,7 +22,6 @@ public sealed class UdpAddressResolver : IDnsAResolver
 {
     private const int DnsPort = 53;
     private const int DnsHeaderLength = 12;
-    private const int MaxResponseSize = 4096;
 
     private static readonly string[] DefaultServers = { "223.5.5.5", "114.114.114.114" };
 

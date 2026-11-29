@@ -424,8 +424,6 @@ internal sealed class FakeDnsCommandRunner
 
     public string? StaticPrimary { get; private set; }
 
-    public string? StaticBackup => _staticBackup;
-
     public bool HasStaticDns => StaticPrimary is not null;
 
     public FakeDnsCommandRunner WithStatic(string primary, string? backup = null)

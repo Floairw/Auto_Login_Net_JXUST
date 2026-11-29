@@ -9,11 +9,7 @@ namespace AutoLoginNet.Services;
 /// <param name="Result">认证服务器返回结果。</param>
 /// <param name="Snapshot">登录前的网络环境快照；跳过检测时为 null。</param>
 /// <param name="StartedAt">开始时间。</param>
-public sealed record LoginAttempt(LoginResult Result, NetworkSnapshot? Snapshot, DateTimeOffset StartedAt)
-{
-    /// <summary>本次尝试总耗时（含网络检测）。</summary>
-    public TimeSpan TotalElapsed => DateTimeOffset.Now - StartedAt;
-}
+public sealed record LoginAttempt(LoginResult Result, NetworkSnapshot? Snapshot, DateTimeOffset StartedAt);
 
 /// <summary>登录编排：网络检测 → 认证 → 按需保存凭据。</summary>
 public interface ILoginService

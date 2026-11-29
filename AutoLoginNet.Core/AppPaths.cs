@@ -17,9 +17,6 @@ public static class AppPaths
     /// </summary>
     public const string RootDirectoryOverrideVariable = "AUTOLOGIN_DATA_DIR";
 
-    /// <summary>历史变量名，与 <see cref="RootDirectoryOverrideVariable"/> 等价。</summary>
-    public const string DataDirectoryOverrideVariable = RootDirectoryOverrideVariable;
-
     /// <summary>程序所在目录（安装目录）；从发布目录直接运行时就是解压后的目录。</summary>
     public static string InstallDirectory { get; } = ResolveInstallDirectory();
 

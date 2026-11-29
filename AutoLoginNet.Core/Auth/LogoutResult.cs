@@ -68,8 +68,6 @@ public sealed record LogoutResult(
 /// </summary>
 public static partial class DrComLogoutResponseParser
 {
-    /// <summary><c>Dr.COMWebLoginID_2.htm</c>。</summary>
-    private const string MarkerCodeTwo = "2";
 
     /// <summary><c>Dr.COMWebLoginID_3.htm</c>。</summary>
     private const string MarkerCodeThree = "3";

@@ -20,9 +20,6 @@ public sealed record AdapterMetricState(string Name, int Ipv4Metric, int Ipv6Met
 /// <param name="Ipv4Target">修改后的 IPv4 跃点。</param>
 public sealed record AdapterMetricChange(string Name, int Ipv4Original, int Ipv4Target)
 {
-    /// <summary>目标值与当前值相同，无需执行命令。</summary>
-    public bool IsNoOp => Ipv4Original == Ipv4Target;
-
     /// <summary>界面展示文本。</summary>
     public string Text => $"{Name}：{Ipv4Original} → {Ipv4Target}";
 }
@@ -47,9 +44,6 @@ public sealed record AdapterRouteState(string AdapterName, string NextHop, int M
 /// <param name="TargetMetric">修改后的路由跃点。</param>
 public sealed record AdapterRouteChange(string AdapterName, string NextHop, int OriginalMetric, int TargetMetric)
 {
-    /// <summary>目标值与当前值相同，无需执行命令。</summary>
-    public bool IsNoOp => OriginalMetric == TargetMetric;
-
     /// <summary>界面展示文本。</summary>
     public string Text => $"{AdapterName} 默认路由：{OriginalMetric} → {TargetMetric}";
 }

@@ -102,9 +102,6 @@ public static class HostsFile
         return entries;
     }
 
-    /// <summary>文件是否已包含校园网托管块。</summary>
-    public static bool HasManagedBlock(string content) => ContainsBlock(content, HostsBlocks.Campus);
-
     /// <summary>文件是否已包含指定托管块。</summary>
     public static bool ContainsBlock(string content, HostsBlock block)
     {

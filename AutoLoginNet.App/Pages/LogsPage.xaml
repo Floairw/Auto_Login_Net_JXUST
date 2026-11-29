@@ -13,7 +13,6 @@
 
     <Page.Resources>
         <ui:BooleanToVisibilityConverter x:Key="BoolToVis" />
-        <ui:BooleanToVisibilityConverter x:Key="BoolToVisInverted" Invert="True" />
         <ui:TimestampConverter x:Key="TimestampConverter" />
     </Page.Resources>
 
