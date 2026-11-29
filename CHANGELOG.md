@@ -6,6 +6,42 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 
 ---
 
+## 2026-11-24
+
+**业务配置从单一 `appsettings.json` 改为六个 YAML 文件按功能拆分：DNS 提供商与 SNI 修复域名表不再硬编码在代码里，旧 JSON 在首次启动时自动迁移并改名为 `.bak`。**
+
+### 配置改为 YAML 并按功能拆分
+
+`%AppData%\AutologinForDrcom\` 下的业务配置由一份 `appsettings.json` 拆成六个 YAML 文件，每个文件只放一类配置，改一项不会牵动其余文件：
+
+- `auth.yaml`：认证服务器（`auth`）与网络探测（`probes`）；
+- `app.yaml`：日志滚动（`logging`）与启动/重试策略（`startup`）；
+- `dns.yaml`：DNS 优选的提供商列表（`providers`）；
+- `hosts.yaml`：校内域名解析（`enabled` + `entries`）；
+- `sni-fix.yaml`：游戏平台 SNI 修复的总开关与分组域名表（`enabled` + `groups`）；
+- `tools.yaml`：工具页外链与诊断目标（`campusSpeedTestUrl` / `internetSpeedTestUrl` / `pingTargets`）。
+
+新增 `AutoLoginNet.Core/Configuration/Yaml/`：`YamlSettingsService`（实现 `ISettingsService`）、`YamlModels`、`YamlSerializerFactory`、`LegacyJsonConfigReader`；序列化约定 camelCase、序列缩进、读时忽略未知字段（便于后续版本增删配置项），引入 `YamlDotNet` 16.3.0。`AppOptions` 聚合 Auth / Probes / Logging / Startup / Tools / Dns / Hosts / SniFix 八组配置，`Normalize()` 统一收敛越界值。
+
+### DNS 与 SNI 修复改为配置驱动
+
+- **DNS 优选**：`WindowsDnsService` 不再内置提供商列表，构造时可注入 `dns.yaml` 的 `providers`；未注入时用内置的 5 个（114 DNS、阿里 DNS、腾讯 DNSPod、Google DNS、Cloudflare）。测速与推荐都按配置列表走。
+- **SNI 修复**：分组开关与各分组要接管的域名表（含兜底 IP）从 `SniFixTargets` 的硬编码表移到 `sni-fix.yaml`，`SniFixService` 与 `SniFixTargets.BuildHostsEntries` 读配置。版本升级后新增的内置域名会自动补进已有配置，用户改过的条目按域名判重保留。
+- `ui-settings.json` 不再保存 `sniFix` 段，只留主题、上网网卡、托盘与登录偏好等界面偏好。
+
+### 旧 JSON 的自动迁移
+
+- 首次启动时若数据目录里没有任何 YAML、且存在旧 `appsettings.json`：读取旧 JSON 拆成六个 YAML；六个文件都写成功后把旧文件改名为 `appsettings.json.bak`（保留可回滚，程序不再读取）。写失败则不改名，避免旧配置被藏起来。
+- 旧 `appsettings.json` 的 `tools.enableHostsFeature`、`tools.enableSniFixFeature`、`tools.hostsEntries` 分别落到 `hosts.yaml` 的 `enabled` / `entries` 与 `sni-fix.yaml` 的 `enabled`；旧 `ui-settings.json` 的 `sniFix` 分组开关在 `sni-fix.yaml` 不存在时迁入。
+- 六个 YAML 全部写成功后才改名；若上次迁移只写出了一部分（旧 JSON 还在、又没有 `.bak`），下次启动会重新迁移，避免旧配置被静默忽略。
+- 旧 JSON 解析失败时本次不迁移并记 Warn；全新安装不生成文件，等用户在设置页保存时再落盘（与旧版一致）。
+
+### 兼容与回退
+
+- 单个 YAML 缺失或格式错误时只回退该文件对应的默认值，其余文件照常读取（日志「读取配置文件失败（xxx.yaml），该项使用默认值」）；六个文件整体读取异常时回退全默认配置，应用始终能启动。
+- 凭据 `credentials.json`、跃点快照 `adapter-priority.json`、日志 `autologin.log`、hosts 备份等文件的格式与路径均未变。
+- 打包侧无需改动：安装包由发布目录自动收集文件清单（`Build-Installer.ps1` 生成 `Install.wxs`），`YamlDotNet.dll` 与其余依赖一样自动进包。
+
 ## 2026-11-10
 
 **UU 加速器的私有协议与 UDP 节点探测被校园网封锁：用 WinDivert 在协议层做伪装，登录与云联机恢复正常。**

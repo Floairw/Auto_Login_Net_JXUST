@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using AutoLoginNet.Configuration;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.SniFix;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -315,10 +316,12 @@ public sealed class SniFixTests
     [TestMethod]
     public void BuildHostsEntries_AllGroups_RedirectsEveryDomainToLoopback()
     {
-        IReadOnlyList<AutoLoginNet.Hosts.HostsEntry> entries = SniFixTargets.BuildHostsEntries(SniFixTargets.AllGroups);
+        var options = new AppOptions();
 
-        // 数量随域名表调整而变，这里断言的是「与域名表一致且没有重复」而非固定数字
-        int expected = SniFixTargets.GetDomains(SniFixTargets.AllGroups).Count;
+        IReadOnlyList<AutoLoginNet.Hosts.HostsEntry> entries = SniFixTargets.BuildHostsEntries(options.SniFix, SniFixTargets.AllGroups);
+
+        // 数量随配置里的域名表调整而变，这里断言的是「与域名表一致且没有重复」而非固定数字
+        int expected = options.SniFix.GetDomains(SniFixTargets.AllGroups).Count;
         Assert.AreEqual(expected, entries.Count);
         Assert.AreEqual(expected, entries.Select(e => e.HostName).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.IsTrue(entries.All(e => e.IpAddress == SniFixTargets.ListenAddress));
@@ -331,7 +334,35 @@ public sealed class SniFixTests
     [TestMethod]
     public void BuildHostsEntries_NoGroups_ReturnsEmpty()
     {
-        Assert.AreEqual(0, SniFixTargets.BuildHostsEntries(Array.Empty<SniFixGroup>()).Count);
+        Assert.AreEqual(0, SniFixTargets.BuildHostsEntries(new AppOptions().SniFix, Array.Empty<SniFixGroup>()).Count);
+    }
+
+    [TestMethod]
+    public void BuildHostsEntries_CustomDomainTable_UsesConfiguredDomainsAndFallbackIp()
+    {
+        var options = new SniFixOptions
+        {
+            Groups = new Dictionary<string, SniFixGroupOptions>
+            {
+                [SniFixTargets.ToKey(SniFixGroup.UuRemote)] = new()
+                {
+                    Enabled = true,
+                    Domains = new List<SniFixDomain> { new("custom.example.com", "10.0.0.9") },
+                },
+            },
+        };
+
+        IReadOnlyList<AutoLoginNet.Hosts.HostsEntry> entries = SniFixTargets.BuildHostsEntries(
+            options,
+            new[] { SniFixGroup.UuRemote });
+
+        // hosts 里只出现配置的域名，并统一指向本机监听地址
+        Assert.AreEqual(1, entries.Count);
+        Assert.AreEqual("custom.example.com", entries[0].HostName);
+        Assert.AreEqual(SniFixTargets.ListenAddress, entries[0].IpAddress);
+
+        // 兜底地址取自配置，供分片代理解析失败时直连
+        Assert.AreEqual("10.0.0.9", options.GetDomains(SniFixGroup.UuRemote)[0].FallbackIp);
     }
 
     [TestMethod]
@@ -339,7 +370,7 @@ public sealed class SniFixTests
     {
         var log = new RecordingLogService();
         var proxy = new SniFragmentProxy(
-            SniFixTargets.GetDomains(SniFixGroup.UuRemote),
+            new AppOptions().SniFix.GetDomains(SniFixGroup.UuRemote),
             log,
             SniFixTargets.ListenAddress,
             0,
@@ -368,7 +399,7 @@ public sealed class SniFixTests
     {
         var log = new RecordingLogService();
         var proxy = new SniFragmentProxy(
-            SniFixTargets.GetDomains(SniFixGroup.TencentHttpDns),
+            new AppOptions().SniFix.GetDomains(SniFixGroup.TencentHttpDns),
             log,
             SniFixTargets.ListenAddress,
             0,
@@ -395,7 +426,7 @@ public sealed class SniFixTests
     {
         var log = new RecordingLogService();
         var proxy = new SniFragmentProxy(
-            SniFixTargets.GetDomains(SniFixGroup.UuRemote),
+            new AppOptions().SniFix.GetDomains(SniFixGroup.UuRemote),
             log,
             SniFixTargets.ListenAddress,
             0,
@@ -436,7 +467,7 @@ public sealed class SniFixTests
 
         try
         {
-            await Assert.ThrowsExceptionAsync<ArgumentException>(() => proxy.StartAsync());
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => proxy.StartAsync());
             Assert.IsFalse(proxy.IsRunning);
         }
         finally

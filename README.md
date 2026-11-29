@@ -108,7 +108,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ Infrastructure/     # 主题、界面设置、托盘图标、网卡切换、单实例守卫、Shell 辅助
 └─ Mvvm/               # 轻量 MVVM 基类（无第三方依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest，326 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest，337 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见「构建」）
                        #   AutoLoginNet.Setup.wixproj：接进解决方案，VS / 命令行一键出 MSI
@@ -269,48 +269,141 @@ IPv4 接口跃点与默认路由跃点（程序以管理员身份运行，操作
 
 ## 配置
 
-配置文件：`%AppData%\AutologinForDrcom\appsettings.json`（首次运行后可在设置页保存生成）。
+业务配置位于 `%AppData%\AutologinForDrcom\`，按功能拆成 6 个 YAML 文件：首次在设置页保存时生成；从旧版升级则在首次启动时自动迁移（见文末「旧版配置的自动迁移」）。每个文件只放一类配置，改其中一项不会牵动其余文件。
 
-```jsonc
-{
-  "auth": {                          // 认证服务器
-    "host": "10.17.8.18",
-    "port": 801,
-    "loginPath": "/eportal/portal/login",
-    "loginCallback": "dr1003",
-    "jsVersion": "4.1.3",
-    "httpTimeoutSeconds": 12
-  },
-  "probes": {                        // 网络探测
-    "campusProbeUrl": "http://10.17.8.18/",
-    "campusProbeTimeoutMs": 3000,
-    "externalProbeHost": "baidu.com",
-    "externalProbeTimeoutMs": 1500,
-    "externalFallbackTcpPort": 443
-  },
-  "logging": { "maxFileSizeMb": 5, "retainedFileCount": 5, "inMemoryCapacity": 1000 },
-  "startup": {                       // 启动与重试
-    "networkReadyMaxRetries": 12,
-    "networkReadyRetryDelayMs": 1000,
-    "loginRetryCount": 2,
-    "loginRetryDelaySeconds": 3
-  },
-  "tools": {                         // 工具页外链与 hosts
-    "campusSpeedTestUrl": "http://speedtest.jxust.edu.cn",
-    "internetSpeedTestUrl": "http://wangsuceshi.bmcx.com",
-    "pingTargets": [ "10.17.8.18", "baidu.com", "223.5.5.5", "www.jxust.edu.cn" ],
-    "enableHostsFeature": true,      // 是否启用 hosts 域名解析功能
-    "hostsEntries": [                // 注入到 hosts 的校内域名映射
-      { "ipAddress": "219.229.232.50", "hostName": "jxust.edu.cn", "comment": "官网" },
-      { "ipAddress": "2001:250:6c0b:6010::10:50", "hostName": "jxust.edu.cn", "comment": "" },
-      { "ipAddress": "10.16.17.37", "hostName": "jw.jxust.edu.cn", "comment": "教务系统" }
-      // …共 16 条，完整列表见「网络工具」页
-    ]
-  }
-}
+| 文件 | 用途 |
+| --- | --- |
+| `auth.yaml` | 认证服务器与网络探测 |
+| `app.yaml` | 日志滚动与启动/重试策略 |
+| `dns.yaml` | DNS 优选的提供商列表 |
+| `hosts.yaml` | 校内域名解析（hosts 注入）映射 |
+| `sni-fix.yaml` | 游戏平台 SNI 修复的总开关与各分组域名表 |
+| `tools.yaml` | 工具页外链与诊断目标 |
+
+缩进统一两个空格，字段名 camelCase，域名与 IP 一律写成字符串。下面各文件的示例取自内置默认值（`hosts.yaml` 为节选；`sni-fix.yaml` 的分组开关默认全部关闭，示例展示的是开启后的样子）。
+
+### auth.yaml —— 认证服务器与网络探测
+
+```yaml
+auth:
+  host: 10.17.8.18
+  port: 801
+  loginPath: /eportal/portal/login
+  loginCallback: dr1003
+  jsVersion: 4.1.3
+  httpTimeoutSeconds: 12
+
+probes:
+  campusProbeUrl: http://10.17.8.18/
+  campusProbeTimeoutMs: 3000
+  externalProbeHost: baidu.com
+  externalProbeTimeoutMs: 1500
+  externalFallbackTcpPort: 443
 ```
 
-配置损坏或字段缺失时自动回退到内置默认值，不会导致程序无法启动。
+### app.yaml —— 日志与启动策略
+
+```yaml
+logging:
+  maxFileSizeMb: 5
+  retainedFileCount: 5
+  inMemoryCapacity: 1000
+
+startup:
+  networkReadyMaxRetries: 12
+  networkReadyRetryDelayMs: 1000
+  healthCheckIntervalMinutes: 5
+  loginRetryCount: 2
+  loginRetryDelaySeconds: 3
+```
+
+### dns.yaml —— DNS 优选的提供商列表
+
+`providers` 是 DNS 优选页参与测速与推荐的候选，可自行增删（`primary` 必填，`backup` 可留空）：
+
+```yaml
+providers:
+  - name: 114 DNS
+    primary: "114.114.114.114"
+    backup: "114.114.115.115"
+  - name: 阿里 DNS
+    primary: "223.5.5.5"
+    backup: "223.6.6.6"
+  - name: 腾讯 DNSPod
+    primary: "119.29.29.29"
+    backup: "119.28.28.28"
+  - name: Google DNS
+    primary: "8.8.8.8"
+    backup: "8.8.4.4"
+  - name: Cloudflare
+    primary: "1.1.1.1"
+    backup: "1.0.0.1"
+```
+
+### hosts.yaml —— 校内域名解析（hosts 注入）
+
+`enabled` 控制「修改 hosts 文件」功能是否可用；`entries` 是要注入的校内映射（内置 16 条，下面节选 3 条）：
+
+```yaml
+enabled: true
+entries:
+  - ipAddress: "219.229.232.50"
+    hostName: jxust.edu.cn
+    comment: 官网
+  - ipAddress: "2001:250:6c0b:6010::10:50"
+    hostName: jxust.edu.cn
+    comment: ""
+  - ipAddress: "10.16.17.37"
+    hostName: jw.jxust.edu.cn
+    comment: 教务系统
+```
+
+### sni-fix.yaml —— 游戏平台 SNI 修复
+
+`enabled` 是功能总开关（关闭时界面整块隐藏）；`groups` 下的键名固定为 `uu-remote` / `uu-accelerator` / `tencent-httpdns`，分组开关默认全部关闭，需要时把对应分组的 `enabled` 改为 `true`。`domains` 里 `host` 是要接管的域名，`fallbackIp` 是它的兜底地址：
+
+```yaml
+enabled: true
+groups:
+  uu-remote:
+    enabled: true
+    domains:
+      - host: api.nrd.nie.163.com
+        fallbackIp: "112.13.123.98"
+      - host: uu.163.com
+        fallbackIp: "117.40.89.82"
+  uu-accelerator:
+    enabled: false
+    domains:
+      - host: win.uu.163.com
+        fallbackIp: "106.225.239.30"
+  tencent-httpdns:
+    enabled: false
+    domains:
+      - host: dns.qq.com
+        fallbackIp: "119.29.29.229"
+```
+
+### tools.yaml —— 工具页外链与诊断目标
+
+```yaml
+campusSpeedTestUrl: http://speedtest.jxust.edu.cn
+internetSpeedTestUrl: http://wangsuceshi.bmcx.com
+pingTargets:
+  - 10.17.8.18
+  - baidu.com
+  - 223.5.5.5
+  - www.jxust.edu.cn
+```
+
+### 旧版配置的自动迁移
+
+- 首次启动时数据目录里没有任何 YAML、且存在旧 `appsettings.json`：读取旧 JSON 拆成 6 个 YAML，6 个文件都写成功后把旧文件改名为 `appsettings.json.bak`（保留可回滚，程序不再读取）。写入失败则不改名，避免旧配置被藏起来。
+- 旧 `appsettings.json` 里的 `tools.enableHostsFeature`、`tools.enableSniFixFeature`、`tools.hostsEntries` 分别落到 `hosts.yaml` 的 `enabled` / `entries` 与 `sni-fix.yaml` 的 `enabled`；旧 `ui-settings.json` 的 `sniFix` 分组开关在 `sni-fix.yaml` 不存在时迁入该文件。
+- 六个 YAML 全部生成后才把旧 JSON 改名为 `.bak`；若上次迁移只写出了一部分文件（旧 JSON 还在、又没有 `.bak`），下次启动会重新迁移，避免旧配置被静默忽略。
+- 已经有完整 YAML 时不再读取旧 JSON。全新安装（既没有旧配置也没有旧界面设置）不生成文件，等用户在设置页保存时再落盘。
+
+**容错**：单个 YAML 缺失或格式错误时，只有该文件对应的配置项回退内置默认值，其余文件照常读取，并写一条「配置」分类的警告日志；数值越界会被收敛到安全范围；六个文件整体读取异常时才回退全默认配置。配置损坏不会导致程序无法启动。
 
 ---
 
@@ -319,8 +412,9 @@ IPv4 接口跃点与默认路由跃点（程序以管理员身份运行，操作
 | 路径 | 内容 |
 | --- | --- |
 | `%AppData%\AutologinForDrcom\credentials.json` | 凭据（密码为 DPAPI 密文，含 SchemaVersion 校验） |
-| `%AppData%\AutologinForDrcom\appsettings.json` | 运行配置 |
-| `%AppData%\AutologinForDrcom\ui-settings.json` | 界面偏好（主题等） |
+| `%AppData%\AutologinForDrcom\{auth,app,dns,hosts,sni-fix,tools}.yaml` | 业务配置：6 个 YAML 文件按功能拆分（从旧版升级时由 `appsettings.json` 自动迁移生成） |
+| `%AppData%\AutologinForDrcom\appsettings.json.bak` | 旧版单一 JSON 配置的备份（迁移成功后由 `appsettings.json` 改名；程序不再读取） |
+| `%AppData%\AutologinForDrcom\ui-settings.json` | 界面偏好（JSON：主题、上网网卡、托盘与登录偏好等） |
 | `%AppData%\AutologinForDrcom\autologin.log` | 日志（按大小滚动，自动脱敏） |
 | `%AppData%\AutologinForDrcom\hosts.backup.yyyyMMdd-HHmmss.txt` | 写入 hosts 前的原文备份（内容没变化不备份、相同内容复用；保留最近 10 份） |
 | `%AppData%\AutologinForDrcom\adapter-priority.json` | 系统首选网卡的恢复记录（改前原值，恢复成功后删除） |
@@ -350,10 +444,25 @@ IPv4 接口跃点与默认路由跃点（程序以管理员身份运行，操作
 ## 测试
 
 ```powershell
-dotnet test Auto_Login_Net_JXUST.sln -c Release
+dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
 ```
 
-326 个用例，覆盖认证响应解析、凭据加解密、日志脱敏、配置校验与回退、网络判定、hosts 托管块生成与写入（含「原地写入不替换文件」的回归断言）、系统首选网卡的跃点计划与回滚、DNS 写入回滚与复位回读、SNI 分片与协议伪装选项。
+测试使用 MSTest 4 + Microsoft.Testing.Platform：测试项目本身是可执行程序，上面这条命令直接运行测试程序，既不启动 VSTest 的 testhost 子进程，也不走 `dotnet test` 与测试进程之间的 IPC 管道——部分受限终端（禁止打开父进程句柄或命名管道）下这是唯一能完整跑完的方式。在允许上述访问的普通环境里也可以用：
+
+```powershell
+dotnet test AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
+```
+
+仓库根的 `global.json` 已通过 `test.runner` 打开 .NET 10 的新 `dotnet test` 体验。
+
+测试用例的临时目录优先取环境变量 `AUTOLOGIN_TEST_TEMP`；未设置时用系统临时目录，若系统临时目录不可写（受限终端常见），自动回退到测试程序输出目录下的 `test-temp`，不会在仓库里留下文件。需要固定位置时：
+
+```powershell
+$env:AUTOLOGIN_TEST_TEMP = "D:\temp\aln-test"
+dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
+```
+
+337 个用例，覆盖认证响应解析、凭据加解密、日志脱敏、配置校验与回退、网络判定、hosts 托管块生成与写入（含「原地写入不替换文件」的回归断言）、系统首选网卡的跃点计划与回滚、DNS 写入回滚与复位回读、SNI 分片与协议伪装选项。
 
 ---
 

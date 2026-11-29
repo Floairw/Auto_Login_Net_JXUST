@@ -2,6 +2,7 @@ using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.ViewModels;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;
+using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
@@ -39,7 +40,8 @@ public sealed class AppServices
             bootstrapOptions.Logging.RetainedFileCount,
             bootstrapOptions.Logging.InMemoryCapacity);
 
-        Settings = new JsonSettingsService(AppPaths.SettingsFile, Log);
+        // 业务配置已按功能拆分到数据目录下的六个 YAML 文件（旧 appsettings.json 首次启动自动迁移）
+        Settings = new YamlSettingsService(AppPaths.DataDirectory, Log);
         Options = Settings.Load();
 
         HttpClient = CreateHttpClient(Options);
@@ -59,10 +61,12 @@ public sealed class AppServices
 
         AdapterResolver = new WindowsNetworkAdapterResolver(Log);
 
+        // DNS 优选候选列表来自 dns.yaml，不再硬编码在服务里
         DnsService = new WindowsDnsService(
             AdapterResolver,
             Options.Auth.Host,
-            Log);
+            Log,
+            Options.Dns.Providers);
 
         // 跃点快照必须落盘到数据目录：重启后仍要能一键恢复原值，不能只放内存
         AdapterPriority = new WindowsAdapterPriorityService(
@@ -75,10 +79,11 @@ public sealed class AppServices
 
         HostsFile = new WindowsHostsFileService(Options, Log);
 
-        UiSettings = new UiSettingsStore(Path.Combine(AppPaths.DataDirectory, "ui-settings.json"), Log);
+        UiSettings = new UiSettingsStore(AppPaths.UiSettingsFile, Log);
         UiSettings.Load();
 
-        SniFix = new SniFixService(Options, UiSettings, Log);
+        // SNI 修复的分组开关与域名表都在 sni-fix.yaml 里，不再存放在界面设置中
+        SniFix = new SniFixService(Options, Log);
 
         // 全局网络连接状态：外壳侧栏与首页必须共享同一个实例，否则两处状态会互相矛盾。
         // 放在组合根上而不是某个页面里，页面重建（以及自启/正常两条启动路径）都不会产生第二份。

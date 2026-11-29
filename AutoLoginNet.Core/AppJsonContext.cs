@@ -10,7 +10,6 @@ namespace AutoLoginNet;
     WriteIndented = true,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
-[JsonSerializable(typeof(Configuration.AppOptions))]
 [JsonSerializable(typeof(Credentials.CredentialRecord))]
 [JsonSerializable(typeof(Services.AutoStartMarker))]
 [JsonSerializable(typeof(DnsOperationResult))]

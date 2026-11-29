@@ -158,7 +158,7 @@ public sealed class DpapiCredentialProtectorTests
     public void Unprotect_GarbageInput_Throws()
     {
         var protector = new DpapiCredentialProtector();
-        Assert.ThrowsException<System.Security.Cryptography.CryptographicException>(
+        Assert.ThrowsExactly<System.Security.Cryptography.CryptographicException>(
             () => protector.Unprotect(Convert.ToBase64String(new byte[] { 1, 2, 3, 4 })));
     }
 }

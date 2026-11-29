@@ -1,7 +1,6 @@
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.Mvvm;
 using AutoLoginNet.Configuration;
-using System.Diagnostics;
 using System.Windows.Input;
 
 namespace AutoLoginNet.App.ViewModels;
@@ -45,7 +44,6 @@ public sealed class SettingsViewModel : ObservableObject
 
         SaveCommand = new RelayCommand(Save);
         OpenDataFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.DataDirectory));
-        OpenConfigFileCommand = new RelayCommand(OpenConfigFile);
         ResetCommand = new RelayCommand(ResetToDefaults);
     }
 
@@ -53,13 +51,12 @@ public sealed class SettingsViewModel : ObservableObject
 
     public ICommand OpenDataFolderCommand { get; }
 
-    public ICommand OpenConfigFileCommand { get; }
-
     public ICommand ResetCommand { get; }
 
     public string VersionText => $"版本 {AppVersion.Value}";
 
-    public string ConfigFilePath => _services.Settings.FilePath;
+    /// <summary>配置文件所在目录（六个 YAML 文件都在这里）。</summary>
+    public string ConfigDirectory => _services.Settings.DirectoryPath;
 
     public string LogFilePath => _services.Log.LogFilePath;
 
@@ -237,7 +234,7 @@ public sealed class SettingsViewModel : ObservableObject
 
         ShowStatus(
             "设置已保存",
-            $"配置已写入 {_services.Settings.FilePath}{(timeoutChanged ? "，HTTP 超时已生效。" : "。")}",
+            $"配置已写入 {_services.Settings.DirectoryPath}{(timeoutChanged ? "，HTTP 超时已生效。" : "。")}",
             isError: false);
     }
 
@@ -264,27 +261,6 @@ public sealed class SettingsViewModel : ObservableObject
             nameof(InternetSpeedTestUrl));
 
         ShowStatus("已恢复默认配置", "重启应用后生效；已保存的凭据未被删除。", isError: false);
-    }
-
-    private void OpenConfigFile()
-    {
-        try
-        {
-            if (!File.Exists(_services.Settings.FilePath))
-            {
-                _services.Settings.Save(_services.Options);
-            }
-
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = _services.Settings.FilePath,
-                UseShellExecute = true,
-            });
-        }
-        catch (Exception ex)
-        {
-            ShowStatus("无法打开配置文件", ex.Message, isError: true);
-        }
     }
 
     private void ShowStatus(string title, string message, bool isError)

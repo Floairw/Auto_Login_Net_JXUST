@@ -8,12 +8,21 @@
     <LangVersion>latest</LangVersion>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+
+    <!--
+      测试运行方式：MSTest 4 + Microsoft.Testing.Platform。
+      测试项目本身是一个可执行程序，dotnet test 直接运行它，不再像 VSTest 那样
+      额外拉起 testhost 子进程。本机上 testhost 打开父进程句柄会被系统拒绝
+      （Win32Exception 5），换用 MTP 后不再触发该路径。
+      仓库根的 global.json 已通过 test.runner 打开新的 dotnet test 体验。
+    -->
+    <OutputType>Exe</OutputType>
+    <EnableMSTestRunner>true</EnableMSTestRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0-preview-24080-01" />
-    <PackageReference Include="MSTest.TestAdapter" Version="3.1.1" />
-    <PackageReference Include="MSTest.TestFramework" Version="3.1.1" />
+    <PackageReference Include="MSTest" Version="4.5.3" />
   </ItemGroup>
 
   <ItemGroup>

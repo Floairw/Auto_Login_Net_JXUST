@@ -66,17 +66,61 @@ internal sealed class StubHttpHandler : HttpMessageHandler
 /// <summary>测试用临时目录，析构时自动清理。</summary>
 internal sealed class TempDirectory : IDisposable
 {
+    /// <summary>
+    /// 临时目录根。优先环境变量 AUTOLOGIN_TEST_TEMP，其次系统临时目录；
+    /// 两者都不可写（受限终端或沙箱禁止写 %TEMP%）时回退到测试程序输出目录。
+    /// </summary>
+    private static readonly string RootPath = ResolveRootPath();
+
     public TempDirectory()
     {
-        Path = System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(),
-            "aln_test_" + Guid.NewGuid().ToString("N"));
+        Path = System.IO.Path.Combine(RootPath, "aln_test_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path);
     }
 
     public string Path { get; }
 
     public string File(string name) => System.IO.Path.Combine(Path, name);
+
+    /// <summary>解析可写的临时目录根；环境变量可显式指定。</summary>
+    private static string ResolveRootPath()
+    {
+        string? overridden = Environment.GetEnvironmentVariable("AUTOLOGIN_TEST_TEMP");
+        if (!string.IsNullOrWhiteSpace(overridden))
+        {
+            string expanded = System.IO.Path.GetFullPath(overridden.Trim());
+            Directory.CreateDirectory(expanded);
+            return expanded;
+        }
+
+        string systemTemp = System.IO.Path.GetTempPath();
+        if (CanWrite(systemTemp))
+        {
+            return systemTemp;
+        }
+
+        // 受限终端下 %TEMP% 不可写：退到测试程序自己的输出目录，那里一定可写。
+        // 该目录位于 bin 下，已被 .gitignore 忽略。
+        string fallback = System.IO.Path.Combine(AppContext.BaseDirectory, "test-temp");
+        Directory.CreateDirectory(fallback);
+        return fallback;
+    }
+
+    /// <summary>尝试在目录里创建并删除一个探针目录，判断是否可写。</summary>
+    private static bool CanWrite(string directory)
+    {
+        try
+        {
+            string probe = System.IO.Path.Combine(directory, "aln_probe_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(probe);
+            Directory.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public void Dispose()
     {

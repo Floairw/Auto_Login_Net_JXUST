@@ -8,7 +8,7 @@ namespace AutoLoginNet.Tests;
 [TestClass]
 public sealed class NetworkDetectorTests
 {
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(true, false, AuthRequirement.Required)]
     [DataRow(true, true, AuthRequirement.NotRequired)]
     [DataRow(false, true, AuthRequirement.NotRequired)]

@@ -43,7 +43,7 @@ public sealed class HostsEntryTests
         Assert.IsTrue(ipv4.IsValidIp);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow("")]
     [DataRow("   ")]
     [DataRow("# 只是注释")]
@@ -439,7 +439,7 @@ public sealed class WindowsHostsFileServiceTests
         string hostsPath = dir.File("hosts");
 
         // 用户已经自己维护了全部域名
-        var lines = ToolsOptions.CreateDefaultHostsEntries()
+        var lines = HostsOptions.CreateDefaultEntries()
             .Select(e => $"{e.IpAddress} {e.HostName}");
         await File.WriteAllLinesAsync(hostsPath, lines);
 
@@ -522,7 +522,7 @@ public sealed class DefaultHostsEntriesTests
     [TestMethod]
     public void Defaults_ContainRequestedJxustMappings()
     {
-        List<HostsEntry> entries = ToolsOptions.CreateDefaultHostsEntries();
+        List<HostsEntry> entries = HostsOptions.CreateDefaultEntries();
 
         // 用户提供的 16 条规则（jxust.edu.cn 同时有 IPv4 与 IPv6 两条）
         Assert.AreEqual(16, entries.Count);
@@ -556,7 +556,7 @@ public sealed class DefaultHostsEntriesTests
     public void Normalize_DropsInvalidHostsEntries()
     {
         var options = new AppOptions();
-        options.Tools.HostsEntries = new List<HostsEntry>
+        options.Hosts.Entries = new List<HostsEntry>
         {
             new("10.16.10.70", "ehall.jxust.edu.cn"),
             new("不是IP", "broken.jxust.edu.cn"),
@@ -566,11 +566,11 @@ public sealed class DefaultHostsEntriesTests
         options.Normalize();
 
         // 非法 IP 与空域名被丢掉；保留下来的这条仍然在，且内置规则被补齐。
-        Assert.IsTrue(options.Tools.HostsEntries.Any(e => e.HostName == "ehall.jxust.edu.cn"),
+        Assert.IsTrue(options.Hosts.Entries.Any(e => e.HostName == "ehall.jxust.edu.cn"),
             "合法规则不能因为清洗而丢失");
-        Assert.IsFalse(options.Tools.HostsEntries.Any(e => e.HostName == "broken.jxust.edu.cn"),
+        Assert.IsFalse(options.Hosts.Entries.Any(e => e.HostName == "broken.jxust.edu.cn"),
             "非法 IP 必须被丢弃");
-        Assert.IsTrue(options.Tools.HostsEntries.All(e => !string.IsNullOrWhiteSpace(e.HostName)),
+        Assert.IsTrue(options.Hosts.Entries.All(e => !string.IsNullOrWhiteSpace(e.HostName)),
             "不允许留下空域名规则");
     }
 
@@ -578,11 +578,11 @@ public sealed class DefaultHostsEntriesTests
     public void Normalize_FallsBackToDefaultsWhenListEmptied()
     {
         var options = new AppOptions();
-        options.Tools.HostsEntries = new List<HostsEntry>();
+        options.Hosts.Entries = new List<HostsEntry>();
 
         options.Normalize();
 
-        Assert.AreEqual(ToolsOptions.CreateDefaultHostsEntries().Count, options.Tools.HostsEntries.Count);
+        Assert.AreEqual(HostsOptions.CreateDefaultEntries().Count, options.Hosts.Entries.Count);
     }
 
     [TestMethod]
@@ -590,30 +590,30 @@ public sealed class DefaultHostsEntriesTests
     {
         // 复现真实场景：老用户的 appsettings.json 里是 2.0.7 之前的 14 条规则，
         // 缺少后来新增的两条校内测速规则；整组覆盖会让新增规则永远不出现。
-        List<HostsEntry> persisted = ToolsOptions.CreateDefaultHostsEntries()
+        List<HostsEntry> persisted = HostsOptions.CreateDefaultEntries()
             .Where(e => e.HostName is not ("speedtest.jxust.edu.cn" or "speedtest-sj.jxust.edu.cn"))
             .ToList();
         Assert.AreEqual(14, persisted.Count, "前置条件：持久化配置里没有那两条测速规则");
 
         var options = new AppOptions();
-        options.Tools.HostsEntries = persisted;
+        options.Hosts.Entries = persisted;
         options.Normalize();
 
         void AssertMapping(string ip, string host)
             => Assert.IsTrue(
-                options.Tools.HostsEntries.Any(e => e.IpAddress == ip && e.HostName == host),
+                options.Hosts.Entries.Any(e => e.IpAddress == ip && e.HostName == host),
                 $"缺少映射：{ip} {host}");
 
         AssertMapping("10.16.2.100", "speedtest.jxust.edu.cn");
         AssertMapping("10.16.2.101", "speedtest-sj.jxust.edu.cn");
-        Assert.AreEqual(persisted.Count + 2, options.Tools.HostsEntries.Count, "只补缺失的，不重复添加");
+        Assert.AreEqual(persisted.Count + 2, options.Hosts.Entries.Count, "只补缺失的，不重复添加");
     }
 
     [TestMethod]
     public void Normalize_KeepsUserEntriesAndTheirEditedComments()
     {
         var options = new AppOptions();
-        options.Tools.HostsEntries = new List<HostsEntry>
+        options.Hosts.Entries = new List<HostsEntry>
         {
             new("10.16.10.70", "ehall.jxust.edu.cn", "我改过的注释"),
             new("10.16.99.99", "custom.jxust.edu.cn", "用户自己加的"),
@@ -621,20 +621,20 @@ public sealed class DefaultHostsEntriesTests
 
         options.Normalize();
 
-        HostsEntry? ehall = options.Tools.HostsEntries
+        HostsEntry? ehall = options.Hosts.Entries
             .FirstOrDefault(e => e.HostName == "ehall.jxust.edu.cn");
         Assert.IsNotNull(ehall, "内置规则不能被删掉");
         Assert.AreEqual("我改过的注释", ehall.Comment, "用户改过的注释不能被内置值覆盖");
         Assert.AreEqual("10.16.10.70", ehall.IpAddress, "用户改过的地址不能被内置值覆盖");
 
         Assert.IsTrue(
-            options.Tools.HostsEntries.Any(e => e.HostName == "custom.jxust.edu.cn"),
+            options.Hosts.Entries.Any(e => e.HostName == "custom.jxust.edu.cn"),
             "用户自己加的规则必须保留");
 
         // 内置规则里与用户配置重复的不能再加一遍
         Assert.AreEqual(
             1,
-            options.Tools.HostsEntries.Count(e => e.HostName == "ehall.jxust.edu.cn"),
+            options.Hosts.Entries.Count(e => e.HostName == "ehall.jxust.edu.cn"),
             "同一映射不允许出现两条");
     }
 }

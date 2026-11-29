@@ -454,7 +454,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     // ---------------- hosts 域名解析 ----------------
 
     /// <summary>hosts 功能是否可用（配置可关闭）。</summary>
-    public bool HostsFeatureEnabled => _services.Options.Tools.EnableHostsFeature;
+    public bool HostsFeatureEnabled => _services.Options.Hosts.Enabled;
 
     /// <summary>内置的域名映射规则，用于界面预览。</summary>
     public IReadOnlyList<HostsEntry> HostsEntries => _services.HostsFile.DefaultEntries;

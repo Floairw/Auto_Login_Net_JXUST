@@ -59,7 +59,4 @@ public sealed partial class SettingsPage : Page
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
         => ViewModel.OpenDataFolderCommand.Execute(null);
-
-    private void OpenConfigFile_Click(object sender, RoutedEventArgs e)
-        => ViewModel.OpenConfigFileCommand.Execute(null);
 }

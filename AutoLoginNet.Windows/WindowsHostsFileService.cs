@@ -54,7 +54,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
     public string FilePath { get; }
 
-    public IReadOnlyList<HostsEntry> DefaultEntries => _options.Tools.HostsEntries;
+    public IReadOnlyList<HostsEntry> DefaultEntries => _options.Hosts.Entries;
 
     public HostsBlock CampusBlock => HostsBlocks.Campus;
 

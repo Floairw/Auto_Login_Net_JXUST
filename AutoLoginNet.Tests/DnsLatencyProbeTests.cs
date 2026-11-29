@@ -40,8 +40,8 @@ public sealed class UdpDnsLatencyProbeTests
     [TestMethod]
     public void BuildQuery_RejectsInvalidDomain()
     {
-        Assert.ThrowsException<ArgumentException>(() => UdpDnsLatencyProbe.BuildQuery(1, ""));
-        Assert.ThrowsException<ArgumentException>(() => UdpDnsLatencyProbe.BuildQuery(1, new string('a', 64) + ".com"));
+        Assert.ThrowsExactly<ArgumentException>(() => UdpDnsLatencyProbe.BuildQuery(1, ""));
+        Assert.ThrowsExactly<ArgumentException>(() => UdpDnsLatencyProbe.BuildQuery(1, new string('a', 64) + ".com"));
     }
 
     [TestMethod]

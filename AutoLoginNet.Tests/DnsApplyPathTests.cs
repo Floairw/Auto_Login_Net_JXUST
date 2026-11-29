@@ -131,7 +131,7 @@ public sealed class WindowsDnsServiceInjectableTests
     [TestMethod]
     public void Constructor_NullResolver_Throws()
     {
-        var ex = Assert.ThrowsException<ArgumentNullException>(
+        var ex = Assert.ThrowsExactly<ArgumentNullException>(
             () => new WindowsDnsService(null!, "1.1.1.1", new RecordingLogService()));
         Assert.AreEqual("resolver", ex.ParamName);
     }
@@ -139,12 +139,12 @@ public sealed class WindowsDnsServiceInjectableTests
     [TestMethod]
     public void Constructor_NullLog_Throws()
     {
-        var ex = Assert.ThrowsException<ArgumentNullException>(
+        var ex = Assert.ThrowsExactly<ArgumentNullException>(
             () => new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", null!));
         Assert.AreEqual("log", ex.ParamName);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow("")]
     [DataRow("   ")]
     public void GetActiveAdapterAsync_BlankCampusTarget_FallsBackToPublicDns(string campusTarget)
@@ -199,7 +199,27 @@ public sealed class WindowsDnsServiceInjectableTests
         }
     }
 
-    [DataTestMethod]
+    [TestMethod]
+    public void Providers_UseInjectedCandidates()
+    {
+        // dns.yaml 的候选由组合根注入，服务不再硬编码；注入后应原样返回
+        var injected = new List<DnsProvider>
+        {
+            new("自定义 DNS", "9.9.9.9", "9.9.9.10"),
+            new("自定义 DNS 2", "9.9.9.11", "9.9.9.12"),
+        };
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", new RecordingLogService(), injected);
+
+        Assert.AreEqual(2, service.Providers.Count, "应使用注入的候选列表，而不是内置的 5 个");
+        CollectionAssert.AreEqual(
+            injected.Select(provider => provider.Primary).ToArray(),
+            service.Providers.Select(provider => provider.Primary).ToArray(),
+            "注入的候选应原样返回");
+        Assert.AreEqual("9.9.9.10", service.Providers[0].Backup, "备选地址也应原样保留");
+    }
+
+    [TestMethod]
     [DataRow("")]
     [DataRow("   ")]
     public void ApplyAsync_BlankPrimary_ReturnsFalseWithoutTouchingSystem(string primary)

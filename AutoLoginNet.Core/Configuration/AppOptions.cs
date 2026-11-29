@@ -1,79 +1,10 @@
 namespace AutoLoginNet.Configuration;
 
-/// <summary>认证服务器与登录端点。</summary>
-public sealed class AuthOptions
-{
-    /// <summary>Dr.COM ePortal 认证服务器地址。</summary>
-    public string Host { get; set; } = "10.17.8.18";
-
-    /// <summary>认证服务器端口。</summary>
-    public int Port { get; set; } = 801;
-
-    /// <summary>登录接口路径。</summary>
-    public string LoginPath { get; set; } = "/eportal/portal/login";
-
-    /// <summary>JSONP 回调名。</summary>
-    public string LoginCallback { get; set; } = "dr1003";
-
-    /// <summary>门户前端脚本版本。</summary>
-    public string JsVersion { get; set; } = "4.1.3";
-
-    /// <summary>HTTP 请求超时（秒）。</summary>
-    public int HttpTimeoutSeconds { get; set; } = 12;
-}
-
-/// <summary>网络探测参数。</summary>
-public sealed class ProbeOptions
-{
-    /// <summary>校园网探测地址，用于判断是否处于校园网内。</summary>
-    public string CampusProbeUrl { get; set; } = "http://10.17.8.18/";
-
-    /// <summary>校园网探测超时（毫秒）。</summary>
-    public int CampusProbeTimeoutMs { get; set; } = 3000;
-
-    /// <summary>外网探测主机。</summary>
-    public string ExternalProbeHost { get; set; } = "baidu.com";
-
-    /// <summary>外网探测超时（毫秒）。</summary>
-    public int ExternalProbeTimeoutMs { get; set; } = 1500;
-
-    /// <summary>Ping 失败时回退 TCP 探测的端口。</summary>
-    public int ExternalFallbackTcpPort { get; set; } = 443;
-}
-
-/// <summary>日志与滚动策略。</summary>
-public sealed class LoggingOptions
-{
-    /// <summary>单个日志文件上限（MB）。</summary>
-    public int MaxFileSizeMb { get; set; } = 5;
-
-    /// <summary>保留的历史日志份数。</summary>
-    public int RetainedFileCount { get; set; } = 5;
-
-    /// <summary>内存中保留的最近日志条数，供界面实时展示。</summary>
-    public int InMemoryCapacity { get; set; } = 1000;
-}
-
-/// <summary>启动与网络就绪等待策略。</summary>
-public sealed class StartupOptions
-{
-    /// <summary>等待网络就绪的最大重试次数。</summary>
-    public int NetworkReadyMaxRetries { get; set; } = 12;
-
-    /// <summary>每次重试的间隔（毫秒）。</summary>
-    public int NetworkReadyRetryDelayMs { get; set; } = 1000;
-
-    /// <summary>已完成认证后，后台巡检的间隔（分钟）；0 表示关闭巡检。</summary>
-    public int HealthCheckIntervalMinutes { get; set; } = 5;
-
-    /// <summary>登录失败时的自动重试次数。</summary>
-    public int LoginRetryCount { get; set; } = 2;
-
-    /// <summary>登录重试间隔（秒）。</summary>
-    public int LoginRetryDelaySeconds { get; set; } = 3;
-}
-
-/// <summary>应用配置根对象。</summary>
+/// <summary>
+/// 应用配置根对象。由 6 个 YAML 文件聚合而成：
+/// auth.yaml（认证 + 探测）、app.yaml（日志 + 启动）、dns.yaml（DNS 优选）、
+/// hosts.yaml（校内域名解析）、sni-fix.yaml（游戏平台 SNI 修复）、tools.yaml（工具）。
+/// </summary>
 public sealed class AppOptions
 {
     public AuthOptions Auth { get; set; } = new();
@@ -85,6 +16,15 @@ public sealed class AppOptions
     public StartupOptions Startup { get; set; } = new();
 
     public ToolsOptions Tools { get; set; } = new();
+
+    /// <summary>DNS 优选的提供商列表。</summary>
+    public DnsOptions Dns { get; set; } = new();
+
+    /// <summary>校内域名解析（hosts 注入）。</summary>
+    public HostsOptions Hosts { get; set; } = new();
+
+    /// <summary>游戏平台 SNI 修复（分组开关 + 域名表）。</summary>
+    public SniFixOptions SniFix { get; set; } = new();
 
     /// <summary>
     /// 登录接口的绝对地址（不含查询串）。
@@ -143,6 +83,9 @@ public sealed class AppOptions
         Logging ??= new LoggingOptions();
         Startup ??= new StartupOptions();
         Tools ??= new ToolsOptions();
+        Dns ??= new DnsOptions();
+        Hosts ??= new HostsOptions();
+        SniFix ??= new SniFixOptions();
 
         Auth.Host = string.IsNullOrWhiteSpace(Auth.Host) ? "10.17.8.18" : Auth.Host.Trim();
         Auth.Port = Math.Clamp(Auth.Port, 1, 65535);
@@ -185,29 +128,43 @@ public sealed class AppOptions
 
         if (Tools.PingTargets.Count == 0)
         {
-            Tools.PingTargets.Add("baidu.com");
+            Tools.PingTargets = ToolsOptions.CreateDefaultPingTargets();
+        }
+
+        // DNS 提供商需剔除缺失地址的条目，避免界面出现空行
+        Dns.Providers = (Dns.Providers ?? new List<Network.DnsProvider>())
+            .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.Primary))
+            .Select(p => new Network.DnsProvider(
+                p.Name?.Trim() ?? string.Empty,
+                p.Primary.Trim(),
+                p.Backup?.Trim() ?? string.Empty))
+            .DistinctBy(p => p.Primary, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (Dns.Providers.Count == 0)
+        {
+            Dns.Providers = DnsOptions.CreateDefaultProviders();
         }
 
         // hosts 规则需剔除非法 IP 与空域名，避免写入无效行
-        Tools.HostsEntries = (Tools.HostsEntries ?? new List<Hosts.HostsEntry>())
+        Hosts.Entries = (Hosts.Entries ?? new List<Hosts.HostsEntry>())
             .Where(e => e is { IsValidIp: true } && !string.IsNullOrWhiteSpace(e.HostName))
             .Select(e => e with { HostName = e.HostName.Trim(), Comment = e.Comment?.Trim() ?? string.Empty })
             .ToList();
 
-        if (Tools.HostsEntries.Count == 0)
+        if (Hosts.Entries.Count == 0)
         {
-            Tools.HostsEntries = ToolsOptions.CreateDefaultHostsEntries();
+            Hosts.Entries = HostsOptions.CreateDefaultEntries();
         }
 
-        // 内置规则在版本升级后可能新增。已保存的 appsettings.json 会整组覆盖默认值，
-        // 于是新增的内置规则在老用户机器上永远不出现（实测：2.0.7 新增的两条校内测速规则
-        // 在已有配置的机器上完全不生效）。这里把「用户配置里没有的内置规则」补进来：
+        // 内置规则在版本升级后可能新增。已保存的 hosts.yaml 会整组覆盖默认值，
+        // 于是新增的内置规则在老用户机器上永远不出现。这里把「用户配置里没有的内置规则」补进来：
         //   * 用户在界面里改过注释或地址的内置规则不会被覆盖（判重按 IP+域名，不看注释）；
         //   * 用户自己加的规则一律保留（即便域名同样以 jxust.edu.cn 结尾）；
         //   * 完全自定义过的用户不会被塞进一堆内置规则——只有新增的内置规则会被补上。
-        var builtIn = ToolsOptions.CreateDefaultHostsEntries();
+        var builtIn = HostsOptions.CreateDefaultEntries();
         var existing = new HashSet<string>(
-            Tools.HostsEntries.Select(e => $"{e.IpAddress}|{e.HostName}"),
+            Hosts.Entries.Select(e => $"{e.IpAddress}|{e.HostName}"),
             StringComparer.OrdinalIgnoreCase);
         var missing = builtIn
             .Where(e => existing.Add($"{e.IpAddress}|{e.HostName}"))
@@ -215,7 +172,10 @@ public sealed class AppOptions
 
         if (missing.Count > 0)
         {
-            Tools.HostsEntries.AddRange(missing);
+            Hosts.Entries.AddRange(missing);
         }
+
+        // SNI 修复：补齐缺失分组、过滤非法域名、补进版本升级后新增的内置域名
+        SniFix.Normalize();
     }
 }

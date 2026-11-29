@@ -146,7 +146,12 @@ public sealed class DataDirectoryCleanerTests
         using var dir = new TempDirectory();
         string[] unrelated =
         {
-            "appsettings.json",
+            "auth.yaml",
+            "app.yaml",
+            "dns.yaml",
+            "hosts.yaml",
+            "sni-fix.yaml",
+            "tools.yaml",
             "credentials.json",
             "ui-settings.json",
             "autologin.log",

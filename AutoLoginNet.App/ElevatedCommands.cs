@@ -128,7 +128,7 @@ public static class ElevatedCommands
         }
         else
         {
-            IReadOnlyList<HostsEntry> entries = SniFixTargets.BuildHostsEntries(groups);
+            IReadOnlyList<HostsEntry> entries = SniFixTargets.BuildHostsEntries(services.Options.SniFix, groups);
             result = await hosts.ApplyBlockAsync(HostsBlocks.SniFix, entries).ConfigureAwait(false);
         }
 

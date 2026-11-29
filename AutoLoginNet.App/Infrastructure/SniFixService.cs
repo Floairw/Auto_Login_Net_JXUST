@@ -22,27 +22,25 @@ namespace AutoLoginNet.App.Infrastructure;
 /// </summary>
 public sealed class SniFixService : IAsyncDisposable
 {
-    private readonly UiSettingsStore _settings;
+    private readonly AppOptions _options;
     private readonly ILogService _log;
-    private readonly bool _featureEnabled;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private SniFragmentProxy? _proxy;
     private UuProtocolDisguiser? _disguiser;
     private IReadOnlyList<SniFixGroup> _activeGroups = Array.Empty<SniFixGroup>();
 
-    public SniFixService(AppOptions options, UiSettingsStore settings, ILogService log)
+    public SniFixService(AppOptions options, ILogService log)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _options = options;
         _log = log ?? throw new ArgumentNullException(nameof(log));
 
-        _featureEnabled = options.Tools.EnableSniFixFeature;
-        _activeGroups = ReadEnabledGroups();
+        _activeGroups = EnabledGroups;
     }
 
     /// <summary>配置项是否允许使用该功能（关闭时界面整块隐藏）。</summary>
-    public bool FeatureEnabled => _featureEnabled;
+    public bool FeatureEnabled => _options.SniFix.Enabled;
 
     /// <summary>代理当前是否在监听。</summary>
     public bool IsRunning => _proxy?.IsRunning == true;
@@ -72,14 +70,21 @@ public sealed class SniFixService : IAsyncDisposable
     public string? DisguiseError { get; private set; }
 
     /// <summary>设置里的分组开关。</summary>
-    public SniFixSettings Settings => _settings.Current.SniFix;
+    public SniFixOptions Settings => _options.SniFix;
 
-    /// <summary>当前启用的分组（保持界面固定顺序）。</summary>
-    public IReadOnlyList<SniFixGroup> EnabledGroups => ReadEnabledGroups();
+    /// <summary>
+    /// 当前启用的分组（保持界面固定顺序）。
+    /// <para>
+    /// 总开关关闭时一律视为没有启用分组：此时代理不会启动，
+    /// 若仍按分组开关去写 hosts，域名会被指向没人监听的本机端口，表现为连不上服务器。
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<SniFixGroup> EnabledGroups
+        => _options.SniFix.Enabled ? _options.SniFix.GetEnabledGroups() : Array.Empty<SniFixGroup>();
 
     /// <summary>当前 hosts 托管块应包含的映射规则。</summary>
     public IReadOnlyList<HostsEntry> BuildEntries(IEnumerable<SniFixGroup> groups)
-        => SniFixTargets.BuildHostsEntries(groups);
+        => SniFixTargets.BuildHostsEntries(_options.SniFix, groups);
 
     /// <summary>按设置启动代理（失败只记日志）。</summary>
     public async Task StartIfEnabledAsync()
@@ -113,9 +118,9 @@ public sealed class SniFixService : IAsyncDisposable
             await StopProxyCoreAsync().ConfigureAwait(false);
 
             _activeGroups = groups.ToArray();
-            if (_featureEnabled && groups.Count > 0)
+            if (_options.SniFix.Enabled && groups.Count > 0)
             {
-                IReadOnlyList<SniFixDomain> targets = SniFixTargets.GetDomains(groups);
+                IReadOnlyList<SniFixDomain> targets = _options.SniFix.GetDomains(groups);
                 if (targets.Count > 0)
                 {
                     var proxy = new SniFragmentProxy(targets, _log);
@@ -286,27 +291,6 @@ public sealed class SniFixService : IAsyncDisposable
         {
             _log.Warn($"停止 UU 协议伪装失败：{ex.Message}", "SNI修复");
         }
-    }
-
-    private IReadOnlyList<SniFixGroup> ReadEnabledGroups()
-    {
-        SniFixSettings settings = _settings.Current.SniFix;
-        var groups = new List<SniFixGroup>();
-
-        // 界面上 UU 加速器与 UU 远程是同一个开关：两个标志任一为真就同时启用两组，
-        // 这样老配置里只开了一个的，行为与合并后的开关一致。
-        if (settings.UuRemote || settings.UuAccelerator)
-        {
-            groups.Add(SniFixGroup.UuRemote);
-            groups.Add(SniFixGroup.UuAccelerator);
-        }
-
-        if (settings.TencentHttpDns)
-        {
-            groups.Add(SniFixGroup.TencentHttpDns);
-        }
-
-        return groups;
     }
 
     private static bool SameGroups(IReadOnlyList<SniFixGroup> left, IReadOnlyList<SniFixGroup> right)

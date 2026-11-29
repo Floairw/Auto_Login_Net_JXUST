@@ -1,3 +1,4 @@
+using AutoLoginNet.Configuration;
 using AutoLoginNet.Hosts;
 
 namespace AutoLoginNet.SniFix;
@@ -27,7 +28,7 @@ public enum SniFixGroup
 public sealed record SniFixDomain(string Host, string FallbackIp);
 
 /// <summary>
-/// 游戏平台 SNI 修复的域名表与分组定义。
+/// 游戏平台 SNI 修复的分组定义与 hosts 映射生成。
 /// <para>
 /// 为什么用本机透明转发而不是改 DNS：阻断发生在 TLS 握手的 SNI 字段上，
 /// 换解析结果没有用。把域名在 hosts 里指向本机监听地址，由代理把 ClientHello
@@ -56,61 +57,6 @@ public static class SniFixTargets
         SniFixGroup.UuRemote,
         SniFixGroup.UuAccelerator,
         SniFixGroup.TencentHttpDns,
-    };
-
-    /// <summary>取某个分组的域名表。</summary>
-    public static IReadOnlyList<SniFixDomain> GetDomains(SniFixGroup group) => group switch
-    {
-        // UU 远程：网易 GameViewer 的 nrd 接口组。
-        // 只放实测在本网被 SNI 重置的域名：uuyc.163.com / uuyc.webapp.163.com /
-        // nrd-ugc.fp.ps.netease.com 实测直连正常（200/404），接管反而会让它们握手失败，故不接管。
-        SniFixGroup.UuRemote => new SniFixDomain[]
-        {
-            new("api.nrd.nie.163.com", "112.13.123.98"),
-            new("api-dcdn.nrd.nie.163.com", "117.148.172.102"),
-            new("api-event.nrd.nie.163.com", "117.147.201.23"),
-            new("api-ipv4.nrd.nie.163.com", "112.13.123.98"),
-            new("relay-mg-3303-d.nrd.nie.163.com", "117.147.201.40"),
-            // 官方站点（浏览器访问 UU 远程官网时用）
-            new("uu.163.com", "117.40.89.82"),
-        },
-
-        // UU 加速器：登录、资源、日志与风控接口。
-        // 域名与兜底地址取自正常网络下启动 UU 加速器的抓包（2026-11-09）：
-        // win/log/service/pay/archive 五个域名同一个 CDN 边缘节点，uu.res 与 fp 域名走网宿/阿里云。
-        // 解析失败时用兜底地址直连。
-        // 只收录「实测确实用它做过 TLS SNI」的域名：正常网络抓包与校园网抓包里出现的 SNI 就这些。
-        // login/sdk/dl/update 虽然也被 SNI 阻断，但两次抓包里 UU 从没用它们发过 ClientHello——
-        // 它们很可能是客户端启动阶段走的非 TLS 通道，硬接管反而会让启动阶段连不上本机代理。
-        // sdkgate.pushv3.netease.com 走 25003 端口，实测该端口未被阻断（重放 UU 真实 ClientHello 能拿到
-        // ServerHello），所以不需要接管，也不能接管（代理只监听 443）。
-        SniFixGroup.UuAccelerator => new SniFixDomain[]
-        {
-            new("win.uu.163.com", "106.225.239.30"),
-            new("log.uu.163.com", "106.225.239.30"),
-            new("service.uu.163.com", "106.225.239.30"),
-            new("pay.uu.163.com", "106.225.239.30"),
-            new("archive.uu.163.com", "106.225.239.30"),
-            new("tglg.uu.163.com", "106.225.242.107"),
-            new("uu.163.com", "117.40.89.82"),
-            new("uu.res.netease.com", "117.21.231.90"),
-            new("uu.fp.ps.netease.com", "59.63.238.82"),
-            new("uum.fp.ps.netease.com", "117.21.231.92"),
-            // 客户端更新包的下载域名；不接管时更新检查与下载会被重置
-            new("uu.gdl.netease.com", "182.106.195.147"),
-        },
-
-        // 腾讯 HTTPDNS：QQ / 微信在用 HTTPDNS 时先连这些接口做域名解析。
-        SniFixGroup.TencentHttpDns => new SniFixDomain[]
-        {
-            new("dns.qq.com", "119.29.29.229"),
-            new("dns.weixin.qq.com", "120.204.0.63"),
-            new("dns.weixin.qq.com.cn", "120.204.0.63"),
-            new("httpdns.kg.qq.com", "117.135.175.48"),
-            new("dns.wechat.com", "43.152.112.101"),
-        },
-
-        _ => Array.Empty<SniFixDomain>(),
     };
 
     /// <summary>分组的界面名称。</summary>
@@ -185,39 +131,21 @@ public static class SniFixTargets
     public static string FormatGroups(IEnumerable<SniFixGroup> groups)
         => string.Join(',', groups.Select(ToKey).Where(k => k.Length > 0));
 
-    /// <summary>合并多个分组的域名（按出现顺序去重）。</summary>
-    public static IReadOnlyList<SniFixDomain> GetDomains(IEnumerable<SniFixGroup> groups)
-    {
-        var result = new List<SniFixDomain>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (SniFixGroup group in groups)
-        {
-            foreach (SniFixDomain domain in GetDomains(group))
-            {
-                if (seen.Add(domain.Host))
-                {
-                    result.Add(domain);
-                }
-            }
-        }
-
-        return result;
-    }
-
     /// <summary>
     /// 生成要注入 hosts 的映射：所有启用的域名都指向本机监听地址。
     /// 关闭全部分组时返回空集合（调用方据此移除整个托管块）。
     /// </summary>
-    public static IReadOnlyList<HostsEntry> BuildHostsEntries(IEnumerable<SniFixGroup> groups)
+    public static IReadOnlyList<HostsEntry> BuildHostsEntries(SniFixOptions options, IEnumerable<SniFixGroup> groups)
     {
+        ArgumentNullException.ThrowIfNull(options);
+
         var entries = new List<HostsEntry>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (SniFixGroup group in groups)
         {
             string comment = GetDisplayName(group) + " SNI 修复";
-            foreach (SniFixDomain domain in GetDomains(group))
+            foreach (SniFixDomain domain in options.GetDomains(group))
             {
                 if (seen.Add(domain.Host))
                 {

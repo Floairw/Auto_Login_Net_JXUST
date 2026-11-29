@@ -1,4 +1,5 @@
 using AutoLoginNet.App.Infrastructure;
+using AutoLoginNet.Configuration;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.SniFix;
 
@@ -24,10 +25,11 @@ public sealed partial class NetworkToolsViewModel
 
     /// <summary>UU（加速器 + 远程）开关状态：两组在界面上是一个开关。</summary>
     public bool SniFixUu
-        => _services.SniFix.Settings.UuRemote || _services.SniFix.Settings.UuAccelerator;
+        => _services.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuRemote)
+            || _services.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuAccelerator);
 
     /// <summary>腾讯 HTTPDNS 分组的开关状态。</summary>
-    public bool SniFixTencentHttpDns => _services.SniFix.Settings.TencentHttpDns;
+    public bool SniFixTencentHttpDns => _services.SniFix.Settings.IsGroupEnabled(SniFixGroup.TencentHttpDns);
 
     /// <summary>当前启用的分组要接管的域名（界面预览）。</summary>
     public IReadOnlyList<HostsEntry> SniFixEntries => _services.SniFix.BuildEntries(_services.SniFix.EnabledGroups);
@@ -101,17 +103,17 @@ public sealed partial class NetworkToolsViewModel
             return;
         }
 
-        SniFixSettings settings = _services.SniFix.Settings;
+        SniFixOptions settings = _services.SniFix.Settings;
         switch (group)
         {
-            // UU 加速器与 UU 远程共用界面上同一个开关，改哪个都同时改两个标志
+            // UU 加速器与 UU 远程共用界面上同一个开关，改哪个都同时改两个分组
             case SniFixGroup.UuRemote:
             case SniFixGroup.UuAccelerator:
-                settings.UuRemote = enabled;
-                settings.UuAccelerator = enabled;
+                settings.SetGroupEnabled(SniFixGroup.UuRemote, enabled);
+                settings.SetGroupEnabled(SniFixGroup.UuAccelerator, enabled);
                 break;
             case SniFixGroup.TencentHttpDns:
-                settings.TencentHttpDns = enabled;
+                settings.SetGroupEnabled(SniFixGroup.TencentHttpDns, enabled);
                 break;
             default:
                 return;
@@ -128,16 +130,16 @@ public sealed partial class NetworkToolsViewModel
             return;
         }
 
-        SniFixSettings settings = _services.SniFix.Settings;
-        settings.UuRemote = enabled;
-        settings.UuAccelerator = enabled;
+        SniFixOptions settings = _services.SniFix.Settings;
+        settings.SetGroupEnabled(SniFixGroup.UuRemote, enabled);
+        settings.SetGroupEnabled(SniFixGroup.UuAccelerator, enabled);
         await CommitSniFixSettingsAsync();
     }
 
     /// <summary>设置改完之后：按新分组重启代理并重写 hosts 托管块。</summary>
     private async Task CommitSniFixSettingsAsync()
     {
-        _services.UiSettings.Save();
+        _services.Settings.Save(_services.Options);
         OnPropertiesChanged(
             nameof(SniFixUu),
             nameof(SniFixTencentHttpDns),

@@ -1,3 +1,4 @@
+using AutoLoginNet.Configuration;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Windows;
 using System.Text.RegularExpressions;
@@ -28,8 +29,15 @@ public sealed partial class WindowsDnsService : IDnsService
     /// <summary>PowerShell 命令执行器；与 netsh 分开是因为两者输出编码不同，测试也需分别注入。</summary>
     private readonly Func<string, int, CancellationToken, Task<string?>> _runPowerShellAsync;
 
-    public WindowsDnsService(INetworkAdapterResolver resolver, string campusTarget, ILogService log)
-        : this(resolver, campusTarget, log, null, null)
+    /// <param name="providers">
+    /// 候选 DNS 提供商；未注入时使用配置层内置列表，组合根按 dns.yaml 注入自定义列表。
+    /// </param>
+    public WindowsDnsService(
+        INetworkAdapterResolver resolver,
+        string campusTarget,
+        ILogService log,
+        IEnumerable<DnsProvider>? providers = null)
+        : this(resolver, campusTarget, log, null, null, providers)
     {
     }
 
@@ -42,23 +50,26 @@ public sealed partial class WindowsDnsService : IDnsService
         string campusTarget,
         ILogService log,
         Func<string, IReadOnlyList<string>, int, CancellationToken, Task<ProcessOutcome>>? runNetshAsync,
-        Func<string, int, CancellationToken, Task<string?>>? runPowerShellAsync)
+        Func<string, int, CancellationToken, Task<string?>>? runPowerShellAsync,
+        IEnumerable<DnsProvider>? providers = null)
     {
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _campusTarget = string.IsNullOrWhiteSpace(campusTarget) ? "1.1.1.1" : campusTarget;
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _runNetshAsync = runNetshAsync ?? DefaultRunNetshAsync;
         _runPowerShellAsync = runPowerShellAsync ?? DefaultRunPowerShellAsync;
+        Providers = ResolveProviders(providers);
     }
 
-    public IReadOnlyList<DnsProvider> Providers { get; } = new[]
+    /// <summary>候选 DNS 提供商；由构造注入，未注入时使用配置层内置列表。</summary>
+    public IReadOnlyList<DnsProvider> Providers { get; }
+
+    /// <summary>把注入的候选固定成快照；null 或空列表回退到配置层内置的 5 个公共 DNS。</summary>
+    private static IReadOnlyList<DnsProvider> ResolveProviders(IEnumerable<DnsProvider>? providers)
     {
-        new DnsProvider("114 DNS", "114.114.114.114", "114.114.115.115"),
-        new DnsProvider("阿里 DNS", "223.5.5.5", "223.6.6.6"),
-        new DnsProvider("腾讯 DNSPod", "119.29.29.29", "119.28.28.28"),
-        new DnsProvider("Google DNS", "8.8.8.8", "8.8.4.4"),
-        new DnsProvider("Cloudflare", "1.1.1.1", "1.0.0.1"),
-    };
+        IReadOnlyList<DnsProvider> snapshot = providers?.ToArray() ?? Array.Empty<DnsProvider>();
+        return snapshot.Count > 0 ? snapshot : DnsOptions.CreateDefaultProviders();
+    }
 
     public Task<AdapterInfo?> GetActiveAdapterAsync(CancellationToken cancellationToken = default)
         => _resolver.ResolveAsync(_campusTarget, cancellationToken);

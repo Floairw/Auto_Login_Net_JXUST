@@ -1,4 +1,8 @@
 using AutoLoginNet.Configuration;
+using AutoLoginNet.Configuration.Yaml;
+using AutoLoginNet.Hosts;
+using AutoLoginNet.Network;
+using AutoLoginNet.SniFix;
 using AutoLoginNet.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -17,6 +21,9 @@ public sealed class AppOptionsTests
         Assert.AreEqual("/eportal/portal/login", options.Auth.LoginPath);
         Assert.AreEqual("dr1003", options.Auth.LoginCallback);
         Assert.AreEqual("baidu.com", options.Probes.ExternalProbeHost);
+        Assert.IsTrue(options.Hosts.Enabled, "默认启用校内域名解析");
+        Assert.IsTrue(options.SniFix.Enabled, "默认启用 SNI 修复");
+        Assert.AreEqual(5, options.Dns.Providers.Count, "默认 5 个公共 DNS 提供商");
     }
 
     [TestMethod]
@@ -95,33 +102,126 @@ public sealed class AppOptionsTests
 
         Assert.IsTrue(options.Tools.PingTargets.Count > 0);
     }
+
+    [TestMethod]
+    public void Normalize_EmptyDnsProviders_FallsBackToDefault()
+    {
+        var options = new AppOptions();
+        options.Dns.Providers = new List<DnsProvider>();
+
+        options.Normalize();
+
+        Assert.IsTrue(options.Dns.Providers.Count > 0);
+    }
+
+    [TestMethod]
+    public void Normalize_DnsProviders_TrimAndSkipBlankPrimary()
+    {
+        var options = new AppOptions();
+        options.Dns.Providers = new List<DnsProvider>
+        {
+            new(" A ", " 1.1.1.1 ", " 1.0.0.1 "),
+            new("重复", "1.1.1.1", "1.0.0.1"),
+            new("坏条目", "  ", ""),
+            null!,
+        };
+
+        options.Normalize();
+
+        Assert.AreEqual(1, options.Dns.Providers.Count);
+        Assert.AreEqual("1.1.1.1", options.Dns.Providers[0].Primary);
+        Assert.AreEqual("1.0.0.1", options.Dns.Providers[0].Backup);
+    }
+
+    [TestMethod]
+    public void Normalize_DropsInvalidHostsEntries()
+    {
+        var options = new AppOptions();
+        options.Hosts.Entries = new List<HostsEntry>
+        {
+            new("10.16.10.4", "info.jxust.edu.cn", "资源列表"),
+            new("not-an-ip", "broken.jxust.edu.cn", ""),
+            new("10.16.10.4", "   ", ""),
+        };
+
+        options.Normalize();
+
+        Assert.IsTrue(options.Hosts.Entries.Any(e => e.HostName == "info.jxust.edu.cn"));
+        Assert.IsFalse(options.Hosts.Entries.Any(e => e.HostName == "broken.jxust.edu.cn"));
+    }
+
+    [TestMethod]
+    public void Normalize_SniGroups_FillsMissingBuiltInDomains()
+    {
+        var options = new AppOptions();
+        options.SniFix.Groups = new Dictionary<string, SniFixGroupOptions>
+        {
+            [SniFixTargets.ToKey(SniFixGroup.TencentHttpDns)] = new()
+            {
+                Enabled = true,
+                Domains = new List<SniFixDomain> { new("dns.qq.com", "119.29.29.229") },
+            },
+        };
+
+        options.Normalize();
+
+        Assert.IsTrue(options.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
+        Assert.IsFalse(options.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
+        Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.UuRemote).Count > 0, "缺失分组补内置域名");
+        Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.TencentHttpDns).Count >= 5, "已配置分组补缺的内置域名");
+    }
 }
 
 [TestClass]
-public sealed class JsonSettingsServiceTests
+public sealed class YamlSettingsServiceTests
 {
+    private static YamlSettingsService Create(string directory, RecordingLogService? log = null)
+        => new(directory, log ?? new RecordingLogService());
+
     [TestMethod]
-    public void Load_MissingFile_ReturnsDefaults()
+    public void Load_MissingFiles_ReturnsDefaults()
     {
         using var dir = new TempDirectory();
-        var service = new JsonSettingsService(dir.File("appsettings.json"), new RecordingLogService());
+        var service = Create(dir.Path);
 
         AppOptions options = service.Load();
 
         Assert.AreEqual("10.17.8.18", options.Auth.Host);
         Assert.AreEqual(801, options.Auth.Port);
+        Assert.AreEqual(0, Directory.GetFiles(dir.Path).Length, "全新安装不主动生成配置文件");
+    }
+
+    [TestMethod]
+    public void Save_CreatesSixYamlFiles()
+    {
+        using var dir = new TempDirectory();
+        var service = Create(dir.Path);
+
+        service.Save(new AppOptions());
+
+        foreach (string name in new[] { "auth.yaml", "app.yaml", "dns.yaml", "hosts.yaml", "sni-fix.yaml", "tools.yaml" })
+        {
+            Assert.IsTrue(File.Exists(dir.File(name)), $"缺少配置文件 {name}");
+        }
+
+        Assert.AreEqual(0, Directory.GetFiles(dir.Path, "*.tmp.*").Length, "原子写不应残留临时文件");
     }
 
     [TestMethod]
     public void SaveThenLoad_RoundTripsValues()
     {
         using var dir = new TempDirectory();
-        var service = new JsonSettingsService(dir.File("appsettings.json"), new RecordingLogService());
+        var service = Create(dir.Path);
 
         AppOptions options = service.Load();
         options.Auth.Host = "10.0.0.9";
         options.Auth.Port = 8080;
         options.Tools.CampusSpeedTestUrl = "http://speed.example.edu.cn";
+        options.Dns.Providers = new List<DnsProvider> { new("测试 DNS", "9.9.9.9", "9.9.9.10") };
+        options.Hosts.Enabled = false;
+        options.Hosts.Entries = new List<HostsEntry> { new("10.16.10.4", "info.jxust.edu.cn", "资源列表") };
+        options.SniFix.SetGroupEnabled(SniFixGroup.UuRemote, true);
+        options.SniFix.SetGroupEnabled(SniFixGroup.TencentHttpDns, false);
         service.Save(options);
 
         AppOptions reloaded = service.Load();
@@ -129,48 +229,143 @@ public sealed class JsonSettingsServiceTests
         Assert.AreEqual("10.0.0.9", reloaded.Auth.Host);
         Assert.AreEqual(8080, reloaded.Auth.Port);
         Assert.AreEqual("http://speed.example.edu.cn", reloaded.Tools.CampusSpeedTestUrl);
+        Assert.AreEqual(1, reloaded.Dns.Providers.Count);
+        Assert.AreEqual("9.9.9.9", reloaded.Dns.Providers[0].Primary);
+        Assert.IsFalse(reloaded.Hosts.Enabled);
+        Assert.IsTrue(reloaded.Hosts.Entries.Any(e => e.HostName == "info.jxust.edu.cn"));
+        Assert.IsTrue(reloaded.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
+        Assert.IsFalse(reloaded.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
     }
 
     [TestMethod]
-    public void Load_PartialJson_FillsMissingGroupsWithDefaults()
+    public void Save_WritesCamelCaseYaml()
     {
         using var dir = new TempDirectory();
-        string path = dir.File("appsettings.json");
-        File.WriteAllText(path, """{ "auth": { "host": "10.1.1.1" } }""");
+        var service = Create(dir.Path);
+        var options = new AppOptions();
+        options.Auth.Host = "10.1.2.3";
+        service.Save(options);
 
-        var service = new JsonSettingsService(path, new RecordingLogService());
-        AppOptions options = service.Load();
+        string auth = File.ReadAllText(dir.File("auth.yaml"));
+        Assert.IsTrue(auth.Contains("host: 10.1.2.3", StringComparison.Ordinal), "应使用 camelCase 键名");
+    }
+
+    [TestMethod]
+    public void Load_PartialFiles_FillsMissingGroupsWithDefaults()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.1.1.1\n");
+
+        AppOptions options = Create(dir.Path).Load();
 
         Assert.AreEqual("10.1.1.1", options.Auth.Host);
         Assert.IsNotNull(options.Probes);
         Assert.IsNotNull(options.Logging);
         Assert.IsNotNull(options.Startup);
         Assert.IsNotNull(options.Tools);
+        Assert.IsNotNull(options.Hosts);
+        Assert.IsNotNull(options.SniFix);
         Assert.AreEqual(801, options.Auth.Port, "未覆盖的字段应保持默认");
     }
 
     [TestMethod]
-    public void Load_CorruptJson_FallsBackToDefaultsAndLogs()
+    public void Load_CorruptYaml_FallsBackToDefaultsAndLogs()
     {
         using var dir = new TempDirectory();
-        string path = dir.File("appsettings.json");
-        File.WriteAllText(path, "{ not valid json");
+        File.WriteAllText(dir.File("auth.yaml"), "auth: [ 未闭合");
 
         var log = new RecordingLogService();
-        var service = new JsonSettingsService(path, log);
-        AppOptions options = service.Load();
+        AppOptions options = Create(dir.Path, log).Load();
 
         Assert.AreEqual("10.17.8.18", options.Auth.Host);
         Assert.IsTrue(log.Entries.Count > 0, "损坏配置应留下日志");
     }
 
     [TestMethod]
-    public void Save_LeavesNoTemporaryFileBehind()
+    public void Load_LegacyJson_MigratesToYamlAndRenames()
     {
         using var dir = new TempDirectory();
-        var service = new JsonSettingsService(dir.File("appsettings.json"), new RecordingLogService());
-        service.Save(new AppOptions());
+        File.WriteAllText(dir.File("appsettings.json"), """
+            {
+              "auth": { "host": "10.1.1.1", "port": 999 },
+              "tools": {
+                "campusSpeedTestUrl": "http://speed.example.edu.cn",
+                "enableHostsFeature": false,
+                "enableSniFixFeature": false,
+                "hostsEntries": [
+                  { "ipAddress": "10.16.10.4", "hostName": "info.jxust.edu.cn", "comment": "资源列表" }
+                ]
+              }
+            }
+            """);
 
-        Assert.AreEqual(0, Directory.GetFiles(dir.Path, "*.tmp").Length);
+        var log = new RecordingLogService();
+        AppOptions options = Create(dir.Path, log).Load();
+
+        Assert.AreEqual("10.1.1.1", options.Auth.Host);
+        Assert.AreEqual(999, options.Auth.Port);
+        Assert.IsFalse(options.Hosts.Enabled, "旧 tools.enableHostsFeature 应映射到 hosts.yaml");
+        Assert.IsFalse(options.SniFix.Enabled, "旧 tools.enableSniFixFeature 应映射到 sni-fix.yaml");
+        Assert.IsTrue(options.Hosts.Entries.Any(e => e.HostName == "info.jxust.edu.cn"));
+        Assert.IsTrue(File.Exists(dir.File("auth.yaml")), "迁移后应生成 YAML");
+        Assert.IsTrue(File.Exists(dir.File("sni-fix.yaml")));
+        Assert.IsFalse(File.Exists(dir.File("appsettings.json")), "旧配置应改名");
+        Assert.IsTrue(File.Exists(dir.File("appsettings.json.bak")), "旧配置应保留为 .bak");
+        Assert.IsTrue(File.ReadAllText(dir.File("hosts.yaml")).Contains("enabled: false", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Load_LegacyUiSettings_MigratesSniSwitches()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("ui-settings.json"), """
+            {
+              "theme": "Dark",
+              "sniFix": { "uuRemote": false, "uuAccelerator": true, "tencentHttpDns": false }
+            }
+            """);
+
+        AppOptions options = Create(dir.Path).Load();
+
+        Assert.IsTrue(options.SniFix.IsGroupEnabled(SniFixGroup.UuRemote), "UU 两组共用一个开关");
+        Assert.IsTrue(options.SniFix.IsGroupEnabled(SniFixGroup.UuAccelerator));
+        Assert.IsFalse(options.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
+        Assert.IsTrue(File.Exists(dir.File("sni-fix.yaml")));
+    }
+
+    [TestMethod]
+    public void Load_PartialMigration_RetriesLegacyMigration()
+    {
+        using var dir = new TempDirectory();
+
+        // 模拟上次迁移只写出了一个文件、旧 JSON 尚未改名
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.9.9.9\n");
+        File.WriteAllText(dir.File("appsettings.json"), """
+            { "auth": { "host": "10.1.1.1" } }
+            """);
+
+        AppOptions options = Create(dir.Path).Load();
+
+        Assert.AreEqual("10.1.1.1", options.Auth.Host, "迁移未完成时应重新读取旧配置");
+        Assert.IsTrue(File.Exists(dir.File("appsettings.json.bak")), "重试成功后旧配置应改名");
+        Assert.IsTrue(File.Exists(dir.File("tools.yaml")), "重试应补齐其余配置文件");
+    }
+
+    [TestMethod]
+    public void Load_ExistingYaml_DoesNotMigrateLegacyAgain()
+    {
+        using var dir = new TempDirectory();
+        var service = Create(dir.Path);
+        service.Save(new AppOptions());
+        string legacy = """
+            { "auth": { "host": "1.2.3.4" } }
+            """;
+        File.WriteAllText(dir.File("appsettings.json"), legacy);
+
+        AppOptions options = service.Load();
+
+        Assert.AreEqual("10.17.8.18", options.Auth.Host, "已有 YAML 时不再读旧 JSON");
+        Assert.IsTrue(File.Exists(dir.File("appsettings.json")), "不应改动旧文件");
+        Assert.IsFalse(File.Exists(dir.File("appsettings.json.bak")));
     }
 }

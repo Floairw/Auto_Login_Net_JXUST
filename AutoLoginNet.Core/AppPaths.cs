@@ -15,8 +15,29 @@ public static class AppPaths
     /// <summary>应用数据目录：默认 %AppData%\AutologinForDrcom，可通过环境变量覆盖。</summary>
     public static string DataDirectory { get; } = ResolveDataDirectory();
 
-    /// <summary>本地运行配置：appsettings.json。</summary>
-    public static string SettingsFile { get; } = Path.Combine(DataDirectory, "appsettings.json");
+    /// <summary>认证服务器与网络探测配置：auth.yaml。</summary>
+    public static string AuthConfigFile { get; } = Path.Combine(DataDirectory, "auth.yaml");
+
+    /// <summary>日志与启动策略配置：app.yaml。</summary>
+    public static string AppConfigFile { get; } = Path.Combine(DataDirectory, "app.yaml");
+
+    /// <summary>DNS 优选配置：dns.yaml。</summary>
+    public static string DnsConfigFile { get; } = Path.Combine(DataDirectory, "dns.yaml");
+
+    /// <summary>校内域名解析（hosts 注入）配置：hosts.yaml。</summary>
+    public static string HostsConfigFile { get; } = Path.Combine(DataDirectory, "hosts.yaml");
+
+    /// <summary>游戏平台 SNI 修复配置：sni-fix.yaml。</summary>
+    public static string SniFixConfigFile { get; } = Path.Combine(DataDirectory, "sni-fix.yaml");
+
+    /// <summary>工具页外链与诊断目标配置：tools.yaml。</summary>
+    public static string ToolsConfigFile { get; } = Path.Combine(DataDirectory, "tools.yaml");
+
+    /// <summary>旧版单一 JSON 配置；仅在首次启动时读取一次并迁移成 YAML。</summary>
+    public static string LegacySettingsFile { get; } = Path.Combine(DataDirectory, "appsettings.json");
+
+    /// <summary>界面偏好（主题等）：ui-settings.json，仍保留 JSON。</summary>
+    public static string UiSettingsFile { get; } = Path.Combine(DataDirectory, "ui-settings.json");
 
     /// <summary>DPAPI 加密的登录凭据。</summary>
     public static string CredentialsFile { get; } = Path.Combine(DataDirectory, "credentials.json");

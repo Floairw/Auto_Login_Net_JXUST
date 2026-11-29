@@ -226,7 +226,7 @@
 
             <!--
                 校内域名解析（hosts）。
-                卡片是否出现由配置项 Tools:EnableHostsFeature 决定（默认 true）：
+                卡片是否出现由 hosts.yaml 的 enabled 决定（默认 true）：
                 false 时整块隐藏（连同勾选、按钮与写入说明），
                 避免用户看到一张操作注定失败的卡片；true 时外观与行为保持不变。
             -->
@@ -309,7 +309,7 @@
                 阻断发生在 TLS 握手的 SNI 字段上，换 DNS 没有用：这里把域名在 hosts 里
                 指向本机回环地址，由本机代理把 ClientHello 从域名正中间切成两条 TLS Record
                 再转发，中间设备无法按完整 SNI 匹配；不换证书、不做中间人。
-                卡片是否出现由配置项 Tools:EnableSniFixFeature 决定（默认 true）。
+                卡片是否出现由 sni-fix.yaml 的 enabled 决定（默认 true）。
             -->
             <Border
                 Grid.Row="3"
