@@ -103,8 +103,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 中文安装向导界面。命令行用 `-ext WixToolset.UI.wixext`，这里等价地走包引用。 -->
-    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <!--
+      安装向导是 Setup\UiWizard.wxs 里的自定义对话框集（欢迎 → 许可 → 目标文件夹（含桌面快捷方式勾选框）
+      → 就绪 → 进度 → 完成），不使用 WixToolset.UI.wixext 的内置对话框集：WiX 5 不允许修改或替换
+      内置对话框，而需求是在目标文件夹页加勾选框。因此这里不再引用 UI 扩展。
+    -->
+    <Compile Include="$(SetupDir)\UiWizard.wxs" />
   </ItemGroup>
 
   <ItemGroup>

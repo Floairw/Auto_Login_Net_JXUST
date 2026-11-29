@@ -61,18 +61,17 @@ Test-Cell '许可协议页标题' "SELECT Text FROM Control WHERE Dialog_='Licen
 Test-Cell '许可协议页说明' "SELECT Text FROM Control WHERE Dialog_='LicenseAgreementDlg' AND Control='Description'" '请认真阅读'
 Test-Cell '接受协议勾选框' "SELECT Text FROM Control WHERE Dialog_='LicenseAgreementDlg' AND Control='LicenseAcceptedCheckBox'" '我接受许可协议'
 Test-Cell '欢迎页标题' "SELECT Text FROM Control WHERE Dialog_='WelcomeDlg' AND Control='Title'" '欢迎使用'
-Test-Cell '选择安装类型页' "SELECT Text FROM Control WHERE Dialog_='SetupTypeDlg' AND Control='Title'" '选择安装类型'
-Test-Cell '自定义安装页' "SELECT Text FROM Control WHERE Dialog_='CustomizeDlg' AND Control='Title'" '自定义安装'
+Test-Cell '目标文件夹页' "SELECT Text FROM Control WHERE Dialog_='InstallDirDlg' AND Control='Title'" '目标文件夹'
 Test-Cell '就绪安装页' "SELECT Text FROM Control WHERE Dialog_='VerifyReadyDlg' AND Control='Install'" '安装'
 Test-Cell '完成页标题' "SELECT Text FROM Control WHERE Dialog_='ExitDialog' AND Control='Title'" '安装向导已完成'
 Test-Cell '下一步按钮' "SELECT Text FROM Control WHERE Dialog_='LicenseAgreementDlg' AND Control='Next'" '下一步'
 Test-Cell '取消按钮' "SELECT Text FROM Control WHERE Dialog_='LicenseAgreementDlg' AND Control='Cancel'" '取消'
 Test-Cell '进度页状态标签' "SELECT Text FROM Control WHERE Dialog_='ProgressDlg' AND Control='StatusLabel'" '状态'
 
-# 桌面快捷方式功能必须存在且默认勾选（Feature Level 1 <= 默认安装级别 1）
-Test-Cell '桌面快捷方式功能' "SELECT Title FROM Feature WHERE Feature='DesktopShortcut'" '桌面快捷方式'
-$desktopShortcutLevel = Get-MsiValue "SELECT Level FROM Feature WHERE Feature='DesktopShortcut'"
-Add-Check '桌面快捷方式默认勾选' ($desktopShortcutLevel -eq '1') ("Level=$desktopShortcutLevel")
+# 目标文件夹页必须带「创建桌面快捷方式」勾选框，且默认勾选（INSTALLDESKTOPSHORTCUT=1）
+Test-Cell '桌面快捷方式勾选框' "SELECT Text FROM Control WHERE Dialog_='InstallDirDlg' AND Control='DesktopShortcutCheckBox'" '创建桌面快捷方式'
+$desktopShortcutDefault = Get-MsiValue "SELECT Value FROM Property WHERE Property='INSTALLDESKTOPSHORTCUT'"
+Add-Check '桌面快捷方式默认勾选' ($desktopShortcutDefault -eq '1') ("INSTALLDESKTOPSHORTCUT=$desktopShortcutDefault")
 
 # ---------------------------------------------------------------- 2) 许可协议正文
 $rtf = Get-MsiValue "SELECT Text FROM Control WHERE Dialog_='LicenseAgreementDlg' AND Control='LicenseText'"

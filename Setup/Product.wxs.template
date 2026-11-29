@@ -3,8 +3,7 @@
   产品定义模板。占位符由 Setup\Build-Installer.ps1 替换后交给 WiX 编译；
   文件清单（Install.wxs）由同一脚本自动收集生成。
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
   <Package
       Name="{{PRODUCTNAME}}"
@@ -72,7 +71,21 @@
     </InstallExecuteSequence>
     <InstallUISequence>
       <Custom Action="DetectPreviousInstallLocation" Before="CostFinalize" Condition="1" />
+      <!-- 向导页面顺序与 Setup\UiWizard.wxs 中的对话框配合（Before/OnExit 由 WiX 换算成 MSI 序列） -->
+      <Show Dialog="FatalError" OnExit="error" />
+      <Show Dialog="UserExit" OnExit="cancel" />
+      <Show Dialog="ExitDialog" OnExit="success" />
+      <Show Dialog="PrepareDlg" Before="AppSearch" />
+      <Show Dialog="ResumeDlg" Condition="Installed AND (RESUME OR Preselected)" Before="WelcomeDlg" />
+      <Show Dialog="WelcomeDlg" Condition="NOT Installed OR PATCH" Before="MaintenanceWelcomeDlg" />
+      <Show Dialog="MaintenanceWelcomeDlg" Condition="Installed AND NOT RESUME AND NOT Preselected AND NOT PATCH" Before="ProgressDlg" />
+      <Show Dialog="ProgressDlg" Before="ExecuteAction" />
     </InstallUISequence>
+    <AdminUISequence>
+      <Show Dialog="FatalError" OnExit="error" />
+      <Show Dialog="UserExit" OnExit="cancel" />
+      <Show Dialog="ExitDialog" OnExit="success" />
+    </AdminUISequence>
 
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
@@ -90,20 +103,10 @@
     -->
     <WixVariable Id="WixUILicenseRtf" Value="{{LICENSERTF}}" />
 
-    <!--
-      安装向导用 WixUI_Mondo（欢迎 → 许可 → 选择安装类型 → 自定义安装 → 就绪）：
-      用户选「自定义」时可勾选/取消「桌面快捷方式」，也可在同一页点「浏览」改安装目录。
-      桌面快捷方式默认勾选：Feature Level 1 <= 默认安装级别 1，典型/完整安装都会装上。
-    -->
+    <!-- 主程序功能包；桌面快捷方式是否创建由 INSTALLDESKTOPSHORTCUT 属性控制（见下方组件条件） -->
     <Feature Id="Main" Title="{{PRODUCTNAME}}" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
-    </Feature>
-
-    <Feature Id="DesktopShortcut"
-             Title="桌面快捷方式"
-             Description="在桌面创建程序快捷方式（取消勾选则不创建）"
-             Level="1">
       <ComponentRef Id="DesktopShortcutComponent" />
     </Feature>
 
@@ -125,8 +128,9 @@
                      Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
-    <!-- 桌面快捷方式：属于可选的「桌面快捷方式」功能，取消勾选时整个组件不安装 -->
-    <Component Id="DesktopShortcutComponent" Directory="DesktopFolder" Guid="*">
+    <!-- 桌面快捷方式：默认创建；「目标文件夹」页取消勾选时 INSTALLDESKTOPSHORTCUT=0，组件不安装 -->
+    <Component Id="DesktopShortcutComponent" Directory="DesktopFolder" Guid="*"
+               Condition="INSTALLDESKTOPSHORTCUT = 1">
       <Shortcut Id="DesktopLink"
                 Name="{{PRODUCTNAME}}"
                 Description="校园网 Dr.COM ePortal 认证客户端"
@@ -137,14 +141,19 @@
     </Component>
 
     <!--
-      「自定义安装」页的「浏览」按钮用 MSI 内置的 SelectionBrowse 动作挑目录，
-      该动作按 _BrowseProperty 的值去回写目标属性；WixUI 5 的内置对话框不接受
-      追加的 Publish（实测被静默丢弃），所以这里直接把目标属性固定下来。
-      WIXUI_INSTALLDIR 供 WixUI_Mondo 在页面上展示与校验安装目录。
+      安装向导定义在 Setup\UiWizard.wxs（自定义对话框集，不是 WixUI 扩展的内置集）：
+      欢迎 → 许可 → 目标文件夹（底部有「创建桌面快捷方式」勾选框）→ 就绪 → 进度 → 完成。
+      之所以不用内置对话框集：WiX 5 不允许修改或替换内置对话框，而需求是在目标文件夹页加勾选框。
     -->
-    <Property Id="_BrowseProperty" Value="INSTALLFOLDER" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="_BrowseProperty" Value="INSTALLFOLDER" />
+    <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+    <Property Id="ErrorDialog" Value="ErrorDlg" />
+    <Property Id="WixUIRMOption" Value="UseRM" />
 
-    <ui:WixUI Id="WixUI_Mondo" />
+    <!-- 桌面快捷方式默认勾选；取消勾选时组件条件不成立，不创建快捷方式 -->
+    <Property Id="INSTALLDESKTOPSHORTCUT" Value="1" Secure="yes" />
+
+    <UIRef Id="UiWizard" />
   </Package>
 </Wix>
