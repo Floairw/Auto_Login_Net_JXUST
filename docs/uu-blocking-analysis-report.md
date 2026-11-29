@@ -7,6 +7,8 @@
 | 代码基线 | master `747a09a`，版本 2.1.2.1.dev |
 | 报告日期 | 2026-11-10 |
 
+> **文档状态**：本报告是 2026-11-10 代码基线的排查快照。其中代码行数与用例数已按 2026-11-29 的当前代码更新；协议伪装与 UDP 解析参数此后已改为 `sni-fix.yaml` 可配置（`uu` / `udpDns`，见 [配置说明](CONFIGURATION.md)），其它实现细节以代码与 [CHANGELOG](../CHANGELOG.md) 为准。
+
 ---
 
 ## 1. 摘要
@@ -200,7 +202,7 @@ AutoLoginNet.App
   SniFixService.cs            生命周期编排：统一启停两层，失败降级
         |
         +--> AutoLoginNet.Core/SniFix（第一层，用户态）
-        |      SniFixTargets          域名表与分组定义
+        |      SniFixTargets          域名表与分组定义（域名表来自 sni-fix.yaml）
         |      ClientHelloSni         从 ClientHello 解析 SNI
         |      TlsRecordFragmenter    按 TLS Record 边界切分
         |      TlsClientHelloReader   读取并拼接 ClientHello
@@ -229,7 +231,7 @@ hosts 把目标域名指向 `127.0.0.2:443`（选 127.0.0.2 而不是 127.0.0.1�
 
 1. 读取客户端首个 ClientHello（支持跨多条 record 拼接）。
 2. 解析 SNI，命中域名表则按 record 拆分，否则原样转发。
-3. 上游地址优先做 A 记录查询，失败退回域名表里的兜底 IP。
+3. 上游地址优先做 A 记录查询（查询服务器、超时与缓存见 `sni-fix.yaml` 的 `udpDns`），失败退回域名表里的兜底 IP。
 4. 双向管道转发，全程不做证书替换，TLS 仍为端到端。
 
 **关键约束**：必须按 TLS Record 切分。实验证明在 TCP 层切分（字节完全不改、只改分段）会被 DPI 重组后识别，三种发送间隔均被 RST。
@@ -319,10 +321,12 @@ TLS 层：接受 194 次，分片 193 次，失败 1 次。
 
 | 测试集 | 用例数 | 覆盖内容 | 结果 |
 | --- | --- | --- | --- |
-| `SniFixTests` | 25 | ClientHello 解析、Record 分片、域名表、代理启停 | 通过 |
-| `UuDisguiseTests` | 6 | 选项默认值、filter 生成、错误码文案、空闲计数 | 通过 |
-| `HostsTests` | 35 | 托管块读写、双块共存、备份去重 | 通过 |
-| **合计** | **66** | | **全部通过** |
+| `SniFixTests` | 24 | ClientHello 解析、Record 分片、域名表、代理启停、首包超时 | 通过 |
+| `UuDisguiseTests` | 7 | 选项默认值、filter 生成（含 IPv4 限定）、错误码文案、空闲计数 | 通过 |
+| `HostsTests` | 50 | 托管块读写、双块共存、备份去重、编码保真、备份还原 | 通过 |
+| **合计** | **81** | | **全部通过** |
+
+（用例数按 2026-11-29 当前代码统计；全量测试说明见 [部署文档](DEPLOYMENT.md)。）
 
 ---
 
@@ -334,9 +338,11 @@ TLS 层：接受 194 次，分片 193 次，失败 1 次。
 
 不同安全软件（火绒 / 360 / 腾讯管家 / 卡巴斯基）策略不同，只能提供通用指引，不能保证一次成功。
 
-### 7.2 硬编码的服务器 IP
+### 7.2 服务器 IP 列表已配置化
 
-443 端口上的私有协议服务器 IP 目前是硬编码列表。服务器地址变化时需要更新；更稳妥的做法是改为「首包不是 TLS 握手即判定为私有协议」，但需要额外的协议识别逻辑。
+443 端口上的私有协议服务器 IP 曾硬编码在 `UuDisguiseOptions` 中，现已移到 `sni-fix.yaml` 的 `uu.hostIps`（默认仍为实测得到的 6 个 IP），服务器地址变化时改配置即可、无需重新编译，详见 [配置说明](CONFIGURATION.md)。
+
+更稳妥的做法仍是「首包不是 TLS 握手即判定为私有协议」，但需要额外的协议识别逻辑，目前尚未实现。
 
 ### 7.3 网络策略变化
 
@@ -358,24 +364,26 @@ UU 远程（GameViewer）在完整三层方案下的表现尚未单独验证。�
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
-| `Core/SniFix/SniFixTargets.cs` | 231 | 域名表、分组、hosts 规则生成 |
-| `Core/SniFix/SniFragmentProxy.cs` | 525 | 本地透明代理，分片与转发 |
-| `Core/SniFix/TlsRecordFragmenter.cs` | 114 | TLS Record 切分 |
-| `Core/SniFix/TlsClientHelloReader.cs` | 225 | 读取并拼接 ClientHello |
+| `Core/SniFix/SniFixTargets.cs` | 146 | 域名表、分组、hosts 规则生成（读 sni-fix.yaml） |
+| `Core/SniFix/SniFragmentProxy.cs` | 567 | 本地透明代理，分片与转发 |
+| `Core/SniFix/TlsRecordFragmenter.cs` | 87 | TLS Record 切分 |
+| `Core/SniFix/TlsClientHelloReader.cs` | 258 | 读取并拼接 ClientHello（含首包超时） |
 | `Core/SniFix/ClientHelloSni.cs` | 200 | SNI 解析 |
-| `Core/SniFix/UdpAddressResolver.cs` | 284 | 自带 UDP DNS 解析 |
+| `Core/SniFix/UdpAddressResolver.cs` | 303 | 自带 UDP DNS 解析（服务器/超时可配置） |
 | `Core/SniFix/WinDivertNative.cs` | 79 | P/Invoke 与报文地址结构 |
 | `Core/SniFix/WinDivertDriverLoader.cs` | 175 | 驱动诊断与残留服务自愈 |
-| `Core/SniFix/UuProtocolDisguiser.cs` | 523 | 协议伪装本体 |
+| `Core/SniFix/UuProtocolDisguiser.cs` | 577 | 协议伪装本体 |
 | `Windows/DnsResolverCache.cs` | 31 | hosts 变更后刷新 DNS 缓存 |
-| `App/Infrastructure/SniFixService.cs` | 321 | 生命周期编排与降级 |
+| `App/Infrastructure/SniFixService.cs` | 292 | 生命周期编排与降级 |
+
+（行数按 2026-11-29 当前代码统计，后续变更以代码为准。）
 
 ### 8.2 相关文档与工具
 
 | 路径 | 说明 |
 | --- | --- |
 | `docs/uu-blocking-bypass.md` | 三层封锁与绕过的技术记录（含全部实验数据） |
-| `tools/wd-poc/` | 协议伪装的独立验证程序（源码，不随安装包分发） |
+| `tools/wd-poc/` | 协议伪装的独立验证程序（历史 POC，已随仓库精简移除，代码不再随仓库分发；验证方法见 [uu-blocking-bypass.md](uu-blocking-bypass.md) 第 4 节） |
 
 ### 8.3 版本演进
 
@@ -390,6 +398,7 @@ UU 远程（GameViewer）在完整三层方案下的表现尚未单独验证。�
 | 2.1.1.0 | UU 加速器与 UU 远程合并为同一个开关 |
 | 2.1.2.0 | 引入 WinDivert 协议伪装层（TCP 首包拆分 + UDP 末字节翻转） |
 | 2.1.2.1 | 接管客户端更新下载域名 `uu.gdl.netease.com` |
+| 2.2.x | 域名表迁入 `sni-fix.yaml`；协议伪装与 UDP 解析参数配置化；首包超时、IPv4 限定等健壮性修复（详见 [CHANGELOG](../CHANGELOG.md)） |
 
 ---
 

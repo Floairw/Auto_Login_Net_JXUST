@@ -104,10 +104,10 @@ DNS 优选、上网网卡、系统首选网卡、校内域名解析、游戏平�
 
 安全设计要点：
 
-- **日志双重脱敏**：写入前用正则把 `password` / `token` / `secret` 等字段值替换为 `@***`@，且账号只保留前 2 位与末 1 位。
+- **日志双重脱敏**：写入前用正则把 `password` / `token` / `secret` 等字段值替换为 `***`，且账号只保留前 2 位与末 1 位（凭据存储与认证日志共用同一脱敏规则）。
 - **凭据格式带版本号**：遇到不受支持的凭据格式会明确提示重新登录，而不是静默降级使用。
 - **管理员权限**：应用清单声明 `requireAdministrator`，程序始终以管理员身份运行——计划任务、DNS、hosts、网卡跃点都直接生效，不再反复弹 UAC。
-- **hosts 写入可靠**：原地写入而非「临时文件改名替换」（部分安全软件的 HIPS 会拦截对 hosts 的改名覆盖），写完立即回读比对，不一致就用写入前的内容回滚。
+- **hosts 写入可靠**：原地写入而非「临时文件改名替换」（部分安全软件的 HIPS 会拦截对 hosts 的改名覆盖），写完立即回读比对，不一致就用写入前的内容回滚；按原文件编码逐字节写回，非 UTF-8 的 hosts 不会被转码损坏；备份保存原始字节，可从最近一次备份一键还原。
 - **开发者日志默认关闭**：Debug 级详细诊断信息只有在用户显式开启后才写入，且同样经过脱敏。
 
 > **关于密码传输**：认证服务器 `/eportal/portal/login` **只从 URL 查询串读取账号与密码**，完全不解析 POST body（实测：凭据放在 body 中会返回「无法获取用户认证账号！」）。因此密码必须出现在 URL 中——这是服务器端的既有约定，客户端没有替代方案。风险由两点收敛：请求只发往校园网内网的明文 HTTP 门户（`http://10.17.8.18:801`），且日志在写入前会把 `user_password` 脱敏。
@@ -132,7 +132,7 @@ AutoLoginNet.Windows   # 平台实现（net10.0-windows）
 ├─ WindowsNetworkAdapterResolver # 按路由选择上网网卡
 ├─ WindowsAdapterPriorityService # netsh 读写 IPv4 接口跃点与默认路由跃点（先存快照、回读校验、失败回滚）
 ├─ WindowsDnsService             # netsh 读写 DNS（回读校验、失败回滚）
-├─ WindowsHostsFileService       # hosts 托管块写入（原地写 + 回读校验 + 失败回滚）
+├─ WindowsHostsFileService       # hosts 托管块读写（原地写 + 编码保真 + 回读校验 + 失败回滚 + 备份还原）
 ├─ DnsResolverCache              # 刷新系统 DNS 解析缓存
 └─ ProcessRunner                 # 外部进程执行（含编码处理）
 
@@ -150,6 +150,7 @@ AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，
 Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMENT.md）
 
 docs/                  # 文档与技术记录
+                       #   CONFIGURATION.md：六个 YAML 配置文件的字段、示例、默认值、容错与旧版迁移
                        #   DEPLOYMENT.md：部署、构建、打包与安装排障
                        #   uu-blocking-analysis-report.md / uu-blocking-bypass.md：UU 阻断修复的技术记录
 `@

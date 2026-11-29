@@ -373,3 +373,4 @@ Setup/license.rtf
 Setup/obj/
 # 运行时安装器（.NET 10 + Windows App Runtime 1.8，合计约 160 MB，仅供 -BundleRuntime 离线打包）
 Setup/Runtime/
+/.dsh-ops
