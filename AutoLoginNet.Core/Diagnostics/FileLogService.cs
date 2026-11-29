@@ -21,6 +21,9 @@ public sealed partial class FileLogService : ILogService
     private readonly long _maxBytes;
     private readonly int _maxFiles;
 
+    /// <summary>是否记录 Debug 级别日志（开发者日志）；关闭时 <see cref="Log"/> 直接丢弃 Debug。</summary>
+    private volatile bool _verbose;
+
     public FileLogService(string logFilePath, int maxFileSizeMb, int retainedFileCount, int inMemoryCapacity)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(logFilePath);
@@ -34,12 +37,24 @@ public sealed partial class FileLogService : ILogService
     /// <summary>内存中保留的日志条数上限。</summary>
     public int InMemoryCapacity { get; }
 
+    /// <inheritdoc />
+    public bool IsVerboseEnabled => _verbose;
+
+    /// <inheritdoc />
+    public void SetVerbose(bool enabled) => _verbose = enabled;
+
     public string LogFilePath { get; }
 
     public event EventHandler<LogEntry>? EntryWritten;
 
     public void Log(LogLevel level, string message, string category = "应用")
     {
+        // 开发者日志关闭时丢弃 Debug：普通用户的日志文件与内存缓冲不应混入调试细节
+        if (level == LogLevel.Debug && !_verbose)
+        {
+            return;
+        }
+
         LogEntry entry;
         try
         {

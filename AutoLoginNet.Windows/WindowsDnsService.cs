@@ -109,6 +109,10 @@ public sealed partial class WindowsDnsService : IDnsService
             _log.Warn($"读取写入前的 DNS 失败（{adapter.Display}），本次写入失败时将无法自动恢复原配置", "DNS");
         }
 
+        _log.Debug(
+            $"应用 DNS：{adapter.Display}（{adapter.IPv4Address}）→ {dns.AddressText}，写入前 {(previous is null ? "未知" : previous.Value.AddressText)}",
+            "DNS");
+
         if (await TryApplyWithNetshAsync(adapter, dns, cancellationToken).ConfigureAwait(false)
             || await TryApplyWithPowerShellAsync(adapter, dns, cancellationToken).ConfigureAwait(false))
         {

@@ -409,10 +409,16 @@ public sealed class SniFragmentProxy : IAsyncDisposable
             {
                 await upstreamStream.WriteAsync(fragmented, cancellationToken).ConfigureAwait(false);
                 Interlocked.Increment(ref _fragmentedConnections);
+                _log.Debug(
+                    $"已分片 {sni?.HostName ?? "(无 SNI)"}：{hello.HandshakePayload.Length} 字节 → {fragmented.Length} 字节，上游 {upstreamAddress}",
+                    LogCategory);
             }
             else
             {
                 await upstreamStream.WriteAsync(hello.RawBytes, cancellationToken).ConfigureAwait(false);
+                _log.Debug(
+                    $"未分片 {sni?.HostName ?? "(无 SNI)"}：握手不完整或带额外数据（{hello.RawBytes.Length} 字节）",
+                    LogCategory);
             }
 
             Task clientToUpstream = PumpAsync(clientStream, upstreamStream, cancellationToken);

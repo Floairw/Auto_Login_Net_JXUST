@@ -66,6 +66,13 @@ public sealed class AppServices
         Settings = new YamlSettingsService(AppPaths.DataDirectory, Log, AppPaths.BackupDirectory);
         Options = Settings.Load();
 
+        // 开发者日志开关来自 app.yaml；配置读取完成后立即生效，之后的启动过程才会记录 Debug 细节
+        Log.SetVerbose(Options.Logging.DeveloperLog);
+        if (Options.Logging.DeveloperLog)
+        {
+            Log.Debug($"开发者日志已开启（配置目录 {AppPaths.DataDirectory}）", "应用");
+        }
+
         HttpClient = CreateHttpClient(Options);
         _probe = new NetworkProbe(HttpClient, Log);
 

@@ -20,6 +20,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _autoDetectOnStartup;
     private bool _closeToTray;
     private bool _rememberCredential;
+    private bool _developerLog;
     private string _statusMessage = string.Empty;
     private string _statusTitle = string.Empty;
     private bool _isStatusOpen;
@@ -39,6 +40,7 @@ public sealed class SettingsViewModel : ObservableObject
         _authPort = options.Auth.Port;
         _loginPath = options.Auth.LoginPath;
         _httpTimeoutSeconds = options.Auth.HttpTimeoutSeconds.ToString();
+        _developerLog = options.Logging.DeveloperLog;
         _campusSpeedTestUrl = options.Tools.CampusSpeedTestUrl;
         _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
 
@@ -175,6 +177,27 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 开发者日志：开启后记录 Debug 级别的详细诊断信息（网络探测、认证请求、DNS、hosts 与 SNI 修复过程）。
+    /// 变更立即生效并写入 app.yaml，无需点「保存设置」。
+    /// </summary>
+    public bool DeveloperLog
+    {
+        get => _developerLog;
+        set
+        {
+            if (!SetProperty(ref _developerLog, value))
+            {
+                return;
+            }
+
+            _services.Options.Logging.DeveloperLog = value;
+            _services.Settings.Save(_services.Options);
+            _services.Log.SetVerbose(value);
+            _services.Log.Info(value ? "已开启开发者日志（详细诊断）" : "已关闭开发者日志", "设置");
+        }
+    }
+
     public bool IsStatusOpen
     {
         get => _isStatusOpen;
@@ -254,11 +277,17 @@ public sealed class SettingsViewModel : ObservableObject
         _campusSpeedTestUrl = defaults.Tools.CampusSpeedTestUrl;
         _internetSpeedTestUrl = defaults.Tools.InternetSpeedTestUrl;
 
+        // 恢复默认配置时开发者日志随之关闭（默认 false）；内存配置同步，避免之后保存时把旧值写回
+        _developerLog = defaults.Logging.DeveloperLog;
+        _services.Options.Logging.DeveloperLog = _developerLog;
+        _services.Log.SetVerbose(_developerLog);
+
         OnPropertiesChanged(
             nameof(AuthHost),
             nameof(AuthPort),
             nameof(LoginPath),
             nameof(HttpTimeoutSeconds),
+            nameof(DeveloperLog),
             nameof(CampusSpeedTestUrl),
             nameof(InternetSpeedTestUrl));
 

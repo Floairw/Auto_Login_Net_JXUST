@@ -19,7 +19,7 @@ public sealed class AuthOptions
     public string JsVersion { get; set; } = "4.1.3";
 
     /// <summary>HTTP 请求超时（秒）。</summary>
-    public int HttpTimeoutSeconds { get; set; } = 12;
+    public int HttpTimeoutSeconds { get; set; } = 3;
 }
 
 /// <summary>网络探测参数（auth.yaml 的 probes 段）。</summary>

@@ -73,6 +73,8 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
             return null;
         }
 
+        _log.Debug($"Find-NetRoute {destination} 输出：{json}", "网络");
+
         try
         {
             using var document = JsonDocument.Parse(json);

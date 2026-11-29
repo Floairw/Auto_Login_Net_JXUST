@@ -128,10 +128,6 @@
                             Content="保存设置"
                             Style="{StaticResource AccentButtonStyle}"
                             Click="Save_Click" />
-                        <TextBlock
-                            Text="修改服务器地址后需保存；主题为即时生效。"
-                            Style="{StaticResource CaptionTextStyle}"
-                            VerticalAlignment="Center" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -176,6 +172,14 @@
                             Style="{StaticResource CaptionTextStyle}" />
                         <TextBlock
                             Text="{x:Bind ViewModel.LogFilePath}"
+                            Style="{StaticResource CaptionTextStyle}" />
+
+                        <CheckBox
+                            Content="记录开发者日志（详细诊断）"
+                            IsChecked="{x:Bind ViewModel.DeveloperLog, Mode=TwoWay}"
+                            ToolTipService.ToolTip="开启后额外记录网络探测、认证请求、DNS、hosts 与 SNI 修复的调试细节；日志量会明显增大" />
+                        <TextBlock
+                            Text="排查问题时开启；日志页筛选「调试及以上」可查看详细记录。"
                             Style="{StaticResource CaptionTextStyle}" />
 
                         <StackPanel Orientation="Horizontal" Spacing="8">

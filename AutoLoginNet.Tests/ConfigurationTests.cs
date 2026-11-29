@@ -18,6 +18,7 @@ public sealed class AppOptionsTests
 
         Assert.AreEqual("10.17.8.18", options.Auth.Host);
         Assert.AreEqual(801, options.Auth.Port);
+        Assert.AreEqual(3, options.Auth.HttpTimeoutSeconds, "HTTP 默认超时 3 秒");
         Assert.AreEqual("/eportal/portal/login", options.Auth.LoginPath);
         Assert.AreEqual("dr1003", options.Auth.LoginCallback);
         Assert.AreEqual("baidu.com", options.Probes.ExternalProbeHost);
@@ -169,6 +170,9 @@ public sealed class AppOptionsTests
         Assert.IsFalse(options.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
         Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.UuRemote).Count > 0, "缺失分组补内置域名");
         Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.TencentHttpDns).Count >= 5, "已配置分组补缺的内置域名");
+        Assert.IsTrue(
+            options.SniFix.GetDomains(SniFixGroup.UuAccelerator).Any(d => d.Host == "baike.uu.163.com"),
+            "版本升级后新增的内置域名应补进已有配置");
     }
 }
 
@@ -222,6 +226,7 @@ public sealed class YamlSettingsServiceTests
         options.Hosts.Entries = new List<HostsEntry> { new("10.16.10.4", "info.jxust.edu.cn", "资源列表") };
         options.SniFix.SetGroupEnabled(SniFixGroup.UuRemote, true);
         options.SniFix.SetGroupEnabled(SniFixGroup.TencentHttpDns, false);
+        options.Logging.DeveloperLog = true;
         service.Save(options);
 
         AppOptions reloaded = service.Load();
@@ -235,6 +240,7 @@ public sealed class YamlSettingsServiceTests
         Assert.IsTrue(reloaded.Hosts.Entries.Any(e => e.HostName == "info.jxust.edu.cn"));
         Assert.IsTrue(reloaded.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
         Assert.IsFalse(reloaded.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
+        Assert.IsTrue(reloaded.Logging.DeveloperLog, "开发者日志开关应随 app.yaml 持久化");
     }
 
     [TestMethod]

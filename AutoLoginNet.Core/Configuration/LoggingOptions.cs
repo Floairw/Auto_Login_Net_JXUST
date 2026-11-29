@@ -11,6 +11,12 @@ public sealed class LoggingOptions
 
     /// <summary>内存中保留的最近日志条数，供界面实时展示。</summary>
     public int InMemoryCapacity { get; set; } = 1000;
+
+    /// <summary>
+    /// 开发者日志：开启后额外记录 Debug 级别的详细诊断信息
+    /// （网络探测、认证请求、DNS、hosts 与 SNI 修复过程）。日志量会明显增大，仅在排查问题时开启。
+    /// </summary>
+    public bool DeveloperLog { get; set; }
 }
 
 /// <summary>启动与网络就绪等待策略（app.yaml 的 startup 段）。</summary>

@@ -40,6 +40,7 @@ public sealed class NetworkProbe : INetworkProbe
             if (reply.Status == System.Net.NetworkInformation.IPStatus.Success)
             {
                 string address = reply.Address?.ToString() ?? string.Empty;
+                _log.Debug($"探测 {host} 可达：{address} 延迟 {reply.RoundtripTime} ms（ICMP，{stopwatch.ElapsedMilliseconds} ms）", "网络");
                 return new ProbeResult(host, true, stopwatch.Elapsed, $"{address} 延迟 {reply.RoundtripTime} ms", "ICMP");
             }
 
@@ -47,10 +48,12 @@ public sealed class NetworkProbe : INetworkProbe
                 && await TryTcpAsync(host, tcpFallbackPort, timeoutMs, cancellationToken).ConfigureAwait(false))
             {
                 stopwatch.Stop();
+                _log.Debug($"探测 {host} 可达：ICMP 被丢弃，TCP {tcpFallbackPort} 可连通（{stopwatch.ElapsedMilliseconds} ms）", "网络");
                 return new ProbeResult(host, true, stopwatch.Elapsed, $"ICMP 被丢弃，TCP {tcpFallbackPort} 可连通", "TCP");
             }
 
             stopwatch.Stop();
+            _log.Debug($"探测 {host} 不可达：Ping 状态 {reply.Status}（{stopwatch.ElapsedMilliseconds} ms）", "网络");
             return new ProbeResult(host, false, stopwatch.Elapsed, $"Ping 状态：{reply.Status}", "ICMP");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -104,6 +107,7 @@ public sealed class NetworkProbe : INetworkProbe
             stopwatch.Stop();
 
             // 只要拿到任何 HTTP 响应，就说明该地址处于可达网段
+            _log.Debug($"HTTP 探测 {uri} 成功：{(int)response.StatusCode}（{stopwatch.ElapsedMilliseconds} ms）", "网络");
             return new ProbeResult(
                 uri.Host,
                 true,
@@ -118,11 +122,13 @@ public sealed class NetworkProbe : INetworkProbe
         catch (OperationCanceledException)
         {
             stopwatch.Stop();
+            _log.Debug($"HTTP 探测 {uri} 超时：{timeoutMs} ms 未响应", "网络");
             return new ProbeResult(uri.Host, false, stopwatch.Elapsed, $"超过 {timeoutMs} ms 未响应", "HTTP");
         }
         catch (Exception ex)
         {
             stopwatch.Stop();
+            _log.Debug($"HTTP 探测 {uri} 失败：{ex.GetType().Name}: {ex.Message}", "网络");
             return new ProbeResult(uri.Host, false, stopwatch.Elapsed, ex.Message, "HTTP");
         }
     }

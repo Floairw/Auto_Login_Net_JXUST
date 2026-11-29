@@ -320,7 +320,15 @@ public sealed class YamlSettingsService : ISettingsService
         try
         {
             string text = File.ReadAllText(path);
-            return string.IsNullOrWhiteSpace(text) ? null : Deserializer.Deserialize<T>(text);
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                _log.Debug($"配置文件 {Path.GetFileName(path)} 为空，使用默认值", "配置");
+                return null;
+            }
+
+            T? model = Deserializer.Deserialize<T>(text);
+            _log.Debug($"已读取配置文件 {Path.GetFileName(path)}（{text.Length} 字符）", "配置");
+            return model;
         }
         catch (Exception ex)
         {

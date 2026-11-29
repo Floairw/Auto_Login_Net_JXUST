@@ -45,6 +45,7 @@ public sealed class DrComLogoutService : ILogoutService
 
         try
         {
+            _log.Debug($"注销请求：{uri}", "注销");
             _log.Info($"向 {uri.Host}:{uri.Port} 提交注销请求", "注销");
 
             using var response = await _http.GetAsync(uri, cancellationToken).ConfigureAwait(false);
@@ -53,6 +54,8 @@ public sealed class DrComLogoutService : ILogoutService
             stopwatch.Stop();
 
             LogoutResult result = DrComLogoutResponseParser.Parse(body, (int)response.StatusCode, stopwatch.Elapsed);
+
+            _log.Debug($"注销响应：HTTP {(int)response.StatusCode}，响应 {body.Length} 字符，耗时 {stopwatch.ElapsedMilliseconds} ms", "注销");
 
             _log.Log(
                 result.IsSuccess ? LogLevel.Info : LogLevel.Warning,

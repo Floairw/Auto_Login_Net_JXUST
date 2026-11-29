@@ -53,6 +53,9 @@ public sealed class DrComAuthenticator : IAuthenticator
         try
         {
             // 只记录脱敏后的账号，绝不记录完整 URL（其中含密码）
+            _log.Debug(
+                $"认证请求：端点 {endpoint.GetLeftPart(UriPartial.Path)}，HTTP 超时 {_options.Auth.HttpTimeoutSeconds} 秒，账号 {Redact(account)}",
+                "登录");
             _log.Info($"向 {endpoint.Host}:{endpoint.Port} 提交认证请求（账号 {Redact(account)}）", "登录");
 
             // 用 POST + 空 body：凭据全部在查询串中，这是门户唯一读取的位置
@@ -66,6 +69,8 @@ public sealed class DrComAuthenticator : IAuthenticator
             {
                 Elapsed = stopwatch.Elapsed,
             };
+
+            _log.Debug($"认证响应：HTTP {(int)response.StatusCode}，响应 {body.Length} 字符，耗时 {stopwatch.ElapsedMilliseconds} ms", "登录");
 
             _log.Log(
                 result.IsSuccess ? LogLevel.Info : LogLevel.Warning,

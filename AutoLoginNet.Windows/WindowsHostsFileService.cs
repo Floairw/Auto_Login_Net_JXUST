@@ -219,6 +219,10 @@ public sealed class WindowsHostsFileService : IHostsFileService
             // 写入前备份，便于人工回滚
             string backupPath = Backup(original);
 
+            _log.Debug(
+                $"{action} hosts 托管块：{expectedEntries.Count} 条规则，{original.Length} 字符 → {updated.Length} 字符，备份 {backupPath}",
+                "HOSTS");
+
             step = "写入 hosts 文件";
             await ReplaceContentAsync(updated, cancellationToken).ConfigureAwait(false);
 

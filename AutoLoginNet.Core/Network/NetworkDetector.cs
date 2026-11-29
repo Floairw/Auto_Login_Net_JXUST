@@ -71,6 +71,9 @@ public sealed class NetworkDetector : INetworkDetector
             AuthRequirement requirement = Evaluate(campus.Reachable, external.Reachable);
 
             var snapshot = new NetworkSnapshot(campus, external, requirement, DateTimeOffset.Now);
+            _log.Debug(
+                $"探测明细：校园网 {campus.Summary}；外网 {external.Summary}",
+                "网络");
             _log.Info(
                 $"网络检测完成：校园网 {(campus.Reachable ? "可达" : "不可达")}，外网 {(external.Reachable ? "可达" : "不可达")} ⇒ {requirement}",
                 "网络");

@@ -307,6 +307,10 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
             return FailApply(routePlan.Error!);
         }
 
+        _log.Debug(
+            $"跃点计划：首选「{plan.PreferredName}」，待改接口 {plan.Changes.Length} 项、默认路由 {routePlan.Changes.Length} 项",
+            LogCategory);
+
         if (!plan.CanApply && !routePlan.CanApply)
         {
             // 两套跃点都已经正确就不写系统：既避免无谓写入，也避免把「本来就对」误报成一次修改。

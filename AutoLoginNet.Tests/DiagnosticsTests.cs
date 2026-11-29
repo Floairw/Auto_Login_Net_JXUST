@@ -81,6 +81,35 @@ public sealed class FileLogServiceTests
     }
 
     [TestMethod]
+    public void Debug_IsDroppedByDefault()
+    {
+        using var dir = new TempDirectory();
+        string path = dir.File("app.log");
+        ILogService log = new FileLogService(path, 5, 3, 100);
+
+        log.Debug("调试细节", "测试");
+
+        Assert.IsFalse(log.IsVerboseEnabled);
+        Assert.AreEqual(0, log.GetRecent().Count, "关闭开发者日志时 Debug 不应进入内存缓冲");
+        Assert.IsFalse(File.Exists(path) && File.ReadAllText(path).Contains("调试细节", StringComparison.Ordinal), "关闭开发者日志时 Debug 不应写盘");
+    }
+
+    [TestMethod]
+    public void Debug_IsWrittenWhenVerboseEnabled()
+    {
+        using var dir = new TempDirectory();
+        string path = dir.File("app.log");
+        ILogService log = new FileLogService(path, 5, 3, 100);
+
+        log.SetVerbose(true);
+        log.Debug("调试细节", "测试");
+
+        Assert.IsTrue(log.IsVerboseEnabled);
+        Assert.AreEqual(1, log.GetRecent().Count);
+        Assert.IsTrue(File.ReadAllText(path).Contains("[Debug] (测试) 调试细节", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Log_RaisesEntryWrittenEvent()
     {
         using var dir = new TempDirectory();

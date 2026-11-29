@@ -11,6 +11,14 @@ public interface ILogService
     /// <summary>写入一条日志。</summary>
     void Log(LogLevel level, string message, string category = "应用");
 
+    /// <summary>是否记录 Debug 级别日志（开发者日志）。默认不记录。</summary>
+    bool IsVerboseEnabled => false;
+
+    /// <summary>开启或关闭开发者日志；关闭时日志实现应丢弃 Debug 级别。</summary>
+    void SetVerbose(bool enabled)
+    {
+    }
+
     void Debug(string message, string category = "应用") => Log(LogLevel.Debug, message, category);
 
     void Info(string message, string category = "应用") => Log(LogLevel.Info, message, category);
