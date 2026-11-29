@@ -39,7 +39,7 @@
                     <StackPanel Spacing="4">
                         <TextBlock Text="DNS 优选" Style="{StaticResource SectionTitleTextStyle}" />
                         <TextBlock
-                            Text="测试各公共 DNS 的实际延迟，自动选出延迟最低的首选与备选。测试与修改都只针对下面选中的上网网卡：探测包从这张网卡自己的地址发出，DNS 也只写这张网卡；指定网卡不在线时会提示不可用，不会改用其他网卡，也不会动虚拟网卡。"
+                            Text="测试各公共 DNS 的实际延迟，自动选出延迟最低的首选与备选。测试与修改都只针对下面选中的上网网卡：探测包从这张卡发出，DNS 也只写这张卡；指定网卡不在线时直接提示不可用，不会改用其他网卡。"
                             Style="{StaticResource CaptionTextStyle}" />
                     </StackPanel>
 
@@ -76,7 +76,7 @@
                             Style="{StaticResource CaptionTextStyle}"
                             TextWrapping="Wrap" />
                         <TextBlock
-                            Text="同时改两处 IPv4 跃点：选定网卡的接口跃点 10、默认路由跃点 0，其余网卡的接口跃点与默认路由跃点都抬到 9000；不禁用任何网卡。默认路由的改动只保留到下次重启（重启后由系统重新生成）。修改会改变系统选路，可随时用「恢复系统自动跃点」还原。点完会顺带清空系统目标缓存，新建的连接立即按新跃点选路；已经建立的连接不会迁移，需要重启对应软件才会换路径。"
+                            Text="同时改两处 IPv4 跃点：选定网卡的接口跃点 10、默认路由跃点 0，其余网卡都抬到 9000；不禁用任何网卡。默认路由的改动只保留到下次重启。改完会清系统目标缓存，新建连接立即按新跃点选路；已建立的连接需重启对应软件才迁移。"
                             Style="{StaticResource CaptionTextStyle}"
                             TextWrapping="Wrap" />
                     </StackPanel>
@@ -462,9 +462,6 @@
                     <StackPanel Spacing="14">
                         <StackPanel Spacing="4">
                             <TextBlock Text="测速" Style="{StaticResource SectionTitleTextStyle}" />
-                            <TextBlock
-                                Text="在浏览器中打开测速页。"
-                                Style="{StaticResource CaptionTextStyle}" />
                         </StackPanel>
 
                         <Button
@@ -475,10 +472,6 @@
                             Content="外网测速"
                             HorizontalAlignment="Stretch"
                             Click="InternetSpeedTest_Click" />
-
-                        <TextBlock
-                            Text="内网测速页地址可在「设置」中填写；未填写时会提示。"
-                            Style="{StaticResource CaptionTextStyle}" />
                     </StackPanel>
                 </Border>
             </Grid>
