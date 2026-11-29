@@ -9,6 +9,10 @@ namespace AutoLoginNet.App.Pages;
 /// <summary>首页：网络状态 + 登录。</summary>
 public sealed partial class DashboardPage : Page
 {
+    /// <summary>状态提示里的「打开日志目录」动作：把用户直接带到日志所在位置。</summary>
+    private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
+        => AutoLoginNet.App.Infrastructure.ShellHelper.OpenFolder(AutoLoginNet.AppPaths.LogDirectory);
+
     private bool _initializing = true;
 
     public DashboardPage()

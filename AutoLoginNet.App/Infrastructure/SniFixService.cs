@@ -110,7 +110,14 @@ public sealed class SniFixService : IAsyncDisposable
                 IReadOnlyList<SniFixDomain> targets = _options.SniFix.GetDomains(groups);
                 if (targets.Count > 0)
                 {
-                    var proxy = new SniFragmentProxy(targets, _log);
+                    // 接管后 hosts 把这些域名指向本机，系统解析器会返回回环地址，只能自带 UDP DNS 查询
+                    SniFixUdpDnsOptions udpDns = _options.SniFix.UdpDns;
+                    var proxy = new SniFragmentProxy(
+                        targets,
+                        _log,
+                        dnsServers: udpDns.Servers,
+                        dnsTimeoutMs: udpDns.TimeoutMs,
+                        dnsCacheSeconds: udpDns.CacheSeconds);
                     await proxy.StartAsync().ConfigureAwait(false);
                     _proxy = proxy;
                     _log.Info($"SNI 修复代理已启动（{groups.Count} 组，{targets.Count} 个域名）", "SNI修复");
@@ -251,7 +258,7 @@ public sealed class SniFixService : IAsyncDisposable
 
         try
         {
-            _disguiser ??= new UuProtocolDisguiser(_log);
+            _disguiser ??= new UuProtocolDisguiser(_log, _options.SniFix.Uu.ToDisguiseOptions());
             await _disguiser.StartAsync().ConfigureAwait(false);
         }
         catch (Exception ex)

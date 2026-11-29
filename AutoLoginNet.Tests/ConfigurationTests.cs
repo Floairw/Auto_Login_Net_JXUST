@@ -174,6 +174,108 @@ public sealed class AppOptionsTests
             options.SniFix.GetDomains(SniFixGroup.UuAccelerator).Any(d => d.Host == "baike.uu.163.com"),
             "版本升级后新增的内置域名应补进已有配置");
     }
+
+    [TestMethod]
+    public void SniFix_UuAndUdpDns_DefaultsMatchLegacyHardcodedValues()
+    {
+        var options = new AppOptions();
+
+        // 配置化之前写死在 UuProtocolDisguiser / UdpAddressResolver 里的实测值必须原样保留
+        Assert.AreEqual(10, options.SniFix.Uu.TcpChunkSize);
+        Assert.AreEqual(15, options.SniFix.Uu.TcpChunkDelayMs);
+        Assert.AreEqual(9999, options.SniFix.Uu.UdpProbePort);
+        CollectionAssert.AreEquivalent(new[] { 8764, 8080 }, options.SniFix.Uu.TcpPorts.ToArray());
+        Assert.AreEqual(6, options.SniFix.Uu.HostIps.Count, "默认 6 个 UU 服务器 IP");
+
+        CollectionAssert.AreEqual(
+            new[] { "223.5.5.5", "114.114.114.114" },
+            options.SniFix.UdpDns.Servers.ToArray());
+        Assert.AreEqual(2000, options.SniFix.UdpDns.TimeoutMs);
+        Assert.AreEqual(300, options.SniFix.UdpDns.CacheSeconds);
+
+        // 配置缺省必须与运行时缺省共用同一组值，避免两边走偏
+        var disguiseDefaults = new UuDisguiseOptions();
+        Assert.AreEqual(disguiseDefaults.TcpChunkSize, options.SniFix.Uu.TcpChunkSize);
+        Assert.AreEqual(disguiseDefaults.TcpChunkDelayMs, options.SniFix.Uu.TcpChunkDelayMs);
+        Assert.AreEqual(disguiseDefaults.UdpProbePort, options.SniFix.Uu.UdpProbePort);
+        CollectionAssert.AreEqual(disguiseDefaults.TcpPorts.ToArray(), options.SniFix.Uu.TcpPorts.ToArray());
+        CollectionAssert.AreEqual(disguiseDefaults.HostIps.ToArray(), options.SniFix.Uu.HostIps.ToArray());
+    }
+
+    [TestMethod]
+    public void SniFixUuOptions_ToDisguiseOptions_CarriesConfiguredValues()
+    {
+        var uu = new SniFixUuOptions
+        {
+            TcpChunkSize = 12,
+            TcpChunkDelayMs = 20,
+            UdpProbePort = 8888,
+            TcpPorts = new List<int> { 1234, 5678 },
+            HostIps = new List<string> { "42.186.111.140" },
+        };
+
+        UuDisguiseOptions mapped = uu.ToDisguiseOptions();
+
+        Assert.AreEqual(12, mapped.TcpChunkSize);
+        Assert.AreEqual(20, mapped.TcpChunkDelayMs);
+        Assert.AreEqual(8888, mapped.UdpProbePort);
+        CollectionAssert.AreEqual(new[] { 1234, 5678 }, mapped.TcpPorts.ToArray());
+        CollectionAssert.AreEqual(new[] { "42.186.111.140" }, mapped.HostIps.ToArray());
+    }
+
+    [TestMethod]
+    public void Normalize_SniFixTuning_ClampsOutOfRangeValues()
+    {
+        var options = new AppOptions();
+        options.SniFix.Uu.TcpChunkSize = 5000;
+        options.SniFix.Uu.TcpChunkDelayMs = -10;
+        options.SniFix.Uu.UdpProbePort = 70000;
+        options.SniFix.Uu.TcpPorts = new List<int> { 0, 70000, 443, 443 };
+        options.SniFix.Uu.HostIps = new List<string> { " ", "42.186.111.140", "42.186.111.140" };
+        options.SniFix.UdpDns.TimeoutMs = 5;
+        options.SniFix.UdpDns.CacheSeconds = -1;
+        options.SniFix.UdpDns.Servers = new List<string> { " 9.9.9.9 ", "9.9.9.9", " ", "8.8.8.8" };
+
+        options.Normalize();
+
+        Assert.AreEqual(1460, options.SniFix.Uu.TcpChunkSize);
+        Assert.AreEqual(0, options.SniFix.Uu.TcpChunkDelayMs);
+        Assert.AreEqual(65535, options.SniFix.Uu.UdpProbePort);
+        CollectionAssert.AreEqual(new[] { 443 }, options.SniFix.Uu.TcpPorts.ToArray());
+        CollectionAssert.AreEqual(new[] { "42.186.111.140" }, options.SniFix.Uu.HostIps.ToArray());
+        Assert.AreEqual(100, options.SniFix.UdpDns.TimeoutMs);
+        Assert.AreEqual(0, options.SniFix.UdpDns.CacheSeconds);
+        CollectionAssert.AreEqual(new[] { "9.9.9.9", "8.8.8.8" }, options.SniFix.UdpDns.Servers.ToArray());
+
+        options.SniFix.Uu.TcpChunkSize = 0;
+        options.SniFix.Uu.TcpChunkDelayMs = 99999;
+        options.SniFix.UdpDns.TimeoutMs = 99999;
+        options.SniFix.UdpDns.CacheSeconds = 99999;
+
+        options.Normalize();
+
+        Assert.AreEqual(1, options.SniFix.Uu.TcpChunkSize);
+        Assert.AreEqual(1000, options.SniFix.Uu.TcpChunkDelayMs);
+        Assert.AreEqual(10000, options.SniFix.UdpDns.TimeoutMs);
+        Assert.AreEqual(3600, options.SniFix.UdpDns.CacheSeconds);
+    }
+
+    [TestMethod]
+    public void Normalize_SniFixTuning_EmptyListsFallBackToDefaults()
+    {
+        var options = new AppOptions();
+        options.SniFix.Uu.TcpPorts = new List<int>();
+        options.SniFix.Uu.HostIps = new List<string>();
+        options.SniFix.UdpDns.Servers = new List<string>();
+
+        options.Normalize();
+
+        CollectionAssert.AreEquivalent(new[] { 8764, 8080 }, options.SniFix.Uu.TcpPorts.ToArray());
+        Assert.AreEqual(6, options.SniFix.Uu.HostIps.Count);
+        CollectionAssert.AreEqual(
+            new[] { "223.5.5.5", "114.114.114.114" },
+            options.SniFix.UdpDns.Servers.ToArray());
+    }
 }
 
 [TestClass]
@@ -264,6 +366,105 @@ public sealed class YamlSettingsServiceTests
         Assert.IsTrue(reloaded.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
         Assert.IsFalse(reloaded.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
         Assert.IsTrue(reloaded.Logging.DeveloperLog, "开发者日志开关应随 app.yaml 持久化");
+    }
+
+    [TestMethod]
+    public void SaveThenLoad_SniFixTuning_RoundTripsValues()
+    {
+        using var dir = new TempDirectory();
+        var service = Create(dir.Path);
+
+        AppOptions options = service.Load();
+        options.SniFix.Uu = new SniFixUuOptions
+        {
+            TcpChunkSize = 20,
+            TcpChunkDelayMs = 25,
+            UdpProbePort = 8888,
+            TcpPorts = new List<int> { 9000, 9001 },
+            HostIps = new List<string> { "42.186.111.140", "59.111.44.23" },
+        };
+        options.SniFix.UdpDns = new SniFixUdpDnsOptions
+        {
+            Servers = new List<string> { "9.9.9.9", "8.8.8.8" },
+            TimeoutMs = 1500,
+            CacheSeconds = 60,
+        };
+
+        service.Save(options);
+
+        string yaml = File.ReadAllText(dir.File("sni-fix.yaml"));
+        StringAssert.Contains(yaml, "uu:", "sni-fix.yaml 应写入 uu 节点");
+        StringAssert.Contains(yaml, "tcpChunkSize: 20");
+        StringAssert.Contains(yaml, "udpDns:", "sni-fix.yaml 应写入 udpDns 节点");
+        StringAssert.Contains(yaml, "timeoutMs: 1500");
+        StringAssert.Contains(yaml, "groups:", "分组域名表仍应照常写入");
+
+        AppOptions reloaded = service.Load();
+
+        Assert.AreEqual(20, reloaded.SniFix.Uu.TcpChunkSize);
+        Assert.AreEqual(25, reloaded.SniFix.Uu.TcpChunkDelayMs);
+        Assert.AreEqual(8888, reloaded.SniFix.Uu.UdpProbePort);
+        CollectionAssert.AreEqual(new[] { 9000, 9001 }, reloaded.SniFix.Uu.TcpPorts.ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "42.186.111.140", "59.111.44.23" },
+            reloaded.SniFix.Uu.HostIps.ToArray());
+        CollectionAssert.AreEqual(new[] { "9.9.9.9", "8.8.8.8" }, reloaded.SniFix.UdpDns.Servers.ToArray());
+        Assert.AreEqual(1500, reloaded.SniFix.UdpDns.TimeoutMs);
+        Assert.AreEqual(60, reloaded.SniFix.UdpDns.CacheSeconds);
+    }
+
+    [TestMethod]
+    public void Load_LegacySniFixYamlWithoutTuning_KeepsDefaultTuning()
+    {
+        using var dir = new TempDirectory();
+
+        // 升级前的 sni-fix.yaml 只有总开关和分组，没有 uu / udpDns 节点
+        File.WriteAllText(dir.File("sni-fix.yaml"), """
+            enabled: true
+            groups:
+              uu-remote:
+                enabled: true
+                domains:
+                  - host: api.nrd.nie.163.com
+                    fallbackIp: 112.13.123.98
+            """);
+
+        AppOptions options = Create(dir.Path).Load();
+
+        Assert.IsTrue(options.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
+        Assert.AreEqual(10, options.SniFix.Uu.TcpChunkSize, "旧配置升级后伪装参数应保持原默认值");
+        Assert.AreEqual(15, options.SniFix.Uu.TcpChunkDelayMs);
+        Assert.AreEqual(9999, options.SniFix.Uu.UdpProbePort);
+        CollectionAssert.AreEquivalent(new[] { 8764, 8080 }, options.SniFix.Uu.TcpPorts.ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "223.5.5.5", "114.114.114.114" },
+            options.SniFix.UdpDns.Servers.ToArray());
+        Assert.AreEqual(2000, options.SniFix.UdpDns.TimeoutMs);
+        Assert.AreEqual(300, options.SniFix.UdpDns.CacheSeconds);
+    }
+
+    [TestMethod]
+    public void Load_PartialSniFixTuning_KeepsUnspecifiedFieldsDefault()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("sni-fix.yaml"), """
+            enabled: true
+            uu:
+              tcpChunkSize: 20
+            udpDns:
+              timeoutMs: 1500
+            """);
+
+        AppOptions options = Create(dir.Path).Load();
+
+        Assert.AreEqual(20, options.SniFix.Uu.TcpChunkSize);
+        Assert.AreEqual(15, options.SniFix.Uu.TcpChunkDelayMs, "文件里没写的字段应保持默认值");
+        Assert.AreEqual(9999, options.SniFix.Uu.UdpProbePort);
+        Assert.AreEqual(1500, options.SniFix.UdpDns.TimeoutMs);
+        Assert.AreEqual(300, options.SniFix.UdpDns.CacheSeconds, "文件里没写的字段应保持默认值");
+        CollectionAssert.AreEqual(
+            new[] { "223.5.5.5", "114.114.114.114" },
+            options.SniFix.UdpDns.Servers.ToArray());
     }
 
     [TestMethod]

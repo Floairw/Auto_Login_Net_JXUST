@@ -38,7 +38,11 @@
                 IsClosable="True"
                 Severity="{x:Bind ViewModel.StatusIsError, Mode=OneWay, Converter={StaticResource SeverityConverter}}"
                 Title="{x:Bind ViewModel.StatusTitle, Mode=OneWay}"
-                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
+                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}">
+                <InfoBar.ActionButton>
+                    <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
 
             <Grid Grid.Row="2" ColumnSpacing="16" Margin="0,0,0,16">
                 <Grid.ColumnDefinitions>

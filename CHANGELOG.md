@@ -87,6 +87,16 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 
 测试用例由 340 增至 361（新增 hosts 编码保真与旧标记迁移、DNS 备选清理、脱敏与响应读取等回归用例）。
 
+### 新增功能
+
+- **hosts 一键还原**：网络工具页的 hosts 卡片新增「从最近备份还原」按钮——确认后把 hosts 恢复为最近一次写入前的备份（备份只在写入托管块且内容发生变化时生成），还原前会先把当前 hosts 另存为备份，操作可撤销。`IHostsFileService` 新增 `ListBackups()` / `RestoreFromBackupAsync()`，只接受备份目录内、以备份前缀开头的文件，避免被传入任意路径覆盖 hosts。
+- **SNI 修复参数配置化**：`sni-fix.yaml` 新增 `uu:`（tcpChunkSize / tcpChunkDelayMs / tcpPorts / hostIps / udpProbePort）与 `udpDns:`（servers / timeoutMs / cacheSeconds）两节，协议伪装与 UDP 域名解析不再硬编码；默认值与改前一致，旧配置无需修改，越界值会收敛到安全范围。字段与默认值见 [配置说明](../docs/CONFIGURATION.md)。
+- **上网网卡切换合并为单一服务**：新增 `AdapterSwitchService`，托盘右键「上网网卡」与网络工具页共用同一套切换逻辑（保存偏好 + 同步系统跃点 + 统一成败文案），消除两处分叉。行为变化：网络工具页选「自动选择」现在会恢复跃点快照、选具体网卡会应用系统首选跃点，与托盘一致。
+- **失败提示可操作化**：首页登录结果、网络页 DNS / hosts / SNI 状态、设置页保存状态的状态条新增「打开日志目录」动作，用户不必再自行查找日志位置。
+- **配置文档拆分**：README 中的 YAML 配置章节移入独立的 [docs/CONFIGURATION.md](../docs/CONFIGURATION.md)（字段说明、完整示例、默认值、容错与旧版迁移），README 保留摘要与链接。
+
+测试用例由 361 增至 374。
+
 ## 2026-11-24
 
 **业务配置从单一 `appsettings.json` 改为六个 YAML 文件按功能拆分：DNS 提供商与 SNI 修复域名表不再硬编码在代码里，旧 JSON 在首次启动时自动迁移并改名为 `.bak`。**

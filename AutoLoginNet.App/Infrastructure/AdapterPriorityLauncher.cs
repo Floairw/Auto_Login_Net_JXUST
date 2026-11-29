@@ -3,18 +3,18 @@ using AutoLoginNet.Network;
 namespace AutoLoginNet.App.Infrastructure;
 
 /// <summary>
-/// 一次「系统首选网卡」操作的结果：界面与托盘共用同一种返回值，便于统一提示。
+/// 一次「系统首选网卡」操作的结果：网络工具页按钮与切换上网网卡服务共用同一种返回值。
 /// </summary>
 /// <param name="Success">操作是否成功。</param>
 /// <param name="Message">给用户看的完整文案（成功或失败原因）。</param>
 public sealed record AdapterPriorityRunResult(bool Success, string Message);
 
 /// <summary>
-/// 「系统首选网卡」操作的统一入口：网络工具页的按钮与托盘右键菜单都走这里。
+/// 「系统首选网卡」操作的统一入口：网络工具页的按钮与 <see cref="AdapterSwitchService"/> 都走这里。
 /// <para>
 /// 应用清单声明了 <c>requireAdministrator</c>，进程始终以管理员身份运行，
 /// 因此这里直接调用 <see cref="IAdapterPriorityService"/>，不再经过 UAC 子进程。
-/// 保留这一层而不是让两处各调服务，是为了让托盘与界面的文案、日志与结果类型保持一致。
+/// 保留这一层而不是让调用方各调服务，是为了让文案、日志与结果类型保持一致。
 /// </para>
 /// </summary>
 public sealed class AdapterPriorityLauncher

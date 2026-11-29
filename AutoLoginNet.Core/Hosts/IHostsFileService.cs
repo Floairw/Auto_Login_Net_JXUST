@@ -35,6 +35,12 @@ public sealed record HostsApplyResult(bool Success, HostsState State, string Mes
         => new(false, state, message);
 }
 
+/// <summary>一份 hosts 备份文件。</summary>
+/// <param name="FilePath">备份文件完整路径。</param>
+/// <param name="CreatedAt">备份时间（取自文件名中的时间戳）。</param>
+/// <param name="SizeBytes">备份文件大小。</param>
+public sealed record HostsBackupInfo(string FilePath, DateTimeOffset CreatedAt, long SizeBytes);
+
 /// <summary>hosts 文件的读取与写入。</summary>
 public interface IHostsFileService
 {
@@ -52,6 +58,18 @@ public interface IHostsFileService
 
     /// <summary>移除校园网托管块，恢复用户原始内容。</summary>
     Task<HostsApplyResult> RestoreAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>列出可用的 hosts 备份（按时间倒序，最新在前）。</summary>
+    IReadOnlyList<HostsBackupInfo> ListBackups();
+
+    /// <summary>
+    /// 从指定备份文件还原 hosts；还原前会先备份当前内容，便于撤销。
+    /// <para>只接受备份目录内、文件名以备份前缀开头的文件，避免被传入任意路径覆盖 hosts。</para>
+    /// </summary>
+    /// <param name="backupPath">备份文件完整路径。</param>
+    Task<HostsApplyResult> RestoreFromBackupAsync(
+        string backupPath,
+        CancellationToken cancellationToken = default);
 
     /// <summary>读取指定托管块的状态。</summary>
     /// <param name="block">托管块定义。</param>

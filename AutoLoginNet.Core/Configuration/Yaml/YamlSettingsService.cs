@@ -322,6 +322,8 @@ public sealed class YamlSettingsService : ISettingsService
         if (sniFix is not null)
         {
             options.SniFix.Enabled = sniFix.Enabled ?? options.SniFix.Enabled;
+            ApplyUu(sniFix.Uu, options.SniFix.Uu);
+            ApplyUdpDns(sniFix.UdpDns, options.SniFix.UdpDns);
             if (sniFix.Groups.Count > 0)
             {
                 var groups = new Dictionary<string, SniFixGroupOptions>(StringComparer.OrdinalIgnoreCase);
@@ -355,6 +357,46 @@ public sealed class YamlSettingsService : ISettingsService
                     .Select(t => t.Trim())
                     .ToList();
             }
+        }
+    }
+
+    /// <summary>把 sni-fix.yaml 的 uu 节点并入现有配置；文件里没写的字段保持默认值。</summary>
+    private static void ApplyUu(SniFixUuFileModel? model, SniFixUuOptions options)
+    {
+        if (model is null)
+        {
+            return;
+        }
+
+        options.TcpChunkSize = model.TcpChunkSize ?? options.TcpChunkSize;
+        options.TcpChunkDelayMs = model.TcpChunkDelayMs ?? options.TcpChunkDelayMs;
+        options.UdpProbePort = model.UdpProbePort ?? options.UdpProbePort;
+
+        if (model.TcpPorts is { Count: > 0 } tcpPorts)
+        {
+            options.TcpPorts = tcpPorts;
+        }
+
+        if (model.HostIps is { Count: > 0 } hostIps)
+        {
+            options.HostIps = hostIps;
+        }
+    }
+
+    /// <summary>把 sni-fix.yaml 的 udpDns 节点并入现有配置；文件里没写的字段保持默认值。</summary>
+    private static void ApplyUdpDns(SniFixUdpDnsFileModel? model, SniFixUdpDnsOptions options)
+    {
+        if (model is null)
+        {
+            return;
+        }
+
+        options.TimeoutMs = model.TimeoutMs ?? options.TimeoutMs;
+        options.CacheSeconds = model.CacheSeconds ?? options.CacheSeconds;
+
+        if (model.Servers is { Count: > 0 } servers)
+        {
+            options.Servers = servers;
         }
     }
 
@@ -470,6 +512,20 @@ public sealed class YamlSettingsService : ISettingsService
     private static SniFixFileModel ToFileModel(SniFixOptions options) => new()
     {
         Enabled = options.Enabled,
+        Uu = new SniFixUuFileModel
+        {
+            TcpChunkSize = options.Uu.TcpChunkSize,
+            TcpChunkDelayMs = options.Uu.TcpChunkDelayMs,
+            UdpProbePort = options.Uu.UdpProbePort,
+            TcpPorts = options.Uu.TcpPorts.ToList(),
+            HostIps = options.Uu.HostIps.ToList(),
+        },
+        UdpDns = new SniFixUdpDnsFileModel
+        {
+            Servers = options.UdpDns.Servers.ToList(),
+            TimeoutMs = options.UdpDns.TimeoutMs,
+            CacheSeconds = options.UdpDns.CacheSeconds,
+        },
         Groups = options.Groups.ToDictionary(
             pair => pair.Key,
             pair => new SniFixGroupFileModel

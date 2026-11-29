@@ -1,6 +1,7 @@
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
+using System.Globalization;
 using System.Text;
 
 namespace AutoLoginNet.Windows;
@@ -56,6 +57,126 @@ public sealed class WindowsHostsFileService : IHostsFileService
     public string FilePath { get; }
 
     public IReadOnlyList<HostsEntry> DefaultEntries => _options.Hosts.Entries;
+
+    /// <inheritdoc />
+    public IReadOnlyList<HostsBackupInfo> ListBackups()
+    {
+        if (!Directory.Exists(_backupDirectory))
+        {
+            return Array.Empty<HostsBackupInfo>();
+        }
+
+        try
+        {
+            return new DirectoryInfo(_backupDirectory)
+                .GetFiles(BackupFilePrefix + "*.txt")
+                .OrderByDescending(file => file.Name, StringComparer.Ordinal)
+                .Select(file => new HostsBackupInfo(file.FullName, ParseBackupTime(file), file.Length))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"枚举 hosts 备份失败：{ex.Message}", "HOSTS");
+            return Array.Empty<HostsBackupInfo>();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<HostsApplyResult> RestoreFromBackupAsync(
+        string backupPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(backupPath))
+        {
+            return HostsApplyResult.Failure("未指定要还原的备份文件");
+        }
+
+        string step = "读取备份文件";
+        try
+        {
+            // 只允许还原备份目录内的备份文件：防止被传入任意路径把 hosts 覆盖成别的文件
+            string fullPath = Path.GetFullPath(backupPath);
+            string backupRoot = Path.GetFullPath(_backupDirectory);
+            bool inBackupDirectory = string.Equals(
+                Path.GetDirectoryName(fullPath),
+                backupRoot,
+                StringComparison.OrdinalIgnoreCase);
+            bool isBackupFile = Path.GetFileName(fullPath).StartsWith(BackupFilePrefix, StringComparison.OrdinalIgnoreCase)
+                && Path.GetExtension(fullPath).Equals(".txt", StringComparison.OrdinalIgnoreCase);
+            if (!inBackupDirectory || !isBackupFile)
+            {
+                return HostsApplyResult.Failure("只能从 hosts 备份目录中选择备份文件");
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                return HostsApplyResult.Failure($"备份文件不存在：{Path.GetFileName(fullPath)}");
+            }
+
+            byte[] backupBytes = await File.ReadAllBytesAsync(fullPath, cancellationToken).ConfigureAwait(false);
+
+            // 还原是覆盖操作：先把当前 hosts 备份一份，用户不满意还能再还原回来
+            step = "备份当前 hosts 文件";
+            string currentBackupPath = string.Empty;
+            if (File.Exists(FilePath))
+            {
+                byte[] currentBytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
+                currentBackupPath = Backup(currentBytes);
+            }
+
+            step = "还原 hosts 文件";
+            await WriteContentAsync(backupBytes, cancellationToken).ConfigureAwait(false);
+
+            step = "校验 hosts 文件";
+            byte[] writtenBytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
+            if (!writtenBytes.SequenceEqual(backupBytes))
+            {
+                const string corrupt = "hosts 还原后校验失败，文件可能与备份不一致，请查看日志并手动检查";
+                _log.Error($"{corrupt}（{FilePath}）", "HOSTS");
+                return HostsApplyResult.Failure(corrupt);
+            }
+
+            CleanupStrayTempFile();
+            DnsResolverCache.Flush();
+
+            string message = $"已从备份 {Path.GetFileName(fullPath)} 还原 hosts（还原前的文件已另存为备份）";
+            _log.Info(message, "HOSTS");
+
+            (HostsState state, _) = await GetBlockStateAsync(HostsBlocks.Campus, DefaultEntries, cancellationToken)
+                .ConfigureAwait(false);
+            return new HostsApplyResult(true, state, message, currentBackupPath);
+        }
+        catch (Exception ex)
+        {
+            string message = ex is UnauthorizedAccessException
+                ? $"{step}被拒绝：安全软件或系统策略拦截了对 hosts 的修改（{ex.GetType().Name}）"
+                : $"{step}失败：{ex.Message}";
+            _log.Error($"还原 hosts 失败：{message}", "HOSTS");
+            return HostsApplyResult.Failure(message);
+        }
+    }
+
+    /// <summary>从备份文件名解析备份时间；解析失败退回文件修改时间。</summary>
+    private static DateTimeOffset ParseBackupTime(FileInfo file)
+    {
+        // 文件名：hosts.backup.yyyyMMdd-HHmmss[-n].txt
+        const int stampLength = 15;
+        if (file.Name.Length >= BackupFilePrefix.Length + stampLength)
+        {
+            string stamp = file.Name.Substring(BackupFilePrefix.Length, stampLength);
+            if (DateTime.TryParseExact(
+                    stamp,
+                    "yyyyMMdd-HHmmss",
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.None,
+                    out DateTime parsed))
+            {
+                return new DateTimeOffset(parsed);
+            }
+        }
+
+        return new DateTimeOffset(file.LastWriteTime);
+    }
 
     public async Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetBlockStateAsync(
         HostsBlock block,

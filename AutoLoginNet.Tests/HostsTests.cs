@@ -551,6 +551,85 @@ public sealed class WindowsHostsFileServiceTests
     }
 
     [TestMethod]
+    public async Task ListBackups_ReturnsNewestFirst()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
+
+        string backupDir = Path.Combine(dir.Path, "Backup");
+        Directory.CreateDirectory(backupDir);
+        await File.WriteAllBytesAsync(Path.Combine(backupDir, "hosts.backup.20260101-120000.txt"), Encoding.ASCII.GetBytes("old"));
+        await File.WriteAllBytesAsync(Path.Combine(backupDir, "hosts.backup.20260102-120000.txt"), Encoding.ASCII.GetBytes("new"));
+
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, backupDir);
+
+        IReadOnlyList<HostsBackupInfo> backups = service.ListBackups();
+
+        Assert.AreEqual(2, backups.Count);
+        Assert.IsTrue(
+            backups[0].FilePath.EndsWith("hosts.backup.20260102-120000.txt", StringComparison.Ordinal),
+            "最新备份应排在最前");
+        Assert.AreEqual(new DateTime(2026, 1, 2, 12, 0, 0), backups[0].CreatedAt.DateTime, "备份时间应取自文件名");
+    }
+
+    [TestMethod]
+    public async Task RestoreFromBackup_ReplacesHostsWithBackupBytes()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        string backupDir = Path.Combine(dir.Path, "Backup");
+        Directory.CreateDirectory(backupDir);
+        await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
+
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, backupDir);
+
+        // 先注入一次，产生备份（备份内容 = 注入前的用户原文）
+        HostsApplyResult applied = await service.ApplyAsync();
+        Assert.IsTrue(applied.Success, applied.Message);
+        IReadOnlyList<HostsBackupInfo> backups = service.ListBackups();
+        Assert.AreEqual(1, backups.Count, "首次注入应产生一份备份");
+        byte[] originalBytes = await File.ReadAllBytesAsync(backups[0].FilePath);
+
+        // 再移除托管块，使 hosts 与备份内容不同
+        HostsApplyResult removed = await service.RestoreAsync();
+        Assert.IsTrue(removed.Success, removed.Message);
+
+        // 从备份还原
+        HostsApplyResult restored = await service.RestoreFromBackupAsync(backups[0].FilePath);
+
+        Assert.IsTrue(restored.Success, restored.Message);
+        CollectionAssert.AreEqual(
+            originalBytes,
+            await File.ReadAllBytesAsync(hostsPath),
+            "hosts 应恢复为备份的原始字节");
+        Assert.IsFalse(string.IsNullOrEmpty(restored.BackupPath), "还原前应自动备份当前内容");
+        Assert.IsTrue(
+            Directory.GetFiles(backupDir, "hosts.backup.*.txt").Length >= 2,
+            "应新增一份还原前备份");
+    }
+
+    [TestMethod]
+    public async Task RestoreFromBackup_RejectsPathOutsideBackupDirectory()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        await File.WriteAllTextAsync(hostsPath, "127.0.0.1 localhost\r\n");
+
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, Path.Combine(dir.Path, "Backup"));
+
+        HostsApplyResult result = await service.RestoreFromBackupAsync(hostsPath);
+
+        Assert.IsFalse(result.Success, "备份目录外的路径必须被拒绝");
+    }
+
+    [TestMethod]
     public async Task GetStatusInfo_CountsUserMaintainedMappings()
     {
         using var dir = new TempDirectory();

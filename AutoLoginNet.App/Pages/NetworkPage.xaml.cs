@@ -323,6 +323,59 @@ public sealed partial class NetworkPage : Page
         }
     }
 
+    /// <summary>从最近一次 hosts 备份还原：先确认备份信息，再交给视图模型执行。</summary>
+    private async void RestoreHosts_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string? backup = ViewModel.DescribeLatestHostsBackup();
+            if (backup is null)
+            {
+                await ShellHelper.ShowMessageAsync(
+                    XamlRoot,
+                    "没有可用的 hosts 备份",
+                    "备份只在写入托管块且内容发生变化时自动生成；如果从未开启过「校内域名解析」，就没有可还原的内容。");
+                return;
+            }
+
+            bool confirmed = await ShellHelper.ConfirmAsync(
+                XamlRoot,
+                "从备份还原 hosts",
+                $"将把 hosts 恢复为备份 {backup} 的内容。\n\n还原前会把当前 hosts 另存为备份，操作可撤销。确定继续吗？",
+                "还原");
+            if (!confirmed)
+            {
+                return;
+            }
+
+            App.MainWindow?.SetBusy(true);
+            bool success = await ViewModel.RestoreLatestHostsBackupAsync();
+
+            // 还原后托管块状态可能变化，用真实状态回写开关（OneWay 绑定不会自动同步）
+            _suppressHostsToggle = true;
+            HostsToggle.IsOn = ViewModel.HostsIsOn;
+            _suppressHostsToggle = false;
+
+            if (!success)
+            {
+                await ShellHelper.ShowMessageAsync(XamlRoot, "还原 hosts 失败", ViewModel.HostsStatus);
+            }
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"从备份还原 hosts 失败：{ex}", "hosts");
+        }
+        finally
+        {
+            App.MainWindow?.SetBusy(false);
+        }
+    }
+
+    /// <summary>状态提示里的「打开日志目录」动作：把用户直接带到日志所在位置。</summary>
+    private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
+        => ShellHelper.OpenFolder(AutoLoginNet.AppPaths.LogDirectory);
+
     /// <summary>
     /// 用记事本打开 hosts 文件，并确保记事本具有管理员权限（否则无法保存修改）。
     /// </summary>

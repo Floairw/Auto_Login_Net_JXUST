@@ -17,7 +17,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>上网网卡偏好：托盘菜单与这里共用同一份设置。</summary>
     private readonly AdapterSwitcher _adapterSwitcher;
 
-    /// <summary>系统首选网卡的统一入口：与托盘右键菜单走同一条链路。</summary>
+    /// <summary>切换上网网卡（保存偏好 + 同步系统跃点）：与托盘右键菜单走同一个服务。</summary>
+    private readonly AdapterSwitchService _switchService;
+
+    /// <summary>系统首选网卡按钮的入口；下拉框切换网卡走 <see cref="AdapterSwitchService"/>。</summary>
     private readonly AdapterPriorityLauncher _priorityLauncher;
 
     private AdapterInfo? _adapter;
@@ -37,6 +40,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _adapterSwitcher = new AdapterSwitcher(services);
+        _switchService = new AdapterSwitchService(services);
         _priorityLauncher = new AdapterPriorityLauncher(services);
 
         foreach (DnsProvider provider in services.DnsService.Providers)
@@ -189,11 +193,22 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         OnPropertyChanged(nameof(PreferredAdapterName));
     }
 
-    /// <summary>切换上网网卡：保存偏好后立刻按新网卡重读 DNS。</summary>
+    /// <summary>
+    /// 切换上网网卡：与托盘右键菜单走同一个服务——保存偏好后同步系统跃点
+    /// （指定网卡时设为系统首选、选「自动选择」时恢复跃点快照），再按新网卡重读 DNS。
+    /// </summary>
     public async Task SelectAdapterAsync(string? name)
     {
-        _adapterSwitcher.Select(name);
-        await RefreshAdapterAsync();
+        AdapterSwitchResult result = await _switchService.SwitchAsync(name);
+
+        // 成功与失败都写到「系统首选网卡」状态里，与托盘弹窗用的是同一句结论
+        AdapterPriorityStatus = result.Message;
+        OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
+
+        if (!result.Busy)
+        {
+            await RefreshAdapterAsync();
+        }
     }
 
     /// <summary>按当前偏好解析网卡并刷新「当前网卡 / 当前 DNS」。</summary>
@@ -522,6 +537,42 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
         HostsStatus = result.Message;
         await RefreshHostsAsync();
+    }
+
+    /// <summary>最近一次 hosts 备份的说明（用于确认对话框）；没有备份时返回 null。</summary>
+    public string? DescribeLatestHostsBackup()
+    {
+        IReadOnlyList<HostsBackupInfo> backups = _services.HostsFile.ListBackups();
+        return backups.Count == 0
+            ? null
+            : $"{backups[0].CreatedAt:yyyy-MM-dd HH:mm:ss}（{backups[0].SizeBytes / 1024.0:F1} KB）";
+    }
+
+    /// <summary>
+    /// 从最近一次 hosts 备份还原。
+    /// <para>
+    /// 备份只在写入托管块且内容发生变化时生成，因此「一键还原」等价于撤销最近一次注入；
+    /// 还原前服务会把当前 hosts 另存为备份，操作本身也可撤销。
+    /// </para>
+    /// </summary>
+    public async Task<bool> RestoreLatestHostsBackupAsync()
+    {
+        IReadOnlyList<HostsBackupInfo> backups = _services.HostsFile.ListBackups();
+        if (backups.Count == 0)
+        {
+            HostsStatus = "没有可用的 hosts 备份：备份只在写入托管块且内容发生变化时自动生成。";
+            return false;
+        }
+
+        HostsBackupInfo latest = backups[0];
+        HostsApplyResult result = await _services.HostsFile.RestoreFromBackupAsync(latest.FilePath);
+
+        // RefreshHostsAsync 会重写状态文本，先刷新再覆盖成带备份时间的结论
+        await RefreshHostsAsync();
+        HostsStatus = result.Success
+            ? $"{result.Message}（备份时间 {latest.CreatedAt:yyyy-MM-dd HH:mm:ss}）"
+            : $"还原失败：{result.Message}";
+        return result.Success;
     }
 
     /// <summary>Ping 指定目标。</summary>

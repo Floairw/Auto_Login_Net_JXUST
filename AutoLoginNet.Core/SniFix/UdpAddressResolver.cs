@@ -23,7 +23,14 @@ public sealed class UdpAddressResolver : IDnsAResolver
     private const int DnsPort = 53;
     private const int DnsHeaderLength = 12;
 
-    private static readonly string[] DefaultServers = { "223.5.5.5", "114.114.114.114" };
+    /// <summary>默认 DNS 服务器地址（配置未提供有效地址时使用）。</summary>
+    public static IReadOnlyList<string> DefaultServers { get; } = new[] { "223.5.5.5", "114.114.114.114" };
+
+    /// <summary>默认单台服务器查询超时（毫秒）。</summary>
+    public const int DefaultTimeoutMs = 2000;
+
+    /// <summary>默认缓存上限（秒）。</summary>
+    public const int DefaultCacheSeconds = 300;
 
     // 查询 ID 用原子自增：并发解析时两个请求拿到同一个 ID，应答会被误判为无效。
     private static int _queryId = Random.Shared.Next(1, ushort.MaxValue);
@@ -34,15 +41,24 @@ public sealed class UdpAddressResolver : IDnsAResolver
     private readonly ConcurrentDictionary<string, CacheEntry> _cache =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>实际使用的 DNS 服务器地址；内部可见以便单元测试断言构造参数。</summary>
+    internal IReadOnlyList<IPAddress> Servers => _servers;
+
+    /// <summary>单台服务器查询超时（毫秒）；内部可见以便单元测试断言构造参数。</summary>
+    internal int TimeoutMs => _timeoutMs;
+
+    /// <summary>缓存上限（秒）；内部可见以便单元测试断言构造参数。</summary>
+    internal int CacheSeconds => _cacheSeconds;
+
     /// <param name="servers">DNS 服务器地址列表；为空时使用默认的 223.5.5.5 与 114.114.114.114。</param>
     /// <param name="timeoutMs">单台服务器查询超时（毫秒）。</param>
     /// <param name="cacheSeconds">缓存最长保留秒数；与实际应答 TTL 取小值。</param>
     public UdpAddressResolver(
         IReadOnlyList<string>? servers = null,
-        int timeoutMs = 2000,
-        int cacheSeconds = 300)
+        int timeoutMs = DefaultTimeoutMs,
+        int cacheSeconds = DefaultCacheSeconds)
     {
-        _timeoutMs = timeoutMs > 0 ? timeoutMs : 2000;
+        _timeoutMs = timeoutMs > 0 ? timeoutMs : DefaultTimeoutMs;
         _cacheSeconds = Math.Max(0, cacheSeconds);
 
         var parsed = new List<IPAddress>();

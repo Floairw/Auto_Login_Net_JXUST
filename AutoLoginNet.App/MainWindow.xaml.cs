@@ -33,14 +33,8 @@ public sealed partial class MainWindow : Window
     /// <summary>托盘图标；<c>--autostart</c> 路径也会创建（登录后常驻托盘，不弹窗口）。</summary>
     private readonly TrayIcon? _tray;
 
-    /// <summary>上网网卡选择（托盘菜单与网络页共用同一份偏好）。</summary>
-    private readonly AdapterSwitcher _adapterSwitcher;
-
-    /// <summary>系统首选网卡的统一入口：托盘与网络工具页走同一条链路。</summary>
-    private readonly AdapterPriorityLauncher _adapterPriorityLauncher;
-
-    /// <summary>托盘网卡切换是否正在进行（1 表示进行中）：防止连点重复改系统跃点。</summary>
-    private int _adapterSwitchRunning;
+    /// <summary>切换上网网卡（保存偏好 + 同步系统跃点）：与网络工具页走同一个服务。</summary>
+    private readonly AdapterSwitchService _adapterSwitchService;
 
     /// <summary>
     /// 把托盘图标设为任务栏常驻的重试间隔。系统是懒创建 NotifyIconSettings 条目的
@@ -89,8 +83,7 @@ public sealed partial class MainWindow : Window
         Nav.SelectedItem = Nav.MenuItems[0];
         Navigate("dashboard");
 
-        _adapterSwitcher = new AdapterSwitcher(App.Services);
-        _adapterPriorityLauncher = new AdapterPriorityLauncher(App.Services);
+        _adapterSwitchService = new AdapterSwitchService(App.Services);
 
         // 托盘：左键/双击还原窗口，右键菜单可还原、切换上网网卡或退出
         _tray = enableTray
@@ -568,7 +561,7 @@ public sealed partial class MainWindow : Window
     {
         var items = new List<TrayAdapterItem>();
 
-        foreach (AdapterInfo adapter in _adapterSwitcher.ListAdapters())
+        foreach (AdapterInfo adapter in _adapterSwitchService.ListAdapters())
         {
             string label = adapter.Display;
             if (label.Length > 48)
@@ -579,59 +572,45 @@ public sealed partial class MainWindow : Window
             items.Add(new TrayAdapterItem(adapter.Name, label));
         }
 
-        return new TrayAdapterMenu(items, _adapterSwitcher.PreferredName);
+        return new TrayAdapterMenu(items, _adapterSwitchService.PreferredName);
     }
 
     /// <summary>
     /// 托盘菜单切换上网网卡。
     /// <para>
-    /// 与网络工具页的「设为系统首选网卡」完全一致：先保存偏好，再真正修改系统跃点；
-    /// 应用以管理员身份运行，操作直接生效（不再弹 UAC）。
+    /// 与网络工具页的「上网网卡」下拉框走同一个 <see cref="AdapterSwitchService"/>：
+    /// 保存偏好、按目标同步系统跃点、把结论收敛成一句给用户看的话，两处不再各写一套。
     /// </para>
     /// <para>
-    /// 「自动选择」等价于「恢复系统自动跃点」：有快照就恢复，没有快照就只保存偏好。
-    /// 失败或取消必须给出可见反馈——否则用户会以为已经切过去了，而认证其实仍走旧网卡。
+    /// 失败必须给出可见反馈——否则用户会以为已经切过去了，而认证其实仍走旧网卡；
+    /// 窗口正藏在托盘里时先还原，否则对话框根本看不见。
+    /// 上一次切换还没完成时不弹失败提示，只记日志。
     /// </para>
     /// </summary>
     private async void OnTrayAdapterSelected(string? name)
     {
-        if (Interlocked.Exchange(ref _adapterSwitchRunning, 1) == 1)
-        {
-            return;
-        }
-
         try
         {
-            // 先落偏好：即使系统跃点没改成功，认证解析也按用户刚点的网卡走
-            _adapterSwitcher.Select(name);
+            AdapterSwitchResult result = await _adapterSwitchService.SwitchAsync(name);
 
-            AdapterPriorityRunResult? result = null;
-            if (!string.IsNullOrWhiteSpace(name))
+            if (result.Busy)
             {
-                result = await _adapterPriorityLauncher.ApplyAsync(name, name);
-            }
-            else if (_adapterPriorityLauncher.HasSnapshot)
-            {
-                result = await _adapterPriorityLauncher.RestoreAsync();
+                Log("托盘切换上网网卡：上一次切换尚未完成，已忽略本次选择");
+                return;
             }
 
-            Log(result is null
-                ? "托盘切换上网网卡：已设为自动选择（没有可恢复的跃点记录）"
-                : $"托盘切换上网网卡：{result.Message}");
+            Log($"托盘切换上网网卡：{result.Message}");
 
-            if (result is { Success: false })
+            if (!result.Success)
             {
                 await ShowTrayAdapterMessageAsync("切换上网网卡失败", result.Message);
             }
         }
         catch (Exception ex)
         {
+            // 服务已把所有失败收敛成结果，这里只兜底 async void 链路上意外漏出的异常
             Log($"托盘切换上网网卡异常：{ex}");
             await ShowTrayAdapterMessageAsync("切换上网网卡失败", ex.Message);
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _adapterSwitchRunning, 0);
         }
     }
 

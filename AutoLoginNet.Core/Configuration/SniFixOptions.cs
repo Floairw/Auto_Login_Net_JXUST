@@ -11,6 +11,12 @@ public sealed class SniFixOptions
     /// <summary>按分组稳定键名（uu-remote / uu-accelerator / tencent-httpdns）保存的分组配置。</summary>
     public Dictionary<string, SniFixGroupOptions> Groups { get; set; } = CreateDefaultGroups();
 
+    /// <summary>UU 协议伪装参数（TCP 首包拆分与 UDP 节点探测）。</summary>
+    public SniFixUuOptions Uu { get; set; } = new();
+
+    /// <summary>UDP DNS 解析参数（代理给接管的域名解析上游地址）。</summary>
+    public SniFixUdpDnsOptions UdpDns { get; set; } = new();
+
     /// <summary>取某个分组的配置；配置里没有该分组时返回 null。</summary>
     public SniFixGroupOptions? Find(SniFixGroup group)
     {
@@ -134,6 +140,12 @@ public sealed class SniFixOptions
     internal void Normalize()
     {
         Groups ??= CreateDefaultGroups();
+        Uu ??= new SniFixUuOptions();
+        UdpDns ??= new SniFixUdpDnsOptions();
+
+        // 伪装参数与 UDP DNS 参数就地收敛，不参与分组域名表的合并
+        Uu.Normalize();
+        UdpDns.Normalize();
 
         var normalized = new Dictionary<string, SniFixGroupOptions>(StringComparer.OrdinalIgnoreCase);
         foreach ((string key, SniFixGroupOptions defaultGroup) in CreateDefaultGroups())
@@ -217,4 +229,124 @@ public sealed class SniFixGroupOptions
 
     /// <summary>该分组要接管的域名。</summary>
     public List<SniFixDomain> Domains { get; set; } = new();
+}
+
+/// <summary>UU 协议伪装的调优参数（sni-fix.yaml 的 uu 节点）。</summary>
+public sealed class SniFixUuOptions
+{
+    /// <summary>与协议伪装层共用的默认值，避免配置缺省和运行时缺省各写一份而走偏。</summary>
+    private static readonly UuDisguiseOptions Defaults = new();
+
+    /// <summary>拆分的最大粒度：超过一个以太网 MSS 就没有拆分意义。</summary>
+    private const int MaxTcpChunkSize = 1460;
+
+    /// <summary>分段等待上限：再长会明显拖慢首包发送。</summary>
+    private const int MaxTcpChunkDelayMs = 1000;
+
+    /// <summary>端口列表条数上限，避免配置写错生成超长的 WinDivert 过滤器。</summary>
+    private const int MaxTcpPortCount = 32;
+
+    /// <summary>服务器 IP 列表条数上限。</summary>
+    private const int MaxHostIpCount = 64;
+
+    /// <summary>TCP 首包拆分粒度（字节）。实测 10 字节能绕过内容匹配，100 字节不能。</summary>
+    public int TcpChunkSize { get; set; } = Defaults.TcpChunkSize;
+
+    /// <summary>每个 TCP 分段之间的等待（毫秒）。设为 0 会让系统把几段合并成一个 TCP 段，失去拆分意义。</summary>
+    public int TcpChunkDelayMs { get; set; } = Defaults.TcpChunkDelayMs;
+
+    /// <summary>UU 节点探测使用的 UDP 目标端口。</summary>
+    public int UdpProbePort { get; set; } = Defaults.UdpProbePort;
+
+    /// <summary>需要拆分的 TCP 目标端口（UU 私有协议）。</summary>
+    public List<int> TcpPorts { get; set; } = Defaults.TcpPorts.ToList();
+
+    /// <summary>这些 IP 的 443 端口跑的是 UU 私有协议而不是 TLS，同样需要拆分。</summary>
+    public List<string> HostIps { get; set; } = Defaults.HostIps.ToList();
+
+    /// <summary>转换为协议伪装层使用的运行时参数。</summary>
+    public UuDisguiseOptions ToDisguiseOptions() => new()
+    {
+        TcpChunkSize = TcpChunkSize,
+        TcpChunkDelayMs = TcpChunkDelayMs,
+        UdpProbePort = UdpProbePort,
+        TcpPorts = TcpPorts.ToArray(),
+        HostIps = HostIps.ToArray(),
+    };
+
+    /// <summary>收敛越界值：分片 1..1460 字节、延迟 0..1000 毫秒、端口 1..65535，列表去空、去重并限制条数。</summary>
+    internal void Normalize()
+    {
+        TcpChunkSize = Math.Clamp(TcpChunkSize, 1, MaxTcpChunkSize);
+        TcpChunkDelayMs = Math.Clamp(TcpChunkDelayMs, 0, MaxTcpChunkDelayMs);
+        UdpProbePort = Math.Clamp(UdpProbePort, 1, 65535);
+
+        TcpPorts = (TcpPorts ?? new List<int>())
+            .Where(port => port is >= 1 and <= 65535)
+            .Distinct()
+            .Take(MaxTcpPortCount)
+            .ToList();
+
+        // 一个端口都不剩时过滤器会变成非法表达式，回落到内置端口
+        if (TcpPorts.Count == 0)
+        {
+            TcpPorts = Defaults.TcpPorts.ToList();
+        }
+
+        HostIps = (HostIps ?? new List<string>())
+            .Where(ip => !string.IsNullOrWhiteSpace(ip))
+            .Select(ip => ip.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxHostIpCount)
+            .ToList();
+
+        if (HostIps.Count == 0)
+        {
+            HostIps = Defaults.HostIps.ToList();
+        }
+    }
+}
+
+/// <summary>UDP DNS 解析参数（sni-fix.yaml 的 udpDns 节点）。</summary>
+public sealed class SniFixUdpDnsOptions
+{
+    /// <summary>单台服务器超时下限：再短基本等不到跨网 DNS 应答。</summary>
+    private const int MinTimeoutMs = 100;
+
+    /// <summary>单台服务器超时上限：避免配置写错时单次解析长时间卡住。</summary>
+    private const int MaxTimeoutMs = 10000;
+
+    /// <summary>缓存时长上限。</summary>
+    private const int MaxCacheSeconds = 3600;
+
+    /// <summary>服务器条数上限：按顺序依次查询，条数越多解析总耗时随超时线性增长。</summary>
+    private const int MaxServerCount = 16;
+
+    /// <summary>DNS 服务器地址列表；为空时回落到内置的 223.5.5.5 与 114.114.114.114。</summary>
+    public List<string> Servers { get; set; } = UdpAddressResolver.DefaultServers.ToList();
+
+    /// <summary>单台服务器查询超时（毫秒）。</summary>
+    public int TimeoutMs { get; set; } = UdpAddressResolver.DefaultTimeoutMs;
+
+    /// <summary>缓存最长保留秒数；与实际应答 TTL 取小值。</summary>
+    public int CacheSeconds { get; set; } = UdpAddressResolver.DefaultCacheSeconds;
+
+    /// <summary>收敛越界值：超时 100..10000 毫秒、缓存 0..3600 秒，服务器列表去空、去重并限制条数。</summary>
+    internal void Normalize()
+    {
+        TimeoutMs = Math.Clamp(TimeoutMs, MinTimeoutMs, MaxTimeoutMs);
+        CacheSeconds = Math.Clamp(CacheSeconds, 0, MaxCacheSeconds);
+
+        Servers = (Servers ?? new List<string>())
+            .Where(server => !string.IsNullOrWhiteSpace(server))
+            .Select(server => server.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxServerCount)
+            .ToList();
+
+        if (Servers.Count == 0)
+        {
+            Servers = UdpAddressResolver.DefaultServers.ToList();
+        }
+    }
 }

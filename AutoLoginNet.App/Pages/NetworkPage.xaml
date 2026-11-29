@@ -215,7 +215,11 @@
                         IsOpen="True"
                         IsClosable="False"
                         Severity="Informational"
-                        Message="{x:Bind ViewModel.DnsStatus, Mode=OneWay}" />
+                        Message="{x:Bind ViewModel.DnsStatus, Mode=OneWay}">
+                        <InfoBar.ActionButton>
+                            <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
 
                     <TextBlock
                         Text="程序以管理员身份运行，应用 DNS 直接生效，不会再弹 UAC。"
@@ -292,11 +296,16 @@
                         IsOpen="True"
                         IsClosable="False"
                         Severity="Informational"
-                        Message="{x:Bind ViewModel.HostsStatus, Mode=OneWay}" />
+                        Message="{x:Bind ViewModel.HostsStatus, Mode=OneWay}">
+                        <InfoBar.ActionButton>
+                            <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
 
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button Content="刷新状态" Click="RefreshHosts_Click" />
                         <Button Content="修改 hosts 文件" Click="EditHosts_Click" />
+                        <Button Content="从最近备份还原" Click="RestoreHosts_Click" />
                     </StackPanel>
 
                     <TextBlock
@@ -407,7 +416,11 @@
                         IsOpen="True"
                         IsClosable="False"
                         Severity="Informational"
-                        Message="{x:Bind ViewModel.SniFixStatus, Mode=OneWay}" />
+                        Message="{x:Bind ViewModel.SniFixStatus, Mode=OneWay}">
+                        <InfoBar.ActionButton>
+                            <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
 
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button Content="刷新状态" Click="RefreshSniFix_Click" />

@@ -65,13 +65,19 @@ public sealed class SniFragmentProxy : IAsyncDisposable
     /// <param name="log">日志服务。</param>
     /// <param name="listenAddress">监听地址，默认 127.0.0.2（整个 127.0.0.0/8 都是回环网段）。</param>
     /// <param name="listenPort">监听端口，传 0 表示由系统分配，实际端口见 <see cref="BoundPort"/>。</param>
-    /// <param name="resolver">A 记录解析器；为空时使用 <see cref="UdpAddressResolver"/>。</param>
+    /// <param name="resolver">A 记录解析器；为空时按后面的 DNS 参数构造 <see cref="UdpAddressResolver"/>。</param>
+    /// <param name="dnsServers">UDP DNS 服务器地址；为空时使用内置的 223.5.5.5 与 114.114.114.114。仅在 <paramref name="resolver"/> 为空时生效。</param>
+    /// <param name="dnsTimeoutMs">单台 DNS 服务器查询超时（毫秒）。仅在 <paramref name="resolver"/> 为空时生效。</param>
+    /// <param name="dnsCacheSeconds">DNS 缓存上限（秒）。仅在 <paramref name="resolver"/> 为空时生效。</param>
     public SniFragmentProxy(
         IReadOnlyList<SniFixDomain> targets,
         ILogService log,
         string listenAddress = SniFixTargets.ListenAddress,
         int listenPort = SniFixTargets.ListenPort,
-        IDnsAResolver? resolver = null)
+        IDnsAResolver? resolver = null,
+        IReadOnlyList<string>? dnsServers = null,
+        int dnsTimeoutMs = UdpAddressResolver.DefaultTimeoutMs,
+        int dnsCacheSeconds = UdpAddressResolver.DefaultCacheSeconds)
     {
         ArgumentNullException.ThrowIfNull(targets);
         ArgumentNullException.ThrowIfNull(log);
@@ -88,7 +94,7 @@ public sealed class SniFragmentProxy : IAsyncDisposable
         _log = log;
         _listenAddress = listenAddress;
         _listenPort = listenPort;
-        _resolver = resolver ?? new UdpAddressResolver();
+        _resolver = resolver ?? new UdpAddressResolver(dnsServers, dnsTimeoutMs, dnsCacheSeconds);
 
         foreach (SniFixDomain domain in _targets.Values)
         {
@@ -115,6 +121,9 @@ public sealed class SniFragmentProxy : IAsyncDisposable
 
     /// <summary>失败关闭的连接数（非 TLS、无 SNI、域名未登记、上游失败等）。</summary>
     public long FailedConnections => Interlocked.Read(ref _failedConnections);
+
+    /// <summary>实际使用的 A 记录解析器；内部可见以便单元测试断言构造参数已生效。</summary>
+    internal IDnsAResolver Resolver => _resolver;
 
     /// <summary>
     /// 开始监听。重复调用是安全的：已在运行时直接返回。

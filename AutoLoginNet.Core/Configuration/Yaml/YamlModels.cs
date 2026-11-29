@@ -58,7 +58,35 @@ internal sealed class SniFixFileModel
 {
     public bool? Enabled { get; set; }
 
+    public SniFixUuFileModel? Uu { get; set; }
+
+    public SniFixUdpDnsFileModel? UdpDns { get; set; }
+
     public Dictionary<string, SniFixGroupFileModel> Groups { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>sni-fix.yaml 中 UU 协议伪装的调优参数（旧配置没有该节点时为 null）。</summary>
+internal sealed class SniFixUuFileModel
+{
+    public int? TcpChunkSize { get; set; }
+
+    public int? TcpChunkDelayMs { get; set; }
+
+    public int? UdpProbePort { get; set; }
+
+    public List<int>? TcpPorts { get; set; }
+
+    public List<string>? HostIps { get; set; }
+}
+
+/// <summary>sni-fix.yaml 中 UDP DNS 解析参数（旧配置没有该节点时为 null）。</summary>
+internal sealed class SniFixUdpDnsFileModel
+{
+    public List<string>? Servers { get; set; }
+
+    public int? TimeoutMs { get; set; }
+
+    public int? CacheSeconds { get; set; }
 }
 
 /// <summary>sni-fix.yaml 中一个分组的配置。</summary>

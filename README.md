@@ -4,7 +4,7 @@
 
 > **第三方非官方软件**：与学校及学校网络中心、信息中心无隶属或授权关系。完整条款见仓库根目录 [免责声明.txt](免责声明.txt)（安装向导的许可协议页即此全文）。
 
-> **下载、安装、构建与部署**见 [部署与构建文档](docs/DEPLOYMENT.md)；版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+> **下载、安装、构建与部署**见 [部署与构建文档](docs/DEPLOYMENT.md)；**六个 YAML 配置文件的字段与示例**见 [配置说明](docs/CONFIGURATION.md)；版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
@@ -21,8 +21,8 @@
 | **DNS 优选** | 用**真实 DNS 查询**测量各公共 DNS 的解析延迟（而非 ICMP Ping），逐项显示首选/备选延迟并给出推荐组合；探测包**绑定「上网网卡」选中的那张卡的 IP 发出**，DNS 也只写这张卡——测的和改的都是同一张指定网卡 |
 | **上网网卡选择** | 默认「自动选择（按默认路由）」，也可在网络工具页或托盘右键菜单里手动指定（按网卡名持久化）。指定后**只认这张卡**：它不存在或未连接时直接提示不可用，不会偷偷改用路由表选出的另一张 |
 | **系统首选网卡** | 把选中的上网网卡真正改成系统首选：同时调 **IPv4 接口跃点**（首选 10、其余 9000）和 **IPv4 默认路由跃点**（首选 0、其余 9000）——只改接口跃点不够，默认路由自带跃点时 Windows 仍按路由选路；改前把原值存成快照，随时可「恢复系统自动跃点」；默认路由改动只到下次重启；改完自动清系统目标缓存 |
-| **校内域名解析** | 「网络工具 → 修改 hosts 文件」把 JXUST 校内站点映射写入 hosts（内置 16 条），解决「改用公共 DNS 后教务、办事大厅、校园卡等访问不了」；只维护带标记的区块，不动手写条目，写入前自动备份 |
-| **游戏平台 SNI 修复** | 针对校园网对 UU 远程 / UU 加速器 / 腾讯 HTTPDNS 的封锁：hosts 接管 + 本机 TLS 分片代理解决 SNI 阻断，WinDivert 协议伪装解决 UU 私有协议与 UDP 节点探测；界面上的「UU」开关合并控制 UU 两组，腾讯 HTTPDNS 独立开关 |
+| **校内域名解析** | 「网络工具 → 修改 hosts 文件」把 JXUST 校内站点映射写入 hosts（内置 16 条），解决「改用公共 DNS 后教务、办事大厅、校园卡等访问不了」；只维护带标记的区块，不动手写条目，写入前自动备份；hosts 卡片提供「从最近备份还原」，还原前会把当前内容另存为备份 |
+| **游戏平台 SNI 修复** | 针对校园网对 UU 远程 / UU 加速器 / 腾讯 HTTPDNS 的封锁：hosts 接管 + 本机 TLS 分片代理解决 SNI 阻断，WinDivert 协议伪装解决 UU 私有协议与 UDP 节点探测；界面上的「UU」开关合并控制 UU 两组，腾讯 HTTPDNS 独立开关；协议伪装与 UDP 解析参数可在 `sni-fix.yaml` 调整（默认值即实测有效值） |
 | **连通性诊断** | Ping 失败自动回退 TCP 443，避免对端丢弃 ICMP 时误判为断网 |
 | **运行日志** | 实时查看、按级别/关键字过滤；密码等敏感字段写入前已脱敏；增量渲染，长日志不卡顿；可在设置页开启「开发者日志」记录详细诊断信息 |
 | **最小化到托盘** | 点「最小化」时窗口收进系统托盘而不是任务栏；可在设置里让「关闭主窗口」也收进托盘；左键/双击图标还原，右键菜单提供「显示主窗口」/「上网网卡」（选中网卡会真正改系统跃点，直接生效）/「退出程序」 |
@@ -71,136 +71,10 @@ DNS 优选、上网网卡、系统首选网卡、校内域名解析、游戏平�
 | `app.yaml` | 日志滚动与启动/重试策略 |
 | `dns.yaml` | DNS 优选的提供商列表 |
 | `hosts.yaml` | 校内域名解析（hosts 注入）映射 |
-| `sni-fix.yaml` | 游戏平台 SNI 修复的总开关与各分组域名表 |
+| `sni-fix.yaml` | 游戏平台 SNI 修复的总开关、分组域名表与协议伪装参数 |
 | `tools.yaml` | 工具页外链与诊断目标 |
 
-缩进统一两个空格，字段名 camelCase，域名与 IP 一律写成字符串。下面各文件的示例取自内置默认值（`hosts.yaml` 为节选；`sni-fix.yaml` 的分组开关默认全部关闭，示例展示的是开启后的样子）。
-
-### auth.yaml —— 认证服务器与网络探测
-
-`@yaml
-auth:
-  host: 10.17.8.18
-  port: 801
-  loginPath: /eportal/portal/login
-  loginCallback: dr1003
-  jsVersion: 4.1.3
-  httpTimeoutSeconds: 3
-
-probes:
-  campusProbeUrl: http://10.17.8.18/
-  campusProbeTimeoutMs: 3000
-  externalProbeHost: baidu.com
-  externalProbeTimeoutMs: 1500
-  externalFallbackTcpPort: 443
-`@
-
-### app.yaml —— 日志与启动策略
-
-`@yaml
-logging:
-  maxFileSizeMb: 5
-  retainedFileCount: 5
-  inMemoryCapacity: 1000
-  developerLog: false
-
-startup:
-  networkReadyMaxRetries: 12
-  networkReadyRetryDelayMs: 1000
-  healthCheckIntervalMinutes: 5
-  loginRetryCount: 2
-  loginRetryDelaySeconds: 3
-`@
-
-### dns.yaml —— DNS 优选的提供商列表
-
-`providers` 是 DNS 优选页参与测速与推荐的候选，可自行增删（`primary` 必填，`backup` 可留空）：
-
-`@yaml
-providers:
-  - name: 114 DNS
-    primary: "114.114.114.114"
-    backup: "114.114.115.115"
-  - name: 阿里 DNS
-    primary: "223.5.5.5"
-    backup: "223.6.6.6"
-  - name: 腾讯 DNSPod
-    primary: "119.29.29.29"
-    backup: "119.28.28.28"
-  - name: Google DNS
-    primary: "8.8.8.8"
-    backup: "8.8.4.4"
-  - name: Cloudflare
-    primary: "1.1.1.1"
-    backup: "1.0.0.1"
-`@
-
-### hosts.yaml —— 校内域名解析（hosts 注入）
-
-`enabled` 控制「修改 hosts 文件」功能是否可用；`entries` 是要注入的校内映射（内置 16 条，下面节选 3 条）：
-
-`@yaml
-enabled: true
-entries:
-  - ipAddress: "219.229.232.50"
-    hostName: jxust.edu.cn
-    comment: 官网
-  - ipAddress: "2001:250:6c0b:6010::10:50"
-    hostName: jxust.edu.cn
-    comment: ""
-  - ipAddress: "10.16.17.37"
-    hostName: jw.jxust.edu.cn
-    comment: 教务系统
-`@
-
-### sni-fix.yaml —— 游戏平台 SNI 修复
-
-`enabled` 是功能总开关（关闭时界面整块隐藏）；`groups` 下的键名固定为 `uu-remote` / `uu-accelerator` / `tencent-httpdns`，分组开关默认全部关闭，需要时把对应分组的 `enabled` 改为 `true`。`domains` 里 `host` 是要接管的域名，`fallbackIp` 是它的兜底地址：
-
-`@yaml
-enabled: true
-groups:
-  uu-remote:
-    enabled: true
-    domains:
-      - host: api.nrd.nie.163.com
-        fallbackIp: "112.13.123.98"
-      - host: uu.163.com
-        fallbackIp: "117.40.89.82"
-  uu-accelerator:
-    enabled: false
-    domains:
-      - host: win.uu.163.com
-        fallbackIp: "106.225.239.30"
-  tencent-httpdns:
-    enabled: false
-    domains:
-      - host: dns.qq.com
-        fallbackIp: "119.29.29.229"
-`@
-
-### tools.yaml —— 工具页外链与诊断目标
-
-`@yaml
-campusSpeedTestUrl: http://speedtest.jxust.edu.cn
-internetSpeedTestUrl: http://wangsuceshi.bmcx.com
-pingTargets:
-  - 10.17.8.18
-  - baidu.com
-  - 223.5.5.5
-  - www.jxust.edu.cn
-`@
-
-### 旧版配置的自动迁移
-
-- 旧版数据目录 `%AppData%\AutologinForDrcom` 下的文件会先整体复制到安装目录的三个子目录（配置类进 `Appdata`、`autologin.log*` 进 `Log`、`hosts.backup.*.txt` / `adapter-priority.json` / `*.bak` 进 `Backup`；目标已存在则跳过；复制成功后删除旧文件，旧目录清空后自动删除）。
-- 已经运行过「数据已放到安装目录、但备份类文件仍在 Appdata」版本的用户：首次启动时会把 `Appdata` 里这些备份文件自动搬到 `Backup`（搬移后 `Appdata` 中的副本删除），无需手工处理。
-- 首次启动时数据目录里没有任何 YAML、且存在旧 `appsettings.json`：读取旧 JSON 拆成 6 个 YAML，6 个文件都写成功后把旧文件改名为 `appsettings.json.bak`（保留可回滚，程序不再读取）。写入失败则不改名，避免旧配置被藏起来。
-- 旧 `appsettings.json` 里的 `tools.enableHostsFeature`、`tools.enableSniFixFeature`、`tools.hostsEntries` 分别落到 `hosts.yaml` 的 `enabled` / `entries` 与 `sni-fix.yaml` 的 `enabled`；旧 `ui-settings.json` 的 `sniFix` 分组开关在 `sni-fix.yaml` 不存在时迁入该文件。
-- 六个 YAML 全部生成后才把旧 JSON 改名为 `.bak`；若上次迁移只写出了一部分文件（旧 JSON 还在、又没有 `.bak`），下次启动会重新迁移，避免旧配置被静默忽略。
-- 已经有完整 YAML 时不再读取旧 JSON。全新安装（既没有旧配置也没有旧界面设置）不生成文件，等用户在设置页保存时再落盘。
-
-**容错**：单个 YAML 缺失或格式错误时，只有该文件对应的配置项回退内置默认值，其余文件照常读取，并写一条「配置」分类的警告日志；数值越界会被收敛到安全范围；六个文件整体读取异常时才回退全默认配置。配置损坏不会导致程序无法启动。
+每个文件的字段含义、完整示例、容错规则与旧版配置自动迁移说明见 **[配置说明](docs/CONFIGURATION.md)**。
 
 ---
 
@@ -271,7 +145,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ UiSupport/          # 值转换器
 └─ WinDivert/          # WinDivert.dll / WinDivert64.sys（协议伪装层依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，340 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，374 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMENT.md）
 

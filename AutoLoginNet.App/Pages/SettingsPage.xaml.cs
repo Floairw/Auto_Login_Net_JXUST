@@ -7,6 +7,10 @@ namespace AutoLoginNet.App.Pages;
 /// <summary>设置页：外观、认证服务器与数据位置。（开机自启已移至首页）</summary>
 public sealed partial class SettingsPage : Page
 {
+    /// <summary>状态提示里的「打开日志目录」动作：把用户直接带到日志所在位置。</summary>
+    private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
+        => AutoLoginNet.App.Infrastructure.ShellHelper.OpenFolder(AutoLoginNet.AppPaths.LogDirectory);
+
     private bool _initializing = true;
 
     public SettingsPage()

@@ -390,6 +390,54 @@ public sealed class SniFixTests
         }
     }
 
+    [TestMethod]
+    public void UdpAddressResolver_ConfiguredValues_AreApplied()
+    {
+        var resolver = new UdpAddressResolver(
+            new[] { " 9.9.9.9 ", "9.9.9.9", "不是IP", "8.8.8.8" },
+            timeoutMs: 1500,
+            cacheSeconds: 0);
+
+        CollectionAssert.AreEqual(
+            new[] { IPAddress.Parse("9.9.9.9"), IPAddress.Parse("8.8.8.8") },
+            resolver.Servers.ToArray());
+        Assert.AreEqual(1500, resolver.TimeoutMs);
+        Assert.AreEqual(0, resolver.CacheSeconds);
+    }
+
+    [TestMethod]
+    public void Proxy_CustomDnsSettings_ArePassedToResolver()
+    {
+        var log = new RecordingLogService();
+        var proxy = new SniFragmentProxy(
+            Array.Empty<SniFixDomain>(),
+            log,
+            dnsServers: new[] { "1.1.1.1" },
+            dnsTimeoutMs: 1234,
+            dnsCacheSeconds: 60);
+
+        var resolver = (UdpAddressResolver)proxy.Resolver;
+
+        CollectionAssert.AreEqual(new[] { IPAddress.Parse("1.1.1.1") }, resolver.Servers.ToArray());
+        Assert.AreEqual(1234, resolver.TimeoutMs);
+        Assert.AreEqual(60, resolver.CacheSeconds);
+    }
+
+    [TestMethod]
+    public void Proxy_DefaultCtor_KeepsLegacyResolverDefaults()
+    {
+        var log = new RecordingLogService();
+        var proxy = new SniFragmentProxy(Array.Empty<SniFixDomain>(), log);
+
+        var resolver = (UdpAddressResolver)proxy.Resolver;
+
+        CollectionAssert.AreEqual(
+            new[] { IPAddress.Parse("223.5.5.5"), IPAddress.Parse("114.114.114.114") },
+            resolver.Servers.ToArray());
+        Assert.AreEqual(2000, resolver.TimeoutMs, "默认构造行为不应随配置化改变");
+        Assert.AreEqual(300, resolver.CacheSeconds);
+    }
+
     /// <summary>用一段载荷合成一条 handshake record。</summary>
     private static byte[] BuildRecordFromPayload(byte[] payload)
     {

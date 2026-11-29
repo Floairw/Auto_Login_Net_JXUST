@@ -275,7 +275,11 @@
                             IsClosable="False"
                             Severity="Informational"
                             Title="{x:Bind ViewModel.StatusTitle, Mode=OneWay}"
-                            Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" />
+                            Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}">
+                            <InfoBar.ActionButton>
+                                <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                            </InfoBar.ActionButton>
+                        </InfoBar>
 
                         <Expander
                             Header="认证服务器原始响应"
