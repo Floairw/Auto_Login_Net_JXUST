@@ -607,6 +607,7 @@ public sealed class DashboardViewModel : ObservableObject
             StatusTitle = result.Title;
             StatusMessage = result.Status == LoginStatus.AlreadyOnline
                 ? "该账号已经在线上，无需重复登录。"
+                  + Environment.NewLine + "当前 IP 未被注销，服务器没有校验这组密码，因此本次未保存登录凭据；如需保存，请先点「注销（断开认证）」再重新登录。"
                 : $"认证成功，耗时 {result.Elapsed.TotalMilliseconds:F0} ms。";
             _connectivity.MarkOnline();
 
