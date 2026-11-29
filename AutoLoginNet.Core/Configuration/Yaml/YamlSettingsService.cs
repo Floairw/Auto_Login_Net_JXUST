@@ -17,8 +17,35 @@ public interface ISettingsService
     /// <summary>读取配置；文件缺失或损坏时返回默认配置。</summary>
     AppOptions Load();
 
-    /// <summary>写回配置（六个文件一起写）。</summary>
-    void Save(AppOptions options);
+    /// <summary>写回配置（六个文件一起写）；返回写入结果，单个文件失败不影响其他文件。</summary>
+    SettingsSaveResult Save(AppOptions options);
+}
+
+/// <summary>配置保存结果。部分文件写入失败时，其余已写入的文件仍然保留。</summary>
+public sealed class SettingsSaveResult
+{
+    private SettingsSaveResult(bool succeeded, IReadOnlyList<string> failedFileNames, string? errorMessage)
+    {
+        Succeeded = succeeded;
+        FailedFileNames = failedFileNames;
+        ErrorMessage = errorMessage;
+    }
+
+    /// <summary>全部文件都写入成功。</summary>
+    public static SettingsSaveResult Success { get; } = new(true, Array.Empty<string>(), null);
+
+    /// <summary>是否全部写入成功。</summary>
+    public bool Succeeded { get; }
+
+    /// <summary>写入失败的文件名（不含目录）；全部成功时为空。</summary>
+    public IReadOnlyList<string> FailedFileNames { get; }
+
+    /// <summary>失败时给界面展示的中文说明；成功时为 null。</summary>
+    public string? ErrorMessage { get; }
+
+    /// <summary>构造一个失败结果。</summary>
+    public static SettingsSaveResult Fail(IReadOnlyList<string> failedFileNames, string errorMessage)
+        => new(false, failedFileNames, errorMessage);
 }
 
 /// <summary>
@@ -28,7 +55,7 @@ public interface ISettingsService
 /// 校内域名解析、游戏平台 SNI 修复与工具外链，修改其中一项不会影响其余文件。
 /// </para>
 /// <para>
-/// 首次启动时如果只找到旧版的 appsettings.json，会把它的内容拆成六个 YAML，
+/// 首次启动时如果只找到旧版的 appsettings.json，会用它补齐缺失的 YAML 文件，
 /// 然后把旧文件改名为 appsettings.json.bak，之后不再读写 JSON 配置。
 /// </para>
 /// </summary>
@@ -123,7 +150,7 @@ public sealed class YamlSettingsService : ISettingsService
         }
     }
 
-    public void Save(AppOptions options)
+    public SettingsSaveResult Save(AppOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -131,27 +158,31 @@ public sealed class YamlSettingsService : ISettingsService
         {
             options.Normalize();
             Directory.CreateDirectory(DirectoryPath);
-
-            WriteAtomic(AuthConfigPath, Serializer.Serialize(
-                new AuthFileModel { Auth = options.Auth, Probes = options.Probes }));
-            WriteAtomic(AppConfigPath, Serializer.Serialize(
-                new AppFileModel { Logging = options.Logging, Startup = options.Startup }));
-            WriteAtomic(DnsConfigPath, Serializer.Serialize(ToFileModel(options.Dns)));
-            WriteAtomic(HostsConfigPath, Serializer.Serialize(ToFileModel(options.Hosts)));
-            WriteAtomic(SniFixConfigPath, Serializer.Serialize(ToFileModel(options.SniFix)));
-            WriteAtomic(ToolsConfigPath, Serializer.Serialize(ToFileModel(options.Tools)));
-
-            _log.Info($"配置已保存到 {DirectoryPath}", "配置");
         }
         catch (Exception ex)
         {
-            _log.Error($"保存配置失败：{ex.Message}", "配置");
+            string message = $"保存配置失败：{ex.Message}";
+            _log.Error(message, "配置");
+            return SettingsSaveResult.Fail(Array.Empty<string>(), message);
         }
+
+        var failedFiles = new List<string>();
+        WriteFiles(options, FilePaths, failedFiles);
+
+        if (failedFiles.Count == 0)
+        {
+            _log.Info($"配置已保存到 {DirectoryPath}", "配置");
+            return SettingsSaveResult.Success;
+        }
+
+        string error = $"以下配置文件写入失败：{string.Join("、", failedFiles)}";
+        _log.Error($"保存配置失败：{error}", "配置");
+        return SettingsSaveResult.Fail(failedFiles, error);
     }
 
     /// <summary>
-    /// 老版本升级：读旧 appsettings.json 与 ui-settings.json，拆成六个 YAML，
-    /// 成功后把旧配置改名为 appsettings.json.bak（保留可回滚，但不再读取）。
+    /// 老版本升级：读旧 appsettings.json 与 ui-settings.json，补齐缺失的 YAML 文件
+    /// （已存在的文件不覆盖），六个文件齐了才把旧配置改名为 appsettings.json.bak（保留可回滚，但不再读取）。
     /// </summary>
     private AppOptions MigrateFromLegacy()
     {
@@ -169,23 +200,41 @@ public sealed class YamlSettingsService : ISettingsService
             return options;
         }
 
-        Save(options);
-
-        // 只有六个文件都写出来了才改名，避免写失败时把旧配置藏起来
-        if (FilePaths.All(File.Exists) && hasLegacyConfig)
+        // 旧 JSON 只作为缺失文件的默认值：已存在的 YAML 是用户改过的，一律不覆盖。
+        var failedFiles = new List<string>();
+        WriteFiles(options, FilePaths.Where(path => !File.Exists(path)), failedFiles);
+        if (failedFiles.Count > 0)
         {
-            try
-            {
-                Directory.CreateDirectory(_backupDirectory);
-                File.Move(LegacySettingsPath, LegacyBackupPath, overwrite: true);
-                _log.Info("旧 appsettings.json 已迁移为 YAML 并改名为 appsettings.json.bak", "配置");
-            }
-            catch (Exception ex)
-            {
-                _log.Warn($"旧配置文件改名失败（不影响新配置）：{ex.Message}", "配置");
-            }
+            _log.Warn($"旧配置迁移时有 {failedFiles.Count} 个 YAML 文件未写出，下次启动会重试", "配置");
         }
 
+        // 只有六个文件都齐了才改名，避免写失败时把旧配置藏起来；没齐则下次启动重试。
+        if (FilePaths.All(File.Exists))
+        {
+            if (hasLegacyConfig)
+            {
+                try
+                {
+                    Directory.CreateDirectory(_backupDirectory);
+                    File.Move(LegacySettingsPath, LegacyBackupPath, overwrite: true);
+                    _log.Info("旧 appsettings.json 已迁移为 YAML 并改名为 appsettings.json.bak", "配置");
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"旧配置文件改名失败（不影响新配置）：{ex.Message}", "配置");
+                }
+            }
+
+            // 以磁盘上的 YAML 为准返回：已有文件优先，旧 JSON 只补缺失项。
+            var merged = new AppOptions();
+            ReadInto(merged);
+            merged.Normalize();
+            return merged;
+        }
+
+        // 还有文件没写出来：已有文件以磁盘为准，缺失项沿用旧 JSON 的值，本次不改名。
+        ReadInto(options);
+        options.Normalize();
         return options;
     }
 
@@ -335,6 +384,60 @@ public sealed class YamlSettingsService : ISettingsService
             _log.Warn($"读取配置文件失败（{Path.GetFileName(path)}），该项使用默认值：{ex.Message}", "配置");
             return null;
         }
+    }
+
+    /// <summary>写出指定路径对应的 YAML；单个文件失败只记录，不影响其他文件。</summary>
+    private void WriteFiles(AppOptions options, IEnumerable<string> paths, List<string> failedFiles)
+    {
+        foreach (string path in paths)
+        {
+            try
+            {
+                WriteAtomic(path, SerializeFor(options, path));
+            }
+            catch (Exception ex)
+            {
+                string fileName = Path.GetFileName(path);
+                failedFiles.Add(fileName);
+                _log.Warn($"写入配置文件失败（{fileName}）：{ex.Message}", "配置");
+            }
+        }
+    }
+
+    /// <summary>生成单个配置文件对应的 YAML 文本。</summary>
+    private string SerializeFor(AppOptions options, string path)
+    {
+        if (path == AuthConfigPath)
+        {
+            return Serializer.Serialize(new AuthFileModel { Auth = options.Auth, Probes = options.Probes });
+        }
+
+        if (path == AppConfigPath)
+        {
+            return Serializer.Serialize(new AppFileModel { Logging = options.Logging, Startup = options.Startup });
+        }
+
+        if (path == DnsConfigPath)
+        {
+            return Serializer.Serialize(ToFileModel(options.Dns));
+        }
+
+        if (path == HostsConfigPath)
+        {
+            return Serializer.Serialize(ToFileModel(options.Hosts));
+        }
+
+        if (path == SniFixConfigPath)
+        {
+            return Serializer.Serialize(ToFileModel(options.SniFix));
+        }
+
+        if (path == ToolsConfigPath)
+        {
+            return Serializer.Serialize(ToFileModel(options.Tools));
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(path), path, "未知的配置文件路径");
     }
 
     private static void WriteAtomic(string path, string content) => AtomicFile.WriteAllText(path, content);

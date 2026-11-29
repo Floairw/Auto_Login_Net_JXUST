@@ -344,6 +344,11 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                 case ClientHelloReadStatus.InvalidLength:
                     CountFailure("TLS 记录长度非法", warning: false);
                     return;
+                case ClientHelloReadStatus.Timeout:
+                    CountFailure(
+                        $"客户端在 {TlsClientHelloReader.FirstRecordWait.TotalSeconds:0} 秒内没有发来完整的 ClientHello，已断开（防止空闲连接长期占用槽位）",
+                        warning: false);
+                    return;
             }
 
             SniInfo? sni = hello.Sni;

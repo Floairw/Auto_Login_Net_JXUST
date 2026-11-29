@@ -1,6 +1,7 @@
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.Mvvm;
 using AutoLoginNet.Configuration;
+using AutoLoginNet.Configuration.Yaml;
 using System.Windows.Input;
 
 namespace AutoLoginNet.App.ViewModels;
@@ -249,12 +250,21 @@ public sealed class SettingsViewModel : ObservableObject
         options.Tools.InternetSpeedTestUrl = _internetSpeedTestUrl.Trim();
         options.Normalize();
 
-        _services.Settings.Save(options);
+        SettingsSaveResult result = _services.Settings.Save(options);
 
         if (timeoutChanged)
         {
             // HttpClient 的超时无法在实例创建后修改，需要重建
             _services.RecreateHttpClient();
+        }
+
+        if (!result.Succeeded)
+        {
+            ShowStatus(
+                "设置保存失败",
+                $"{result.ErrorMessage}。其余已写入的文件不受影响，配置目录：{_services.Settings.DirectoryPath}",
+                isError: true);
+            return;
         }
 
         ShowStatus(
@@ -266,7 +276,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>恢复默认配置（不含已保存的凭据）。</summary>
     public void ResetToDefaults()
     {
-        _services.Settings.Save(new AppOptions());
+        SettingsSaveResult result = _services.Settings.Save(new AppOptions());
         AppOptions defaults = new();
         defaults.Normalize();
 
@@ -290,6 +300,15 @@ public sealed class SettingsViewModel : ObservableObject
             nameof(DeveloperLog),
             nameof(CampusSpeedTestUrl),
             nameof(InternetSpeedTestUrl));
+
+        if (!result.Succeeded)
+        {
+            ShowStatus(
+                "恢复默认配置失败",
+                $"{result.ErrorMessage}。重启后可能不会保留默认值；已保存的凭据未被删除。",
+                isError: true);
+            return;
+        }
 
         ShowStatus("已恢复默认配置", "重启应用后生效；已保存的凭据未被删除。", isError: false);
     }

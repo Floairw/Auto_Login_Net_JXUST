@@ -140,6 +140,47 @@ public sealed class HostsFileManagedBlockTests
     }
 
     [TestMethod]
+    public void TryApplyBlock_UnclosedBlock_RefusesAndKeepsContent()
+    {
+        // 起始标记在、结束标记缺失：块边界不可信，不能猜，原样返回
+        string unclosed = $"""
+        # 用户条目
+        127.0.0.1 localhost
+        {HostsFile.BeginMarker}
+        10.16.17.37 jw.jxust.edu.cn # 教务系统
+        """;
+
+        bool applied = HostsFile.TryApplyBlock(unclosed, HostsBlocks.Campus, Defaults(), out string updated);
+
+        Assert.IsFalse(applied, "托管块未闭合时必须拒绝写入，而不是猜边界");
+        Assert.AreEqual(unclosed, updated, "未闭合时不得改动内容");
+        Assert.AreEqual(
+            unclosed,
+            HostsFile.ApplyBlock(unclosed, HostsBlocks.Campus, Defaults()),
+            "ApplyBlock 是 TryApplyBlock 的兼容入口，行为必须一致");
+    }
+
+    [TestMethod]
+    public void TryApplyBlock_ClosedBlock_ReplacesInPlace()
+    {
+        string original = $"""
+        # 用户条目
+        127.0.0.1 localhost
+        {HostsFile.BeginMarker}
+        10.16.17.37 jw.jxust.edu.cn # 旧规则
+        {HostsFile.EndMarker}
+        192.168.1.10 nas.local
+        """;
+
+        bool applied = HostsFile.TryApplyBlock(original, HostsBlocks.Campus, Defaults(), out string updated);
+
+        Assert.IsTrue(applied);
+        Assert.IsTrue(updated.Contains("219.229.232.50", StringComparison.Ordinal), "新规则应写入");
+        Assert.IsTrue(updated.Contains("nas.local", StringComparison.Ordinal), "块后的用户条目必须保留");
+        Assert.AreEqual(1, HostsFile.ParseEntries(updated).Count(e => e.HostName == "localhost"), "用户条目不得重复");
+    }
+
+    [TestMethod]
     public void ApplyManagedBlock_RoundTripsThroughParse()
     {
         string applied = HostsFile.ApplyManagedBlock(string.Empty, Defaults());

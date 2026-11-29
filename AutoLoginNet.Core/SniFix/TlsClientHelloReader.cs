@@ -15,7 +15,10 @@ public enum ClientHelloReadStatus
     NotTlsHandshake,
 
     /// <summary>TLS 记录头里的长度非法。</summary>
-    InvalidLength
+    InvalidLength,
+
+    /// <summary>首条 record 在等待上限内没有读完（对端连上后不发或只发极少量数据）。</summary>
+    Timeout
 }
 
 /// <summary>客户端 ClientHello 的读取结果。</summary>
@@ -56,16 +59,27 @@ public static class TlsClientHelloReader
     /// <summary>等待后续 record 出现的时间：数据一般已在缓冲区里，短暂轮询即可。</summary>
     private static readonly TimeSpan NextRecordWait = TimeSpan.FromMilliseconds(1500);
 
+    /// <summary>
+    /// 首条 record 的等待上限。客户端连上后一个字节都不发会永久占用一个连接槽位，
+    /// 槽位占满后所有接管域名的连接都会被拒绝且不会自愈，因此首包必须有超时。
+    /// </summary>
+    public static readonly TimeSpan FirstRecordWait = TimeSpan.FromSeconds(5);
+
     /// <summary>轮询间隔。</summary>
     private const int PollIntervalMilliseconds = 10;
 
     /// <summary>
     /// 从连接读取首包。只读取解析 ClientHello 所必需的数据，把已读字节一并返回给调用方原样转发。
     /// </summary>
-    public static async Task<ClientHelloReadResult> ReadAsync(TcpClient client, CancellationToken cancellationToken)
+    /// <param name="firstRecordWait">首条 record 的等待上限；测试可传入更短的值。</param>
+    public static async Task<ClientHelloReadResult> ReadAsync(
+        TcpClient client,
+        CancellationToken cancellationToken,
+        TimeSpan? firstRecordWait = null)
     {
         ArgumentNullException.ThrowIfNull(client);
 
+        TimeSpan wait = firstRecordWait ?? FirstRecordWait;
         NetworkStream stream = client.GetStream();
         Socket socket = client.Client;
         List<byte> raw = new(2048);
@@ -86,60 +100,79 @@ public static class TlsClientHelloReader
                 break;
             }
 
-            if (!await ReadExactAsync(stream, header, cancellationToken).ConfigureAwait(false))
+            // 首条 record 单独计时：对端连上后一个字节都不发时，无限等待会一直占着连接槽位。
+            using CancellationTokenSource? firstRecordTimeout = recordCount == 0
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                : null;
+            if (firstRecordTimeout is not null)
             {
-                return recordCount == 0
-                    ? Build(ClientHelloReadStatus.Closed, firstByte, raw, payload, versionMajor, versionMinor, 0, 0)
-                    : Build(ClientHelloReadStatus.Ok, firstByte, raw, payload, versionMajor, versionMinor, recordCount, declaredHandshakeLength);
+                firstRecordTimeout.CancelAfter(wait);
             }
 
-            if (recordCount == 0)
+            CancellationToken readToken = firstRecordTimeout?.Token ?? cancellationToken;
+
+            try
             {
-                firstByte = header[0];
-                if (!TlsRecordFragmenter.LooksLikeTlsHandshake(header))
+                if (!await ReadExactAsync(stream, header, readToken).ConfigureAwait(false))
                 {
-                    return Build(ClientHelloReadStatus.NotTlsHandshake, firstByte, raw, payload, 0, 0, 0, 0);
+                    return recordCount == 0
+                        ? Build(ClientHelloReadStatus.Closed, firstByte, raw, payload, versionMajor, versionMinor, 0, 0)
+                        : Build(ClientHelloReadStatus.Ok, firstByte, raw, payload, versionMajor, versionMinor, recordCount, declaredHandshakeLength);
                 }
 
-                versionMajor = header[1];
-                versionMinor = header[2];
-            }
-
-            int payloadLength = TlsRecordFragmenter.ReadPayloadLength(header);
-            if (payloadLength <= 0 || payloadLength > TlsRecordFragmenter.MaxRecordPayload)
-            {
-                return recordCount == 0
-                    ? Build(ClientHelloReadStatus.InvalidLength, firstByte, raw, payload, versionMajor, versionMinor, 0, 0)
-                    : Build(ClientHelloReadStatus.Ok, firstByte, raw, payload, versionMajor, versionMinor, recordCount, declaredHandshakeLength);
-            }
-
-            byte[] recordPayload = new byte[payloadLength];
-            if (!await ReadExactAsync(stream, recordPayload, cancellationToken).ConfigureAwait(false))
-            {
-                return recordCount == 0
-                    ? Build(ClientHelloReadStatus.Closed, firstByte, raw, payload, versionMajor, versionMinor, 0, 0)
-                    : Build(ClientHelloReadStatus.Ok, firstByte, raw, payload, versionMajor, versionMinor, recordCount, declaredHandshakeLength);
-            }
-
-            raw.AddRange(header);
-            raw.AddRange(recordPayload);
-            payload.AddRange(recordPayload);
-            recordCount++;
-
-            if (declaredHandshakeLength == 0 && payload.Count >= 4)
-            {
-                declaredHandshakeLength = 4 + ((payload[1] << 16) | (payload[2] << 8) | payload[3]);
-                if (declaredHandshakeLength < 4 || declaredHandshakeLength > MaxHandshakeLength)
+                if (recordCount == 0)
                 {
-                    // 长度显然不合理：不再继续读，按现有数据尝试解析
-                    declaredHandshakeLength = 0;
+                    firstByte = header[0];
+                    if (!TlsRecordFragmenter.LooksLikeTlsHandshake(header))
+                    {
+                        return Build(ClientHelloReadStatus.NotTlsHandshake, firstByte, raw, payload, 0, 0, 0, 0);
+                    }
+
+                    versionMajor = header[1];
+                    versionMinor = header[2];
+                }
+
+                int payloadLength = TlsRecordFragmenter.ReadPayloadLength(header);
+                if (payloadLength <= 0 || payloadLength > TlsRecordFragmenter.MaxRecordPayload)
+                {
+                    return recordCount == 0
+                        ? Build(ClientHelloReadStatus.InvalidLength, firstByte, raw, payload, versionMajor, versionMinor, 0, 0)
+                        : Build(ClientHelloReadStatus.Ok, firstByte, raw, payload, versionMajor, versionMinor, recordCount, declaredHandshakeLength);
+                }
+
+                byte[] recordPayload = new byte[payloadLength];
+                if (!await ReadExactAsync(stream, recordPayload, readToken).ConfigureAwait(false))
+                {
+                    return recordCount == 0
+                        ? Build(ClientHelloReadStatus.Closed, firstByte, raw, payload, versionMajor, versionMinor, 0, 0)
+                        : Build(ClientHelloReadStatus.Ok, firstByte, raw, payload, versionMajor, versionMinor, recordCount, declaredHandshakeLength);
+                }
+
+                raw.AddRange(header);
+                raw.AddRange(recordPayload);
+                payload.AddRange(recordPayload);
+                recordCount++;
+
+                if (declaredHandshakeLength == 0 && payload.Count >= 4)
+                {
+                    declaredHandshakeLength = 4 + ((payload[1] << 16) | (payload[2] << 8) | payload[3]);
+                    if (declaredHandshakeLength < 4 || declaredHandshakeLength > MaxHandshakeLength)
+                    {
+                        // 长度显然不合理：不再继续读，按现有数据尝试解析
+                        declaredHandshakeLength = 0;
+                        break;
+                    }
+                }
+
+                if (declaredHandshakeLength > 0 && payload.Count >= declaredHandshakeLength)
+                {
                     break;
                 }
             }
-
-            if (declaredHandshakeLength > 0 && payload.Count >= declaredHandshakeLength)
+            catch (OperationCanceledException) when (firstRecordTimeout is not null && !cancellationToken.IsCancellationRequested)
             {
-                break;
+                // 首包等待超时：断开连接，避免空闲连接长期占用代理连接槽位
+                return Build(ClientHelloReadStatus.Timeout, firstByte, raw, payload, versionMajor, versionMinor, 0, 0);
             }
         }
 

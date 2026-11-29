@@ -201,14 +201,37 @@ public sealed class YamlSettingsServiceTests
         using var dir = new TempDirectory();
         var service = Create(dir.Path);
 
-        service.Save(new AppOptions());
+        SettingsSaveResult result = service.Save(new AppOptions());
 
+        Assert.IsTrue(result.Succeeded, "全部文件写入成功时应返回成功");
         foreach (string name in new[] { "auth.yaml", "app.yaml", "dns.yaml", "hosts.yaml", "sni-fix.yaml", "tools.yaml" })
         {
             Assert.IsTrue(File.Exists(dir.File(name)), $"缺少配置文件 {name}");
         }
 
         Assert.AreEqual(0, Directory.GetFiles(dir.Path, "*.tmp.*").Length, "原子写不应残留临时文件");
+    }
+
+    [TestMethod]
+    public void Save_WhenFileCannotBeWritten_ReportsFailureAndKeepsOtherFiles()
+    {
+        using var dir = new TempDirectory();
+        // 用同名目录占住 auth.yaml，模拟单个文件写入失败
+        Directory.CreateDirectory(dir.File("auth.yaml"));
+
+        var log = new RecordingLogService();
+        SettingsSaveResult result = Create(dir.Path, log).Save(new AppOptions());
+
+        Assert.IsFalse(result.Succeeded, "写入失败应上报给调用方，而不是被吞掉");
+        Assert.IsTrue(result.FailedFileNames.Contains("auth.yaml"), "失败结果应包含写入失败的文件名");
+        string message = result.ErrorMessage ?? string.Empty;
+        Assert.IsTrue(message.Contains("auth.yaml", StringComparison.Ordinal), "错误说明应包含失败的文件名");
+        Assert.IsTrue(log.Contains("auth.yaml"), "写入失败应留下日志");
+
+        foreach (string name in new[] { "app.yaml", "dns.yaml", "hosts.yaml", "sni-fix.yaml", "tools.yaml" })
+        {
+            Assert.IsTrue(File.Exists(dir.File(name)), $"单个文件失败不应影响 {name} 写入");
+        }
     }
 
     [TestMethod]
@@ -357,21 +380,82 @@ public sealed class YamlSettingsServiceTests
     }
 
     [TestMethod]
-    public void Load_PartialMigration_RetriesLegacyMigration()
+    public void Load_PartialMigration_RetriesLegacyMigrationWithoutOverwritingYaml()
     {
         using var dir = new TempDirectory();
 
-        // 模拟上次迁移只写出了一个文件、旧 JSON 尚未改名
+        // 模拟上次迁移只写出了一个文件（用户已改过它）、旧 JSON 尚未改名
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.9.9.9\n");
         File.WriteAllText(dir.File("appsettings.json"), """
-            { "auth": { "host": "10.1.1.1" } }
+            {
+              "auth": { "host": "10.1.1.1" },
+              "tools": { "campusSpeedTestUrl": "http://speed.example.edu.cn" }
+            }
             """);
 
         AppOptions options = Create(dir.Path).Load();
 
-        Assert.AreEqual("10.1.1.1", options.Auth.Host, "迁移未完成时应重新读取旧配置");
+        Assert.AreEqual("10.9.9.9", options.Auth.Host, "重试迁移时应以已有 YAML 为准");
+        Assert.IsTrue(
+            File.ReadAllText(dir.File("auth.yaml")).Contains("host: 10.9.9.9", StringComparison.Ordinal),
+            "已存在的 YAML 不应被旧 JSON 覆盖");
         Assert.IsTrue(File.Exists(dir.File("appsettings.json.bak")), "重试成功后旧配置应改名");
+        Assert.IsFalse(File.Exists(dir.File("appsettings.json")));
         Assert.IsTrue(File.Exists(dir.File("tools.yaml")), "重试应补齐其余配置文件");
+        Assert.IsTrue(
+            File.ReadAllText(dir.File("tools.yaml")).Contains("http://speed.example.edu.cn", StringComparison.Ordinal),
+            "缺失文件应从旧 JSON 取默认值");
+    }
+
+    [TestMethod]
+    public void Load_LegacyMigration_OnlyFillsMissingYamlFiles()
+    {
+        using var dir = new TempDirectory();
+        string existingAuth = "auth:\n  host: 10.9.9.9\n";
+        string existingTools = "campusSpeedTestUrl: \"http://user.example.cn\"\n";
+        File.WriteAllText(dir.File("auth.yaml"), existingAuth);
+        File.WriteAllText(dir.File("tools.yaml"), existingTools);
+        File.WriteAllText(dir.File("appsettings.json"), """
+            {
+              "auth": { "host": "10.1.1.1" },
+              "tools": { "campusSpeedTestUrl": "http://legacy.example.cn" }
+            }
+            """);
+
+        AppOptions options = Create(dir.Path).Load();
+
+        Assert.AreEqual("10.9.9.9", options.Auth.Host, "已有 auth.yaml 优先于旧 JSON");
+        Assert.AreEqual("http://user.example.cn", options.Tools.CampusSpeedTestUrl, "已有 tools.yaml 优先于旧 JSON");
+        Assert.AreEqual(existingAuth, File.ReadAllText(dir.File("auth.yaml")), "已有 YAML 内容不应被改写");
+        Assert.AreEqual(existingTools, File.ReadAllText(dir.File("tools.yaml")), "已有 YAML 内容不应被改写");
+        Assert.IsTrue(File.Exists(dir.File("app.yaml")), "缺失文件应从旧 JSON 补齐");
+        Assert.IsTrue(File.Exists(dir.File("appsettings.json.bak")));
+    }
+
+    [TestMethod]
+    public void Load_MigrationWriteFailure_KeepsLegacyJsonForRetry()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("appsettings.json"), """
+            { "auth": { "host": "10.1.1.1" } }
+            """);
+        // 用同名目录占住 tools.yaml，模拟迁移时写该文件失败
+        Directory.CreateDirectory(dir.File("tools.yaml"));
+
+        var service = Create(dir.Path);
+        AppOptions first = service.Load();
+
+        Assert.AreEqual("10.1.1.1", first.Auth.Host);
+        Assert.IsTrue(File.Exists(dir.File("appsettings.json")), "有文件没写成功时不应改名旧配置");
+        Assert.IsFalse(File.Exists(dir.File("appsettings.json.bak")));
+
+        Directory.Delete(dir.File("tools.yaml"));
+
+        AppOptions second = service.Load();
+
+        Assert.IsTrue(File.Exists(dir.File("appsettings.json.bak")), "下次启动重试成功后应改名");
+        Assert.IsTrue(File.Exists(dir.File("tools.yaml")), "重试应补齐缺失的 tools.yaml");
+        Assert.AreEqual("10.1.1.1", second.Auth.Host);
     }
 
     [TestMethod]

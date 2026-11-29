@@ -208,16 +208,34 @@ public static class HostsFile
     }
 
     /// <summary>
-    /// 生成应用后的完整文件内容：移除指定块的旧内容，再追加新的托管块。
+    /// 尝试生成应用后的完整文件内容：移除指定块的旧内容，再追加新的托管块。
     /// 其它托管块与用户原有内容（包括结尾换行风格）尽量保持原样。
+    /// <para>
+    /// 同名托管块未闭合（起始标记在、结束标记缺失，通常是写入被外部截断）时返回 false：
+    /// 此时块的边界不可信，照常追加会形成两个起始标记、一个结束标记，
+    /// 后续移除会连带丢掉结束标记之后的用户手写条目。
+    /// </para>
     /// </summary>
-    public static string ApplyBlock(string originalContent, HostsBlock block, IReadOnlyList<HostsEntry> entries)
+    /// <param name="originalContent">原文件内容。</param>
+    /// <param name="block">要写入的托管块。</param>
+    /// <param name="entries">要写入的映射规则。</param>
+    /// <param name="updated">写入后的内容；返回 false 时等于原内容。</param>
+    public static bool TryApplyBlock(
+        string originalContent,
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> entries,
+        out string updated)
     {
         ArgumentNullException.ThrowIfNull(block);
         ArgumentNullException.ThrowIfNull(entries);
 
         string newline = DetectNewline(originalContent);
-        string withoutBlock = RemoveBlock(originalContent, block, newline);
+        if (!TryRemoveBlock(originalContent, block, out string withoutBlock, newline))
+        {
+            // 未闭合：不猜边界，原样返回并让调用方报错
+            updated = originalContent;
+            return false;
+        }
 
         var builder = new System.Text.StringBuilder(withoutBlock);
 
@@ -237,7 +255,15 @@ public static class HostsFile
 
         builder.Append(block.EndMarker).Append(newline);
 
-        return builder.ToString();
+        updated = builder.ToString();
+        return true;
+    }
+
+    /// <summary>生成应用后的完整文件内容；同名托管块未闭合时返回原内容（不做任何改动）。</summary>
+    public static string ApplyBlock(string originalContent, HostsBlock block, IReadOnlyList<HostsEntry> entries)
+    {
+        TryApplyBlock(originalContent, block, entries, out string updated);
+        return updated;
     }
 
     /// <summary>生成校园网托管块的完整文件内容（保留旧入口）。</summary>

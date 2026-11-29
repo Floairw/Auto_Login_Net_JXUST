@@ -586,4 +586,20 @@ public sealed class SniFixTests
         Assert.AreEqual(ClientHelloReadStatus.NotTlsHandshake, result.Status);
         Assert.IsNull(result.Sni);
     }
+
+    [TestMethod]
+    public async Task Reader_ClientSendsNothing_ReportsTimeout()
+    {
+        // 连上后一个字节都不发：不能无限等待，否则会永久占用代理连接槽位
+        using TcpClient client = await ConnectToScriptedServerAsync(Array.Empty<byte>());
+
+        ClientHelloReadResult result = await TlsClientHelloReader.ReadAsync(
+            client,
+            CancellationToken.None,
+            TimeSpan.FromMilliseconds(200));
+
+        Assert.AreEqual(ClientHelloReadStatus.Timeout, result.Status);
+        Assert.AreEqual(0, result.RecordCount);
+        Assert.IsNull(result.Sni);
+    }
 }

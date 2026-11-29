@@ -203,6 +203,17 @@ public sealed class WindowsHostsFileService : IHostsFileService
             }
 
             string original = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
+
+            // 托管块未闭合（外部截断/断电半写）时边界不可信：写入会追加出第二个起始标记，
+            // 后续移除会连带丢掉结束标记之后的用户手写条目。与 RemoveBlockAsync 同一原则：一律拒绝，绝不猜。
+            if (!HostsFile.TryRemoveBlock(original, block, out _))
+            {
+                const string corrupt = "hosts 中的托管块缺少结束标记（可能被外部截断或被安全软件改写），"
+                    + "为安全起见未做任何修改；请手动检查 hosts，或先移除该托管块再重试";
+                _log.Error($"{action} hosts 托管块失败：{corrupt}", "HOSTS");
+                return HostsApplyResult.Failure(corrupt);
+            }
+
             string updated = transform(original);
 
             // 内容本来就一致：既不需要备份，也不需要重写文件。

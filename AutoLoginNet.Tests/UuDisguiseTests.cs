@@ -49,6 +49,8 @@ public sealed class UuDisguiseTests
         StringAssert.Contains(filter, "ip.DstAddr == 59.111.44.23");
         StringAssert.Contains(filter, "tcp.DstPort == 443");
         StringAssert.Contains(filter, "udp.DstPort == 9999");
+        // 必须先限定 IPv4：报文改写按 IPv4 头偏移计算，IPv6 包混进来会被写坏
+        StringAssert.Contains(filter, "outbound and ip and");
     }
 
     /// <summary>没有服务器 IP 时不应生成空的 IP 条件（会变成非法 filter）。</summary>
@@ -66,6 +68,18 @@ public sealed class UuDisguiseTests
 
         Assert.IsFalse(filter.Contains("ip.DstAddr", StringComparison.Ordinal));
         StringAssert.Contains(filter, "tcp.DstPort == 8764");
+    }
+
+    /// <summary>入站 filter 同样必须限定 IPv4，避免把 IPv6 的 UDP 包截进来做末字节还原。</summary>
+    [TestMethod]
+    public void BuildInboundFilter_RestrictsToIpv4Udp()
+    {
+        var options = new UuDisguiseOptions { UdpProbePort = 9999 };
+
+        string filter = UuProtocolDisguiser.BuildInboundFilter(options);
+
+        StringAssert.Contains(filter, "inbound and ip and udp");
+        StringAssert.Contains(filter, "udp.SrcPort == 9999");
     }
 
     /// <summary>

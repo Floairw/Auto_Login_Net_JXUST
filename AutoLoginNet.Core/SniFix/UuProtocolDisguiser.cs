@@ -93,7 +93,7 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _options = options ?? new UuDisguiseOptions();
         _outFilter = BuildOutboundFilter(_options);
-        _inFilter = $"inbound and udp and udp.SrcPort == {_options.UdpProbePort}";
+        _inFilter = BuildInboundFilter(_options);
     }
 
     /// <summary>是否正在拦截。</summary>
@@ -238,8 +238,15 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
         string tcpFilter = $"tcp and tcp.PayloadLength > 0 and ({string.Join(" or ", tcpParts)})";
         string udpFilter = $"udp and udp.DstPort == {options.UdpProbePort} and udp.PayloadLength > 0";
-        return $"outbound and (({tcpFilter}) or ({udpFilter}))";
+        return $"outbound and ip and (({tcpFilter}) or ({udpFilter}))";
     }
+
+    /// <summary>
+    /// 构造入站 filter。必须限定 <c>ip</c>：报文改写全部按 IPv4 头偏移计算，
+    /// WinDivert 的 <c>udp</c> 谓词同时匹配 IPv4 与 IPv6，不加限定会把 IPv6 包也截进来写坏。
+    /// </summary>
+    internal static string BuildInboundFilter(UuDisguiseOptions options)
+        => $"inbound and ip and udp and udp.SrcPort == {options.UdpProbePort}";
 
     /// <summary>打开句柄；失败时尝试清理残留服务并重试一次，仍失败则抛出带说明的异常。</summary>
     private IntPtr OpenHandle(string filter, string direction)
@@ -308,6 +315,13 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
                 int total = (int)length;
                 if (total < 20)
+                {
+                    Send(_outHandle, buffer, (uint)total, address);
+                    continue;
+                }
+
+                // filter 已限定 ip，这里再按版本兜一层：非 IPv4 包原样放行，绝不能按 IPv4 偏移改写
+                if ((buffer[0] >> 4) != 4)
                 {
                     Send(_outHandle, buffer, (uint)total, address);
                     continue;
@@ -493,6 +507,14 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
                 }
 
                 int total = (int)length;
+
+                // 非 IPv4：原样放行，不做末字节还原（避免按 IPv4 偏移写坏 IPv6 包）
+                if (total > 0 && (buffer[0] >> 4) != 4)
+                {
+                    Send(_inHandle, buffer, (uint)total, address);
+                    continue;
+                }
+
                 int ipHeaderLength = total > 0 ? (buffer[0] & 0x0F) * 4 : 0;
                 int payloadOffset = ipHeaderLength + 8;
                 int payloadLength = total - payloadOffset;
