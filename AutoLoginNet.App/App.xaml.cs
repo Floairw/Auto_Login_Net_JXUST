@@ -28,18 +28,6 @@ public partial class App : Application
         // 非打包（unpackaged）应用不会把命令行写进 args.Arguments，必须自行读取真实命令行
         string[] commandLine = StartupRouter.GetCommandLineArguments();
 
-        // 内部子命令（--hosts / --apply-dns / --adapter-priority 等）：执行完立即退出，不创建窗口。
-        // 应用清单为 requireAdministrator，界面操作已直接调用服务、不再拉起这些子进程；
-        // 保留它们是为了兼容旧参数与自动化/安装验证脚本。必须排在单实例守卫之前，
-        // 否则会被重定向到主实例、丢掉参数而静默不执行。
-        int? elevatedExitCode = ElevatedCommands.TryExecute(commandLine);
-        if (elevatedExitCode is not null)
-        {
-            Exit();
-            Environment.Exit(elevatedExitCode.Value);
-            return;
-        }
-
         bool silentLogin = StartupRouter.IsSilentLogin(commandLine);
 
         // 单实例守卫：第二次启动不再建窗口，而是把激活重定向给已有实例由它置前。

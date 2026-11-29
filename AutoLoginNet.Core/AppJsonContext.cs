@@ -12,10 +12,7 @@ namespace AutoLoginNet;
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(Credentials.CredentialRecord))]
 [JsonSerializable(typeof(Services.AutoStartMarker))]
-[JsonSerializable(typeof(DnsOperationResult))]
-[JsonSerializable(typeof(Hosts.HostsOperationResult))]
 [JsonSerializable(typeof(Network.AdapterPrioritySnapshot))]
-[JsonSerializable(typeof(Network.AdapterPriorityOperationResult))]
 public sealed partial class AppJsonContext : JsonSerializerContext
 {
 }

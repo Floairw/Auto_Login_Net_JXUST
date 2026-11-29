@@ -45,17 +45,11 @@ public sealed class SettingsViewModel : ObservableObject
         _campusSpeedTestUrl = options.Tools.CampusSpeedTestUrl;
         _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
 
-        SaveCommand = new RelayCommand(Save);
         // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
         OpenDataFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.RootDirectory));
-        ResetCommand = new RelayCommand(ResetToDefaults);
     }
 
-    public ICommand SaveCommand { get; }
-
     public ICommand OpenDataFolderCommand { get; }
-
-    public ICommand ResetCommand { get; }
 
     public string VersionText => $"版本 {AppVersion.Value}";
 

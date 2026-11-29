@@ -16,9 +16,6 @@ public sealed record LoginCredential(string UserName, string Password, OperatorK
 /// <summary>凭据的持久化读写。</summary>
 public interface ICredentialStore
 {
-    /// <summary>凭据文件路径。</summary>
-    string FilePath { get; }
-
     /// <summary>磁盘上是否存在凭据文件。</summary>
     bool Exists { get; }
 

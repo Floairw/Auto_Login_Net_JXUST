@@ -41,34 +41,6 @@ public static class TlsRecordFragmenter
         return (header[3] << 8) | header[4];
     }
 
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>
-    //     /// 尝试把一条完整的 TLS record（5 字节头 + ClientHello 载荷）切成两条 record。
-    //     /// 切点在域名正中间：split = 域名在载荷内的偏移 + 域名长度 / 2。
-    //     /// 不是 ClientHello、没有 SNI、域名短于 4 字节或结构非法时返回 null。
-    //     /// </summary>
-    //     public static byte[]? TryFragment(ReadOnlySpan<byte> record)
-    //     {
-    //         if (record.Length < RecordHeaderLength || !LooksLikeTlsHandshake(record))
-    //         {
-    //             return null;
-    //         }
-    //
-    //         int payloadLength = ReadPayloadLength(record);
-    //         if (payloadLength <= 0 || payloadLength > MaxRecordPayload)
-    //         {
-    //             return null;
-    //         }
-    //
-    //         if (record.Length < RecordHeaderLength + payloadLength)
-    //         {
-    //             return null;
-    //         }
-    //
-    //         ReadOnlySpan<byte> payload = record.Slice(RecordHeaderLength, payloadLength);
-    //         return TryFragmentHandshake(record[1], record[2], payload);
-    //     }
-
     /// <summary>
     /// 把完整的 ClientHello handshake 数据（可来自多条 record 的拼接）切成两条 record。
     /// 切点仍在域名正中间，<paramref name="handshakePayload"/> 需包含 4 字节 handshake 头。

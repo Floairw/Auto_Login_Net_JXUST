@@ -3,7 +3,6 @@ using AutoLoginNet.App.Mvvm;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using System.Collections.ObjectModel;
-using System.Windows.Input;
 
 namespace AutoLoginNet.App.ViewModels;
 
@@ -47,10 +46,6 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
         _pingTarget = services.Options.Tools.PingTargets.FirstOrDefault() ?? "baidu.com";
 
-        MeasureCommand = new AsyncRelayCommand(MeasureAsync, () => _adapter.HasValue && !IsMeasuring);
-        ApplyCommand = new AsyncRelayCommand(ApplyRecommendedAsync, () => _recommended.HasValue);
-        AutomaticCommand = new AsyncRelayCommand(SetAutomaticAsync, () => _adapter.HasValue);
-        PingCommand = new AsyncRelayCommand(PingAsync, () => !string.IsNullOrWhiteSpace(_pingTarget));
     }
 
     public ObservableCollection<DnsCandidateEntry> DnsCandidates { get; } = new();
@@ -62,14 +57,6 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     public string PreferredAdapterName => _adapterSwitcher.PreferredName;
 
     public IReadOnlyList<string> PingTargets => _services.Options.Tools.PingTargets;
-
-    public ICommand MeasureCommand { get; }
-
-    public ICommand ApplyCommand { get; }
-
-    public ICommand AutomaticCommand { get; }
-
-    public ICommand PingCommand { get; }
 
     public string AdapterText
     {
@@ -113,7 +100,6 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             if (SetProperty(ref _isMeasuring, value))
             {
                 OnPropertiesChanged(nameof(CanMeasure), nameof(CanApply), nameof(CanResetDns));
-                (MeasureCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -138,7 +124,6 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             if (SetProperty(ref _pingTarget, value))
             {
                 OnPropertyChanged(nameof(CanPing));
-                (PingCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -228,8 +213,6 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
 
         OnPropertiesChanged(nameof(CanMeasure), nameof(CanResetDns));
-        (AutomaticCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
-        (MeasureCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
     }
 
     /// <summary>
@@ -302,7 +285,6 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             DnsStatus = $"（经由「{target.Name}」）{BuildMeasureSummary(recommended)}";
 
             OnPropertyChanged(nameof(CanApply));
-            (ApplyCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
         }
         catch (Exception ex)
         {

@@ -88,8 +88,6 @@ public sealed class FileLogServiceTests
         ILogService log = new FileLogService(path, 5, 3, 100);
 
         log.Debug("调试细节", "测试");
-
-        // Assert.IsFalse(log.IsVerboseEnabled); // ILogService.IsVerboseEnabled 已注释（仅测试引用）
         Assert.AreEqual(0, log.GetRecent().Count, "关闭开发者日志时 Debug 不应进入内存缓冲");
         Assert.IsFalse(File.Exists(path) && File.ReadAllText(path).Contains("调试细节", StringComparison.Ordinal), "关闭开发者日志时 Debug 不应写盘");
     }
@@ -103,8 +101,6 @@ public sealed class FileLogServiceTests
 
         log.SetVerbose(true);
         log.Debug("调试细节", "测试");
-
-        // Assert.IsTrue(log.IsVerboseEnabled); // ILogService.IsVerboseEnabled 已注释（仅测试引用）
         Assert.AreEqual(1, log.GetRecent().Count);
         Assert.IsTrue(File.ReadAllText(path).Contains("[Debug] (测试) 调试细节", StringComparison.Ordinal));
     }

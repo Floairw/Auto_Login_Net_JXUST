@@ -46,10 +46,6 @@ public sealed record NetworkSnapshot(
     AuthRequirement Requirement,
     DateTimeOffset CheckedAt)
 {
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>是否需要认证。</summary>
-    //     public bool NeedsAuthentication => Requirement == AuthRequirement.Required;
-
     /// <summary>外网是否可用。</summary>
     public bool IsOnline => External.Reachable;
 

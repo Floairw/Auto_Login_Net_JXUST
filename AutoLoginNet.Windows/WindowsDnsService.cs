@@ -358,11 +358,6 @@ public sealed partial class WindowsDnsService : IDnsService
         return null;
     }
 
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>仅保留静态配置的解析入口，供单元测试与兼容调用使用。</summary>
-    //     internal static List<string> ParseStaticallyConfiguredDns(string output)
-    //         => ExtractSection(output, IsStaticDnsHeader);
-
     private static List<string> ExtractSection(string output, Func<string, bool> isHeader)
     {
         var addresses = new List<string>();

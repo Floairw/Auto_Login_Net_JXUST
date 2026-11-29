@@ -65,22 +65,4 @@ public static class Operators
 
         return trimmed + kind.ToSuffix();
     }
-
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>从完整账号中反解出运营商；无法识别时返回校园网。</summary>
-    //     public static OperatorKind FromAccount(string? account)
-    //     {
-    //         if (string.IsNullOrWhiteSpace(account))
-    //         {
-    //             return OperatorKind.Campus;
-    //         }
-    //
-    //         return account.Trim().ToLowerInvariant() switch
-    //         {
-    //             var a when a.EndsWith("@telecom", StringComparison.Ordinal) => OperatorKind.Telecom,
-    //             var a when a.EndsWith("@cmcc", StringComparison.Ordinal) => OperatorKind.Mobile,
-    //             var a when a.EndsWith("@unicom", StringComparison.Ordinal) => OperatorKind.Unicom,
-    //             _ => OperatorKind.Campus,
-    //         };
-    //     }
 }

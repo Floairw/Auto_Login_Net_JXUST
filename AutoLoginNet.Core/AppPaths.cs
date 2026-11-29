@@ -55,10 +55,6 @@ public static class AppPaths
     /// <summary>工具页外链与诊断目标配置：tools.yaml。</summary>
     public static string ToolsConfigFile { get; } = Path.Combine(DataDirectory, "tools.yaml");
 
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>旧版单一 JSON 配置；仅在首次启动时读取一次并迁移成 YAML。</summary>
-    //     public static string LegacySettingsFile { get; } = Path.Combine(DataDirectory, "appsettings.json");
-
     /// <summary>界面偏好（主题等）：ui-settings.json，仍保留 JSON。</summary>
     public static string UiSettingsFile { get; } = Path.Combine(DataDirectory, "ui-settings.json");
 

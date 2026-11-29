@@ -62,11 +62,17 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 
 测试用例由 357 增至 364，新增 hosts 未闭合写入、TLS 首包超时、WinDivert 过滤器、配置保存失败与「迁移不覆盖已有 YAML」的回归断言。
 
-### 测试专用 API 注释保留
+### 死代码清理
 
-- 生产代码零引用、仅单元测试使用的 API 统一注释保留（不删除，需要时取消注释即可）：`Operators.FromAccount`、`NetworkSnapshot.NeedsAuthentication`、`AdapterInfo.NetshSelector`、`HostsEntry.IsIPv6`、`HostsFile.BeginMarker` / `EndMarker`、`HostsFile.ApplyManagedBlock` / `RemoveManagedBlock`、`TlsRecordFragmenter.TryFragment(record)`、`AdapterPrioritySnapshotStore.CreateDefault` / `FilePath`、`AppPaths.LegacySettingsFile`、`ILogService.IsVerboseEnabled`（含实现）、`IHostsFileService.CampusBlock` / `GetStateAsync`（含实现）、`WindowsHostsFileService.ExtractManagedEntries`、`WindowsDnsService.ParseStaticallyConfiguredDns`。
-- 测试侧同步调整：能用等价生产 API 的改为等价调用（`ApplyManagedBlock` → `ApplyBlock(.., HostsBlocks.Campus, ..)`、`BeginMarker` → `HostsBlocks.CampusBeginMarker`、`GetStateAsync` → `GetBlockStateAsync`、`ExtractManagedEntries` → `ExtractBlockEntries`）；没有等价入口的 15 个用例随 API 一起整块注释保留。
-- 用例数由 364 调整为 349（15 个仅验证被注释 API 的用例注释保留，断言内容未删除）。
+删除生产代码零调用、无等价用途的残留代码（含上一轮先注释保留、确认无影响后彻底删除的部分）：
+
+- **提权子命令兼容层**：删除 `App/ElevatedCommands.cs`（5 个子命令 `--register-autostart` / `--apply-dns` / `--hosts` / `--sni-fix-hosts` / `--adapter-priority`）、`App.xaml.cs` 的入口分发与 `StartupRouter.ReadOptionValue`。应用清单为 `requireAdministrator` 后界面直接调用服务，这些子命令已无调用方，仓库内脚本也零引用。
+- **结果文件协议**：删除 `DnsOperationResult` / `HostsOperationResult` / `AdapterPriorityOperationResult` 三个类型及 `AppJsonContext` 中对应的源生成注册；它们只服务上述子进程回传结果，随子命令一起移除。`DataDirectoryCleaner` 对历史结果文件的清理分支保留，用于回收旧版本残留。
+- **未接线的视图模型命令**：删除 14 个从未被 XAML 绑定或 code-behind 调用的 `ICommand` 属性（首页 5 个、日志页 3 个、网络工具页 4 个、设置页 2 个）及对应 `RaiseCanExecuteChanged` 调用，以及只服务异步命令的 `AsyncRelayCommand` 类；`RelayCommand` 保留（设置页「打开数据目录」在用）。
+- **测试专用 API**：删除 `Operators.FromAccount`、`NetworkSnapshot.NeedsAuthentication`、`AdapterInfo.NetshSelector`、`HostsEntry.IsIPv6`、`HostsFile.BeginMarker` / `EndMarker`、`ApplyManagedBlock` / `RemoveManagedBlock`、`TlsRecordFragmenter.TryFragment(record)`、`AdapterPrioritySnapshotStore.CreateDefault` / `FilePath`、`AppPaths.LegacySettingsFile`、`ILogService.IsVerboseEnabled`（含实现）、`IHostsFileService.CampusBlock` / `GetStateAsync`（含实现）、`WindowsHostsFileService.ExtractManagedEntries`、`WindowsDnsService.ParseStaticallyConfiguredDns`，以及只验证它们的测试用例。
+- **零引用成员**：删除 `HostsStatusInfo.EntryCount`、`ICredentialStore.FilePath`（实现类中降为 private）。
+
+用例数由 364 调整为 340（删除随死代码一起移除的用例；文档同步移除命令行参数表中已删除的内部子命令）。测试中能改用等价生产 API 的断言保留（`ApplyManagedBlock` → `ApplyBlock(.., HostsBlocks.Campus, ..)`、`BeginMarker` → `HostsBlocks.CampusBeginMarker`、`GetStateAsync` → `GetBlockStateAsync`、`ExtractManagedEntries` → `ExtractBlockEntries`）。
 
 ## 2026-11-24
 

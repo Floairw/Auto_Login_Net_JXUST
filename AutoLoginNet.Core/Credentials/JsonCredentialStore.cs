@@ -30,7 +30,7 @@ public sealed class JsonCredentialStore : ICredentialStore
         _log = log ?? throw new ArgumentNullException(nameof(log));
     }
 
-    public string FilePath { get; }
+    private string FilePath { get; }
 
     public bool Exists => File.Exists(FilePath);
 

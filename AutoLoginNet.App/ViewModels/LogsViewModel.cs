@@ -3,7 +3,6 @@ using AutoLoginNet.App.Mvvm;
 using AutoLoginNet.Diagnostics;
 using Microsoft.UI.Dispatching;
 using System.Collections.ObjectModel;
-using System.Windows.Input;
 
 namespace AutoLoginNet.App.ViewModels;
 
@@ -82,10 +81,6 @@ public sealed class LogsViewModel : ObservableObject
         Filter = new LogFilter();
         Filter.PropertyChanged += (_, _) => Rebuild();
 
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync);
-        ClearCommand = new AsyncRelayCommand(ClearAsync);
-        OpenFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.LogDirectory));
-
         _services.Log.EntryWritten += OnEntryWritten;
     }
 
@@ -102,12 +97,6 @@ public sealed class LogsViewModel : ObservableObject
     public ObservableCollection<LogEntry> Entries { get; } = new();
 
     public LogFilter Filter { get; }
-
-    public ICommand RefreshCommand { get; }
-
-    public ICommand ClearCommand { get; }
-
-    public ICommand OpenFolderCommand { get; }
 
     public string LogFilePath => _services.Log.LogFilePath;
 

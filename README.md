@@ -213,7 +213,7 @@ pingTargets:
 | `{安装目录}\Appdata\{auth,app,dns,hosts,sni-fix,tools}.yaml` | 业务配置：6 个 YAML 文件按功能拆分（旧版数据首次启动自动迁入） |
 | `{安装目录}\Appdata\ui-settings.json` | 界面偏好（JSON：主题、上网网卡、托盘与登录偏好等） |
 | `{安装目录}\Appdata\credentials.json` | 凭据（密码为 DPAPI 密文，含 SchemaVersion 校验） |
-| `{安装目录}\Appdata\adapter-priority-result-*.json` 等 | 内部子命令的结果文件（旧版提权流程的历史残留；定时清理按 1 天保留） |
+| `{安装目录}\Appdata\adapter-priority-result-*.json` 等 | 旧版本提权子命令的结果文件残留（本版本已移除子命令；启动清理仍会回收超过 1 天的历史文件） |
 | `{安装目录}\Log\autologin.log` | 日志（按大小滚动，自动脱敏） |
 | `{安装目录}\Backup\hosts.backup.yyyyMMdd-HHmmss.txt` | 写入 hosts 前的原文备份（内容没变化不备份、相同内容复用；保留最近 10 份） |
 | `{安装目录}\Backup\appsettings.json.bak` | 旧版单一 JSON 配置迁移成 YAML 后的备份（可回滚，程序不再读取） |
@@ -224,7 +224,7 @@ pingTargets:
 **数据与备份目录会自己清理**：程序启动时清一次，之后每 24 小时一次。策略保守、只动下面两类文件（hosts 备份在 `Backup` 目录、结果文件在 `Appdata` 目录）：
 
 - `hosts.backup.*.txt`：按备份时间保留最近 10 份，更早的删除（只有内容变化时才生成备份，内容相同会复用旧文件）；
-- 内部子命令的结果文件（`adapter-priority-result-*.json` / `dns-result-*.json` / `hosts-result-*.json`）：只删超过 1 天的，避免误删刚写出的结果。
+- 旧版本提权子命令的结果文件（`adapter-priority-result-*.json` / `dns-result-*.json` / `hosts-result-*.json`）：本版本已删除这些子命令，清理只用于回收历史残留，只删超过 1 天的。
 
 配置、凭据、日志、恢复记录等文件一概不碰；单个文件删不掉（被占用/只读）只记日志、不中断其余清理。每次清理的数量写进日志（分类「维护」），删除 0 个时只记 Debug。
 
@@ -271,7 +271,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ UiSupport/          # 值转换器
 └─ WinDivert/          # WinDivert.dll / WinDivert64.sys（协议伪装层依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，349 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，340 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMENT.md）
 

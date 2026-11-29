@@ -18,12 +18,11 @@ public enum HostsState
 
 /// <summary>hosts 文件状态详情。</summary>
 /// <param name="State">状态。</param>
-/// <param name="EntryCount">文件中已有映射总条数。</param>
 /// <param name="AlreadyMappedCount">
 /// 用户手写条目中已覆盖的预期映射数量。等于预期规则总数时，
 /// 说明用户此前已手工维护过这些域名，启用功能不会带来变化。
 /// </param>
-public sealed record HostsStatusInfo(HostsState State, int EntryCount, int AlreadyMappedCount);
+public sealed record HostsStatusInfo(HostsState State, int AlreadyMappedCount);
 
 /// <summary>hosts 读写结果。</summary>
 /// <param name="Success">是否成功。</param>
@@ -44,14 +43,6 @@ public interface IHostsFileService
 
     /// <summary>内置的校园网域名映射规则。</summary>
     IReadOnlyList<HostsEntry> DefaultEntries { get; }
-
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>校园网域名解析托管块。</summary>
-    //     HostsBlock CampusBlock { get; }
-
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>读取当前状态，并返回文件中已有的映射规则（校园网托管块）。</summary>
-    //     Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetStateAsync(CancellationToken cancellationToken = default);
 
     /// <summary>读取状态详情（含「用户已手工映射多少条」）。</summary>
     Task<HostsStatusInfo> GetStatusInfoAsync(CancellationToken cancellationToken = default);

@@ -4,7 +4,6 @@ using AutoLoginNet.Auth;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
-using System.Windows.Input;
 
 namespace AutoLoginNet.App.ViewModels;
 
@@ -67,36 +66,14 @@ public sealed class DashboardViewModel : ObservableObject
         _autoLoginOnStartup = _services.UiSettings.Current.AutoLoginOnStartup;
         _startMinimizedToTray = _services.UiSettings.Current.StartMinimizedToTray;
 
-        LoginCommand = new AsyncRelayCommand(LoginAsync, () => CanLogin);
-        DetectCommand = new AsyncRelayCommand(DetectAsync, () => !IsBusy);
-        LogoutCommand = new AsyncRelayCommand(LogoutAsync, () => CanLogout);
-        ClearCredentialCommand = new RelayCommand(ClearCredential, () => HasSavedCredential);
-        ForgetPasswordCommand = new RelayCommand(ForgetPassword, () => _hasSavedPassword);
-
         // 连通性变化直接影响「能否注销」，需要同步刷新按钮可用状态
         _connectivity.PropertyChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(CanLogout));
-            (LogoutCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
         };
 
         LoadSavedCredential();
     }
-
-    /// <summary>登录命令。</summary>
-    public ICommand LoginCommand { get; }
-
-    /// <summary>重新检测网络命令。</summary>
-    public ICommand DetectCommand { get; }
-
-    /// <summary>清除已保存凭据命令。</summary>
-    public ICommand ClearCredentialCommand { get; }
-
-    /// <summary>仅清除已填充的密码。</summary>
-    public ICommand ForgetPasswordCommand { get; }
-
-    /// <summary>注销命令。</summary>
-    public ICommand LogoutCommand { get; }
 
     // ---------------- 开机自启 ----------------
 
@@ -167,7 +144,6 @@ public sealed class DashboardViewModel : ObservableObject
             if (SetProperty(ref _userName, value))
             {
                 OnPropertyChanged(nameof(CanLogin));
-                (LoginCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -180,7 +156,6 @@ public sealed class DashboardViewModel : ObservableObject
             if (SetProperty(ref _password, value))
             {
                 OnPropertyChanged(nameof(CanLogin));
-                (LoginCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -280,9 +255,6 @@ public sealed class DashboardViewModel : ObservableObject
                     nameof(CanLogin),
                     nameof(CanDetect),
                     nameof(CanLogout));
-                (LoginCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
-                (DetectCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
-                (LogoutCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -314,25 +286,13 @@ public sealed class DashboardViewModel : ObservableObject
     public bool HasSavedCredential
     {
         get => _hasSavedCredential;
-        private set
-        {
-            if (SetProperty(ref _hasSavedCredential, value))
-            {
-                (ClearCredentialCommand as RelayCommand)?.RaiseCanExecuteChanged();
-            }
-        }
+        private set => SetProperty(ref _hasSavedCredential, value);
     }
 
     public bool HasSavedPassword
     {
         get => _hasSavedPassword;
-        private set
-        {
-            if (SetProperty(ref _hasSavedPassword, value))
-            {
-                (ForgetPasswordCommand as RelayCommand)?.RaiseCanExecuteChanged();
-            }
-        }
+        private set => SetProperty(ref _hasSavedPassword, value);
     }
 
     public bool HasResult => _lastResult is not null;

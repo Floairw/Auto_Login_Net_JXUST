@@ -477,39 +477,4 @@ public sealed class AdapterPriorityPlannerTests
         Assert.AreEqual(0, failure.Changes.Length);
     }
 
-    [TestMethod]
-    public void OperationResult_RoundTripsThroughFileWithOffset()
-    {
-        using var dir = new TempDirectory();
-        string path = dir.File("adapter-priority-result.json");
-        var completedAt = new DateTimeOffset(2026, 10, 17, 23, 51, 3, TimeSpan.FromHours(8));
-
-        AdapterPriorityOperationResult.WriteTo(
-            path,
-            new AdapterPriorityOperationResult(true, AdapterPriorityPlanner.ApplyAction, "以太网 2", "已设为系统首选网卡", completedAt));
-
-        AdapterPriorityOperationResult? loaded = AdapterPriorityOperationResult.ReadFrom(path);
-
-        Assert.IsNotNull(loaded);
-        Assert.IsTrue(loaded!.Success);
-        Assert.AreEqual(AdapterPriorityPlanner.ApplyAction, loaded.Action);
-        Assert.AreEqual("以太网 2", loaded.AdapterDisplay);
-        Assert.AreEqual(completedAt, loaded.CompletedAt);
-        Assert.AreEqual(completedAt.Offset, loaded.CompletedAt.Offset);
-        Assert.IsTrue(File.ReadAllText(path).Contains("\"adapterDisplay\"", StringComparison.Ordinal));
-        Assert.IsFalse(File.ReadAllText(path).Contains("\"AdapterDisplay\"", StringComparison.Ordinal), "字段名要 camelCase，否则跨版本读不到");
-    }
-
-    [TestMethod]
-    public void OperationResult_PathArgumentAndNamingConvention()
-    {
-        Assert.AreEqual("--adapter-priority-result", AdapterPriorityResultFile.ResultPathArgument);
-
-        string path = AdapterPriorityResultFile.CreatePath();
-
-        Assert.AreEqual(AppPaths.DataDirectory, Path.GetDirectoryName(path));
-        Assert.IsTrue(
-            Regex.IsMatch(Path.GetFileName(path), "^adapter-priority-result-[0-9a-f]{32}\\.json$"),
-            $"结果文件名应为 adapter-priority-result-{{32 位十六进制}}.json，实际为 {Path.GetFileName(path)}");
-    }
 }

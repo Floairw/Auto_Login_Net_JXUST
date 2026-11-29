@@ -34,16 +34,6 @@ public sealed class AppPathsTests
         Assert.AreEqual(AppPaths.LogDirectory, Path.GetDirectoryName(AppPaths.LogFile));
     }
 
-    // 2026-11-29：AdapterPrioritySnapshotStore.CreateDefault/FilePath 已注释（仅测试引用），本用例同步注释保留。
-    // [TestMethod]
-    // public void AdapterPrioritySnapshot_DefaultsToBackupDirectory()
-    // {
-    //     Assert.AreEqual(
-    //         AppPaths.BackupDirectory,
-    //         Path.GetDirectoryName(AdapterPrioritySnapshotStore.CreateDefault().FilePath),
-    //         "跃点修改前的快照属于备份，必须放 Backup 目录");
-    // }
-
     [TestMethod]
     public void ConfigAndStateFiles_LiveInDataDirectory()
     {
@@ -55,7 +45,6 @@ public sealed class AppPathsTests
             AppPaths.HostsConfigFile,
             AppPaths.SniFixConfigFile,
             AppPaths.ToolsConfigFile,
-            // AppPaths.LegacySettingsFile,
             AppPaths.UiSettingsFile,
             AppPaths.CredentialsFile,
         };

@@ -57,12 +57,6 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
     public IReadOnlyList<HostsEntry> DefaultEntries => _options.Hosts.Entries;
 
-    // public HostsBlock CampusBlock => HostsBlocks.Campus;
-    //
-    // public Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetStateAsync(
-    //     CancellationToken cancellationToken = default)
-    //     => GetBlockStateAsync(HostsBlocks.Campus, DefaultEntries, cancellationToken);
-
     public async Task<(HostsState State, IReadOnlyList<HostsEntry> Entries)> GetBlockStateAsync(
         HostsBlock block,
         IReadOnlyList<HostsEntry> expectedEntries,
@@ -126,7 +120,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
             // 统计失败不影响状态展示
         }
 
-        return new HostsStatusInfo(state, entries.Count, alreadyMapped);
+        return new HostsStatusInfo(state, alreadyMapped);
     }
 
     public Task<HostsApplyResult> ApplyAsync(CancellationToken cancellationToken = default)
@@ -388,9 +382,4 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
         return null;
     }
-
-    // 2026-11-29：生产代码零引用（仅单元测试使用），按要求注释保留，需要时取消注释即可。
-    //     /// <summary>取出校园网托管块内的映射规则（兼容旧调用）。</summary>
-    //     internal static List<HostsEntry> ExtractManagedEntries(string content)
-    //         => HostsFile.ExtractBlockEntries(content, HostsBlocks.Campus);
 }

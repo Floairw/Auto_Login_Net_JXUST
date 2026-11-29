@@ -35,11 +35,9 @@ public sealed class HostsEntryTests
         HostsEntry? entry = HostsEntry.Parse("2001:250:6c0b:6010::10:50 jxust.edu.cn");
 
         Assert.IsNotNull(entry);
-        // Assert.IsTrue(entry!.IsIPv6, "IPv6 地址必须被识别，不能因为含冒号而误判"); // HostsEntry.IsIPv6 已注释（仅测试引用）
         Assert.IsTrue(entry.IsValidIp);
 
         var ipv4 = new HostsEntry("219.229.232.50", "jxust.edu.cn");
-        // Assert.IsFalse(ipv4.IsIPv6); // HostsEntry.IsIPv6 已注释（仅测试引用）
         Assert.IsTrue(ipv4.IsValidIp);
     }
 
