@@ -90,15 +90,28 @@
     -->
     <WixVariable Id="WixUILicenseRtf" Value="{{LICENSERTF}}" />
 
-    <!-- 应用自身以普通权限运行；需要管理员的操作由程序内部自提权 -->
+    <!--
+      安装向导用 WixUI_Mondo（欢迎 → 许可 → 选择安装类型 → 自定义安装 → 就绪）：
+      用户选「自定义」时可勾选/取消「桌面快捷方式」，也可在同一页点「浏览」改安装目录。
+      桌面快捷方式默认勾选：Feature Level 1 <= 默认安装级别 1，典型/完整安装都会装上。
+    -->
     <Feature Id="Main" Title="{{PRODUCTNAME}}" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
 
+    <Feature Id="DesktopShortcut"
+             Title="桌面快捷方式"
+             Description="在桌面创建程序快捷方式（取消勾选则不创建）"
+             Level="1">
+      <ComponentRef Id="DesktopShortcutComponent" />
+    </Feature>
+
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="AppProgramMenuDir" Name="AutoLoginNet" />
     </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
 
     <!-- 开始菜单快捷方式（按用户安装项，因此 KeyPath 用 HKCU 注册表值） -->
     <Component Id="StartMenuShortcut" Directory="AppProgramMenuDir" Guid="*">
@@ -112,6 +125,26 @@
                      Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
-    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <!-- 桌面快捷方式：属于可选的「桌面快捷方式」功能，取消勾选时整个组件不安装 -->
+    <Component Id="DesktopShortcutComponent" Directory="DesktopFolder" Guid="*">
+      <Shortcut Id="DesktopLink"
+                Name="{{PRODUCTNAME}}"
+                Description="校园网 Dr.COM ePortal 认证客户端"
+                Target="[INSTALLFOLDER]AutoLoginNet.exe"
+                WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\AutoLoginNet" Name="desktopShortcut"
+                     Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!--
+      「自定义安装」页的「浏览」按钮用 MSI 内置的 SelectionBrowse 动作挑目录，
+      该动作按 _BrowseProperty 的值去回写目标属性；WixUI 5 的内置对话框不接受
+      追加的 Publish（实测被静默丢弃），所以这里直接把目标属性固定下来。
+      WIXUI_INSTALLDIR 供 WixUI_Mondo 在页面上展示与校验安装目录。
+    -->
+    <Property Id="_BrowseProperty" Value="INSTALLFOLDER" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+
+    <ui:WixUI Id="WixUI_Mondo" />
   </Package>
 </Wix>
