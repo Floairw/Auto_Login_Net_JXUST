@@ -51,6 +51,16 @@
                  Sequence="both" />
 
     <!--
+      卸载清理：用系统自带的 cmd/rmdir 递归删除 Appdata / Log / Backup。
+      不依赖自定义 DLL，路径固定在这三个子目录，不会误删安装目录里的程序文件。
+    -->
+    <CustomAction Id="DeleteUserDataDirectories"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="cmd.exe /c rmdir /s /q &quot;[INSTALLFOLDER]Appdata&quot; &amp; rmdir /s /q &quot;[INSTALLFOLDER]Log&quot; &amp; rmdir /s /q &quot;[INSTALLFOLDER]Backup&quot;"
+                  Execute="immediate"
+                  Return="ignore" />
+
+    <!--
       升级安装时定位旧版目录并覆盖安装（用户需求：装新版不要另起目录）。
       为什么是自定义动作而不是 RegistrySearch：
         ARP 的 InstallLocation 在本产品历史版本里根本没写过（1.0/2.0.x 都为空），
@@ -68,6 +78,12 @@
                   Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="DetectPreviousInstallLocation" Before="CostFinalize" Condition="1" />
+      <!--
+        卸载时删除安装目录下的数据、日志、备份三个子目录（用户要求卸载即清理数据）。
+        升级卸载旧版时 UPGRADINGPRODUCTCODE 非空，必须跳过，否则升级会丢配置与日志；
+        修复/修改安装时 REMOVE 不为 ALL，同样不执行。
+      -->
+      <Custom Action="DeleteUserDataDirectories" After="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
     <InstallUISequence>
       <Custom Action="DetectPreviousInstallLocation" Before="CostFinalize" Condition="1" />

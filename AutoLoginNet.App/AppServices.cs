@@ -32,7 +32,9 @@ public sealed class AppServices
     {
         // 数据/日志/备份都放在与安装位置一致的目录下：先建目录，再把旧版 %AppData% 数据搬过来
         AppPaths.EnsureDirectories();
-        int migratedFiles = LegacyDataMigration.MigrateIfNeeded();
+        LegacyMigrationReport legacyMigration = LegacyDataMigration.MigrateIfNeeded();
+        // 上一版把备份类文件（hosts 备份、跃点快照、.bak）平铺在 Appdata，这里搬到 Backup
+        int movedBackups = LegacyDataMigration.MigratePreviousLayoutFiles(AppPaths.RootDirectory);
 
         // 日志要先就绪，后续所有服务与配置读取才能留下线索
         var bootstrapOptions = new AppOptions();
@@ -44,9 +46,20 @@ public sealed class AppServices
             bootstrapOptions.Logging.RetainedFileCount,
             bootstrapOptions.Logging.InMemoryCapacity);
 
-        if (migratedFiles > 0)
+        if (legacyMigration.HasChanges || movedBackups > 0)
         {
-            Log.Info($"已从旧数据目录迁移 {migratedFiles} 个文件到安装目录下的 Appdata/Log/Backup", "应用");
+            string message = $"旧数据迁移完成：迁移 {legacyMigration.Migrated} 个文件、清理 {legacyMigration.Removed} 个旧文件";
+            if (movedBackups > 0)
+            {
+                message += $"，搬移 {movedBackups} 个备份文件到 Backup";
+            }
+
+            if (legacyMigration.Failed > 0)
+            {
+                message += $"，{legacyMigration.Failed} 个文件暂未处理（下次启动重试）";
+            }
+
+            Log.Info(message, "应用");
         }
 
         // 业务配置已按功能拆分到数据目录下的六个 YAML 文件（旧 appsettings.json 首次启动自动迁移）
@@ -77,10 +90,10 @@ public sealed class AppServices
             Log,
             Options.Dns.Providers);
 
-        // 跃点快照必须落盘到数据目录：重启后仍要能一键恢复原值，不能只放内存
+        // 跃点快照是「修改系统跃点前的备份」，落盘到 Backup 目录：重启后仍要能一键恢复原值
         AdapterPriority = new WindowsAdapterPriorityService(
             Log,
-            new AdapterPrioritySnapshotStore(Path.Combine(AppPaths.DataDirectory, AdapterPrioritySnapshotStore.FileName)));
+            new AdapterPrioritySnapshotStore(Path.Combine(AppPaths.BackupDirectory, AdapterPrioritySnapshotStore.FileName)));
 
         AutoStart = new ScheduledTaskAutoStartService(
             Log,

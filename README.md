@@ -399,7 +399,8 @@ pingTargets:
 ### 旧版配置的自动迁移
 
 - 旧版数据目录 `%AppData%\AutologinForDrcom` 下的文件会先整体复制到安装目录的三个子目录（配置类进 `Appdata`、`autologin.log*` 进 `Log`、
-  `hosts.backup.*.txt` 进 `Backup`；目标已存在则跳过，旧文件不删除）。
+  `hosts.backup.*.txt` / `adapter-priority.json` / `*.bak` 进 `Backup`；目标已存在则跳过；复制成功后删除旧文件，旧目录清空后自动删除）。
+- 已经运行过「数据已放到安装目录、但备份类文件仍在 Appdata」版本的用户：首次启动时会把 `Appdata` 里这些备份文件自动搬到 `Backup`（搬移后 `Appdata` 中的副本删除），无需手工处理。
 - 首次启动时数据目录里没有任何 YAML、且存在旧 `appsettings.json`：读取旧 JSON 拆成 6 个 YAML，6 个文件都写成功后把旧文件改名为 `appsettings.json.bak`（保留可回滚，程序不再读取）。写入失败则不改名，避免旧配置被藏起来。
 - 旧 `appsettings.json` 里的 `tools.enableHostsFeature`、`tools.enableSniFixFeature`、`tools.hostsEntries` 分别落到 `hosts.yaml` 的 `enabled` / `entries` 与 `sni-fix.yaml` 的 `enabled`；旧 `ui-settings.json` 的 `sniFix` 分组开关在 `sni-fix.yaml` 不存在时迁入该文件。
 - 六个 YAML 全部生成后才把旧 JSON 改名为 `.bak`；若上次迁移只写出了一部分文件（旧 JSON 还在、又没有 `.bak`），下次启动会重新迁移，避免旧配置被静默忽略。
@@ -418,18 +419,18 @@ pingTargets:
 | `{安装目录}\Appdata\{auth,app,dns,hosts,sni-fix,tools}.yaml` | 业务配置：6 个 YAML 文件按功能拆分（旧版数据首次启动自动迁入） |
 | `{安装目录}\Appdata\ui-settings.json` | 界面偏好（JSON：主题、上网网卡、托盘与登录偏好等） |
 | `{安装目录}\Appdata\credentials.json` | 凭据（密码为 DPAPI 密文，含 SchemaVersion 校验） |
-| `{安装目录}\Appdata\adapter-priority.json` | 系统首选网卡的恢复记录（改前原值，恢复成功后删除） |
 | `{安装目录}\Appdata\adapter-priority-result-*.json` 等 | 内部子命令的结果文件（旧版提权流程的历史残留；定时清理按 1 天保留） |
 | `{安装目录}\Log\autologin.log` | 日志（按大小滚动，自动脱敏） |
 | `{安装目录}\Backup\hosts.backup.yyyyMMdd-HHmmss.txt` | 写入 hosts 前的原文备份（内容没变化不备份、相同内容复用；保留最近 10 份） |
 | `{安装目录}\Backup\appsettings.json.bak` | 旧版单一 JSON 配置迁移成 YAML 后的备份（可回滚，程序不再读取） |
+| `{安装目录}\Backup\adapter-priority.json` | 系统首选网卡的恢复记录（修改系统跃点前的备份，恢复成功后删除） |
 
 **从旧版升级**：首次启动时若发现旧数据目录 `%AppData%\AutologinForDrcom`（程序自动识别），会按类别把文件复制到安装目录的
-`Appdata` / `Log` / `Backup`（目标已存在则跳过），旧文件保留不删；之后只读写安装目录。卸载程序不会删除这三个目录及其内容，
-需要彻底清理时手动删除即可。打包验证脚本通过环境变量 `AUTOLOGIN_DATA_DIR` 把数据根目录指向临时目录，不影响真实数据。
+`Appdata` / `Log` / `Backup`（目标已存在则跳过）；**复制成功后删除旧文件，旧目录清空后自动删除**（处理失败的文件保留在旧目录，下次启动重试）。之后只读写安装目录。**卸载程序会删除这三个目录及其全部内容**
+（升级安装不删，否则会丢配置与日志）。打包验证脚本通过环境变量 `AUTOLOGIN_DATA_DIR` 把数据根目录指向临时目录，不影响真实数据。
 
-**数据目录会自己清理**：程序启动时清一次，之后每 24 小时一次（`AutoLoginNet.Core\DataDirectoryCleaner.cs` +
-`AutoLoginNet.App\Infrastructure\DataCleanupScheduler.cs`）。策略保守、只动下面两类文件：
+**数据与备份目录会自己清理**：程序启动时清一次，之后每 24 小时一次（`AutoLoginNet.Core\DataDirectoryCleaner.cs` +
+`AutoLoginNet.App\Infrastructure\DataCleanupScheduler.cs`）。策略保守、只动下面两类文件（hosts 备份在 `Backup` 目录、结果文件在 `Appdata` 目录）：
 
 - `hosts.backup.*.txt`：按备份时间保留最近 10 份，更早的删除（只有内容变化时才生成备份，内容相同会复用旧文件；不回收仍会慢慢累积）；
 - 内部子命令的结果文件（`adapter-priority-result-*.json` / `dns-result-*.json` / `hosts-result-*.json`）：只删超过 1 天的，

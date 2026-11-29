@@ -42,7 +42,7 @@ public sealed record DataCleanupReport(int DeletedHostsBackups, int DeletedResul
 }
 
 /// <summary>
-/// 应用数据目录清理器：回收 hosts 备份与提权结果文件的残留。
+/// 数据与备份目录清理器：回收 Backup 里的 hosts 备份与 Appdata 里的提权结果文件残留。
 /// <para>
 /// 数据目录（<see cref="AppPaths.DataDirectory"/>）里有两类「只增不减」的文件：
 /// </para>

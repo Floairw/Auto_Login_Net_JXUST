@@ -20,9 +20,12 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 ### 数据与日志目录
 
 - 数据、日志、备份从 `%AppData%\AutologinForDrcom` 改到与安装位置一致的目录下：`Appdata`（配置、凭据、界面偏好、快照等）、`Log`（日志与滚动文件）、`Backup`（hosts 备份与旧配置备份）。
-- 首次启动时把旧版 `%AppData%\AutologinForDrcom` 下的文件按类别自动复制到对应子目录（目标已存在则跳过，不删除旧文件）；旧 `appsettings.json` 迁移出的 `.bak` 也放进 `Backup`。
+- 首次启动时把旧版 `%AppData%\AutologinForDrcom` 下的文件按类别自动复制到对应子目录，**复制成功后删除旧文件、旧目录清空后自动删除**（处理失败的文件保留，下次启动重试）；旧 `appsettings.json` 迁移出的 `.bak` 也放进 `Backup`。
 - 设置页「打开数据目录」改为打开安装目录（三个子目录可见）；日志页「打开日志目录」直接打开 `Log`。
 - 程序本身以管理员运行，写安装目录不受影响；打包验证脚本仍用 `AUTOLOGIN_DATA_DIR` 隔离数据根目录。
+- 系统首选网卡的恢复记录 `adapter-priority.json` 属于「修改系统跃点前的备份」，从 `Appdata` 移到 `Backup`，恢复功能从同一位置读写；旧数据迁移时该文件与 `*.bak` 也归入 `Backup`。
+- 卸载程序会删除 `Appdata` / `Log` / `Backup` 及其全部内容；升级安装卸载旧版时跳过删除，避免升级丢配置与日志。
+- 升级兼容：上一版把 hosts 备份、跃点快照、旧配置 `.bak` 平铺在 `Appdata`，首次启动时自动搬到 `Backup`（目标已存在则跳过）。
 
 ## 2026-11-24
 

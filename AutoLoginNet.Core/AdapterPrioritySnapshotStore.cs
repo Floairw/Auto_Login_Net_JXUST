@@ -7,12 +7,13 @@ namespace AutoLoginNet;
 /// 「应用优先网卡」前的原跃点快照存储。
 /// <para>
 /// 快照必须跨进程、跨重启保留：用户白天切了网卡，晚上重启后仍要能一键恢复原跃点。
-/// 因此落盘到应用数据目录，与其他设置文件同目录、同样的原子写。
+/// 它本质是「修改系统跃点前的备份」，因此落在安装目录下的 Backup 目录（与其他备份文件一起），
+/// 恢复功能从同一位置读取；同样使用原子写。
 /// </para>
 /// </summary>
 public sealed class AdapterPrioritySnapshotStore
 {
-    /// <summary>默认文件名：%AppData%\AutologinForDrcom\adapter-priority.json。</summary>
+    /// <summary>默认文件名：安装目录\Backup\adapter-priority.json。</summary>
     public const string FileName = "adapter-priority.json";
 
     private readonly string _path;
@@ -25,9 +26,9 @@ public sealed class AdapterPrioritySnapshotStore
             : path;
     }
 
-    /// <summary>默认存储位置。</summary>
+    /// <summary>默认存储位置（安装目录下的 Backup）。</summary>
     public static AdapterPrioritySnapshotStore CreateDefault()
-        => new(Path.Combine(AppPaths.DataDirectory, FileName));
+        => new(Path.Combine(AppPaths.BackupDirectory, FileName));
 
     /// <summary>快照文件路径。</summary>
     public string FilePath => _path;

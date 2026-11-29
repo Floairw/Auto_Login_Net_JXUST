@@ -14,7 +14,7 @@ public partial class App : Application
     /// <summary>窗口创建前收到的「第二次启动」置前请求，待窗口就绪后补做。</summary>
     private volatile bool _pendingForegroundRequest;
 
-    /// <summary>数据目录定时清理（hosts 备份、提权结果文件残留）。</summary>
+    /// <summary>数据与备份目录定时清理（hosts 备份、提权结果文件残留）。</summary>
     private DataCleanupScheduler? _cleanupScheduler;
 
     public App()

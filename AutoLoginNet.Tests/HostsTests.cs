@@ -291,6 +291,26 @@ public sealed class WindowsHostsFileServiceTests
     }
 
     [TestMethod]
+    public async Task Apply_DefaultBackupGoesToBackupDirectory()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
+
+        var options = new AppOptions();
+        options.Normalize();
+        // 不传 backupDirectory：默认落在安装目录下的 Backup（测试进程里是测试输出目录\Backup）
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath);
+
+        HostsApplyResult applied = await service.ApplyAsync();
+
+        Assert.IsTrue(applied.Success, applied.Message);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(applied.BackupPath), "备份路径不能为空");
+        Assert.AreEqual(AppPaths.BackupDirectory, Path.GetDirectoryName(applied.BackupPath), "hosts 备份必须落在 Backup 目录");
+        try { File.Delete(applied.BackupPath); } catch { }
+    }
+
+    [TestMethod]
     public async Task GetState_WithDriftedBlock_ReportsOutdated()
     {
         using var dir = new TempDirectory();

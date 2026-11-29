@@ -35,6 +35,15 @@ public sealed class AppPathsTests
     }
 
     [TestMethod]
+    public void AdapterPrioritySnapshot_DefaultsToBackupDirectory()
+    {
+        Assert.AreEqual(
+            AppPaths.BackupDirectory,
+            Path.GetDirectoryName(AdapterPrioritySnapshotStore.CreateDefault().FilePath),
+            "跃点修改前的快照属于备份，必须放 Backup 目录");
+    }
+
+    [TestMethod]
     public void ConfigAndStateFiles_LiveInDataDirectory()
     {
         string[] files =

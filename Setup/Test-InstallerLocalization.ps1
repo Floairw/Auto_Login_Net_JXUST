@@ -68,6 +68,11 @@ Test-Cell '下一步按钮' "SELECT Text FROM Control WHERE Dialog_='LicenseAgre
 Test-Cell '取消按钮' "SELECT Text FROM Control WHERE Dialog_='LicenseAgreementDlg' AND Control='Cancel'" '取消'
 Test-Cell '进度页状态标签' "SELECT Text FROM Control WHERE Dialog_='ProgressDlg' AND Control='StatusLabel'" '状态'
 
+# 卸载时要删除安装目录下的数据/日志/备份；升级卸载旧版时必须跳过（否则升级会丢数据）
+# Type=98 是「34（exe 命令）+ 64（忽略返回码）」：删除失败不阻塞卸载
+Test-Cell '卸载清理动作类型' "SELECT Type FROM CustomAction WHERE Action='DeleteUserDataDirectories'" '98'
+Test-Cell '卸载清理动作条件' "SELECT Condition FROM InstallExecuteSequence WHERE Action='DeleteUserDataDirectories'" 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+
 # 目标文件夹页必须带「创建桌面快捷方式」勾选框，且默认勾选（INSTALLDESKTOPSHORTCUT=1）
 Test-Cell '桌面快捷方式勾选框' "SELECT Text FROM Control WHERE Dialog_='InstallDirDlg' AND Control='DesktopShortcutCheckBox'" '创建桌面快捷方式'
 $desktopShortcutDefault = Get-MsiValue "SELECT Value FROM Property WHERE Property='INSTALLDESKTOPSHORTCUT'"
