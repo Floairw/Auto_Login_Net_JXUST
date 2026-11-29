@@ -85,7 +85,10 @@ for ($round = 0; $round -lt 2; $round++) {
         $seedLines.Add(('{0} [{1}] ({2}) {3}' -f $ts, $parts[0], $parts[1], $parts[2]))
     }
 }
-$seedLog = Join-Path $verifyDataDir 'autologin.log'
+# 新版把数据、日志、备份分到数据根目录下的 Appdata / Log / Backup 三个子目录
+$seedLogDir = Join-Path $verifyDataDir 'Log'
+New-Item -ItemType Directory -Path $seedLogDir -Force | Out-Null
+$seedLog = Join-Path $seedLogDir 'autologin.log'
 Set-Content -LiteralPath $seedLog -Value $seedLines -Encoding utf8
 
 function Remove-VerifyDataDir {

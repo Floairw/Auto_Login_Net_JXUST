@@ -38,7 +38,8 @@ public sealed class WindowsHostsFileService : IHostsFileService
     private readonly string _backupDirectory;
 
     /// <param name="backupDirectory">
-    /// 备份目录，默认应用数据目录；测试与便携部署可指向别处，避免污染真实数据。
+    /// 备份目录，默认 <see cref="AppPaths.BackupDirectory"/>（安装目录下的 Backup）；
+    /// 测试与便携部署可指向别处，避免污染真实数据。
     /// </param>
     public WindowsHostsFileService(
         AppOptions options,
@@ -49,7 +50,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _log = log ?? throw new ArgumentNullException(nameof(log));
         FilePath = string.IsNullOrWhiteSpace(hostsPath) ? DefaultHostsPath : hostsPath;
-        _backupDirectory = string.IsNullOrWhiteSpace(backupDirectory) ? AppPaths.DataDirectory : backupDirectory;
+        _backupDirectory = string.IsNullOrWhiteSpace(backupDirectory) ? AppPaths.BackupDirectory : backupDirectory;
     }
 
     public string FilePath { get; }

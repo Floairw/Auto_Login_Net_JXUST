@@ -315,6 +315,23 @@ public sealed class YamlSettingsServiceTests
     }
 
     [TestMethod]
+    public void Load_LegacyJson_BackupGoesToBackupDirectory()
+    {
+        using var dir = new TempDirectory();
+        using var backup = new TempDirectory();
+        File.WriteAllText(dir.File("appsettings.json"), """
+            { "auth": { "host": "10.2.2.2" } }
+            """);
+
+        AppOptions options = new YamlSettingsService(dir.Path, new RecordingLogService(), backup.Path).Load();
+
+        Assert.AreEqual("10.2.2.2", options.Auth.Host);
+        Assert.IsTrue(File.Exists(Path.Combine(backup.Path, "appsettings.json.bak")), "旧配置备份应放进 Backup 目录");
+        Assert.IsFalse(File.Exists(dir.File("appsettings.json.bak")));
+        Assert.IsFalse(File.Exists(dir.File("appsettings.json")));
+    }
+
+    [TestMethod]
     public void Load_LegacyUiSettings_MigratesSniSwitches()
     {
         using var dir = new TempDirectory();

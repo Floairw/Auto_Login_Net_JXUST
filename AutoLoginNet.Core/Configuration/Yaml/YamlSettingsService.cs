@@ -49,11 +49,15 @@ public sealed class YamlSettingsService : ISettingsService
 
     private readonly ILogService _log;
 
-    public YamlSettingsService(string directoryPath, ILogService log)
+    /// <summary>旧配置备份（appsettings.json.bak）所在目录；未指定时与数据目录相同。</summary>
+    private readonly string _backupDirectory;
+
+    public YamlSettingsService(string directoryPath, ILogService log, string? backupDirectoryPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
         DirectoryPath = directoryPath;
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _backupDirectory = string.IsNullOrWhiteSpace(backupDirectoryPath) ? directoryPath : backupDirectoryPath;
         FilePaths = FileNames.Select(name => Path.Combine(directoryPath, name)).ToList();
     }
 
@@ -75,6 +79,9 @@ public sealed class YamlSettingsService : ISettingsService
 
     private string LegacySettingsPath => Path.Combine(DirectoryPath, "appsettings.json");
 
+    /// <summary>旧配置迁移后的备份文件路径（放在 Backup 目录）。</summary>
+    private string LegacyBackupPath => Path.Combine(_backupDirectory, "appsettings.json.bak");
+
     private string UiSettingsPath => Path.Combine(DirectoryPath, "ui-settings.json");
 
     public AppOptions Load()
@@ -92,7 +99,7 @@ public sealed class YamlSettingsService : ISettingsService
             // 上次迁移只写出了一部分文件（旧 JSON 还在、又没有 .bak）：
             // 重新迁移，否则旧配置会被静默忽略，用户只能看到一部分默认值。
             if (File.Exists(LegacySettingsPath)
-                && !File.Exists(LegacySettingsPath + ".bak")
+                && !File.Exists(LegacyBackupPath)
                 && !FilePaths.All(File.Exists))
             {
                 _log.Warn("检测到上次配置迁移未完成，正在重新迁移旧 appsettings.json", "配置");
@@ -169,7 +176,8 @@ public sealed class YamlSettingsService : ISettingsService
         {
             try
             {
-                File.Move(LegacySettingsPath, LegacySettingsPath + ".bak", overwrite: true);
+                Directory.CreateDirectory(_backupDirectory);
+                File.Move(LegacySettingsPath, LegacyBackupPath, overwrite: true);
                 _log.Info("旧 appsettings.json 已迁移为 YAML 并改名为 appsettings.json.bak", "配置");
             }
             catch (Exception ex)

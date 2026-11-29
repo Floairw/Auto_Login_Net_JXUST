@@ -30,6 +30,10 @@ public sealed class AppServices
 
     public AppServices()
     {
+        // 数据/日志/备份都放在与安装位置一致的目录下：先建目录，再把旧版 %AppData% 数据搬过来
+        AppPaths.EnsureDirectories();
+        int migratedFiles = LegacyDataMigration.MigrateIfNeeded();
+
         // 日志要先就绪，后续所有服务与配置读取才能留下线索
         var bootstrapOptions = new AppOptions();
         bootstrapOptions.Normalize();
@@ -40,8 +44,13 @@ public sealed class AppServices
             bootstrapOptions.Logging.RetainedFileCount,
             bootstrapOptions.Logging.InMemoryCapacity);
 
+        if (migratedFiles > 0)
+        {
+            Log.Info($"已从旧数据目录迁移 {migratedFiles} 个文件到安装目录下的 Appdata/Log/Backup", "应用");
+        }
+
         // 业务配置已按功能拆分到数据目录下的六个 YAML 文件（旧 appsettings.json 首次启动自动迁移）
-        Settings = new YamlSettingsService(AppPaths.DataDirectory, Log);
+        Settings = new YamlSettingsService(AppPaths.DataDirectory, Log, AppPaths.BackupDirectory);
         Options = Settings.Load();
 
         HttpClient = CreateHttpClient(Options);

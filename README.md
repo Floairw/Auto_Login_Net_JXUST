@@ -11,7 +11,7 @@
 
 ## 下载与安装
 
-安装包都是**简体中文向导**，装到 `Program Files`、自动创建开始菜单快捷方式；**桌面快捷方式默认创建**，安装时可选择「自定义」取消勾选（同一页也能改安装目录）。升级时自动卸载已安装的版本并原地覆盖。两种版本的界面和功能完全相同，**只有携带的运行时不同**，按目标机器情况选一个即可（同一 `UpgradeCode`，不能同时装）。
+安装包都是**简体中文向导**，装到 `Program Files`、自动创建开始菜单快捷方式；**桌面快捷方式默认创建**，「目标文件夹」页底部的「创建桌面快捷方式」勾选框可取消（同一页也能改安装目录）。升级时自动卸载已安装的版本并原地覆盖。两种版本的界面和功能完全相同，**只有携带的运行时不同**，按目标机器情况选一个即可（同一 `UpgradeCode`，不能同时装）。
 
 **日常只出两种版本：全内置（文件名带 `-was-fd`）与框架依赖（不带形态后缀）。** 早先那个「自包含 .NET」版（只带 .NET、仍要求系统装 Windows App Runtime，31.3 MB）已停止交付——它省下的 16 MB 换来的是「装不上就闪退」，不划算。
 
@@ -269,7 +269,7 @@ IPv4 接口跃点与默认路由跃点（程序以管理员身份运行，操作
 
 ## 配置
 
-业务配置位于 `%AppData%\AutologinForDrcom\`，按功能拆成 6 个 YAML 文件：首次在设置页保存时生成；从旧版升级则在首次启动时自动迁移（见文末「旧版配置的自动迁移」）。每个文件只放一类配置，改其中一项不会牵动其余文件。
+业务配置位于安装目录下的 `Appdata\`，按功能拆成 6 个 YAML 文件：首次在设置页保存时生成；从旧版升级则在首次启动时自动迁移（见「旧版配置的自动迁移」）。每个文件只放一类配置，改其中一项不会牵动其余文件。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -398,6 +398,8 @@ pingTargets:
 
 ### 旧版配置的自动迁移
 
+- 旧版数据目录 `%AppData%\AutologinForDrcom` 下的文件会先整体复制到安装目录的三个子目录（配置类进 `Appdata`、`autologin.log*` 进 `Log`、
+  `hosts.backup.*.txt` 进 `Backup`；目标已存在则跳过，旧文件不删除）。
 - 首次启动时数据目录里没有任何 YAML、且存在旧 `appsettings.json`：读取旧 JSON 拆成 6 个 YAML，6 个文件都写成功后把旧文件改名为 `appsettings.json.bak`（保留可回滚，程序不再读取）。写入失败则不改名，避免旧配置被藏起来。
 - 旧 `appsettings.json` 里的 `tools.enableHostsFeature`、`tools.enableSniFixFeature`、`tools.hostsEntries` 分别落到 `hosts.yaml` 的 `enabled` / `entries` 与 `sni-fix.yaml` 的 `enabled`；旧 `ui-settings.json` 的 `sniFix` 分组开关在 `sni-fix.yaml` 不存在时迁入该文件。
 - 六个 YAML 全部生成后才把旧 JSON 改名为 `.bak`；若上次迁移只写出了一部分文件（旧 JSON 还在、又没有 `.bak`），下次启动会重新迁移，避免旧配置被静默忽略。
@@ -409,16 +411,22 @@ pingTargets:
 
 ## 数据与安全
 
+数据、日志、备份都在**安装目录**（与程序 exe 同目录）下，分三个子目录：
+
 | 路径 | 内容 |
 | --- | --- |
-| `%AppData%\AutologinForDrcom\credentials.json` | 凭据（密码为 DPAPI 密文，含 SchemaVersion 校验） |
-| `%AppData%\AutologinForDrcom\{auth,app,dns,hosts,sni-fix,tools}.yaml` | 业务配置：6 个 YAML 文件按功能拆分（从旧版升级时由 `appsettings.json` 自动迁移生成） |
-| `%AppData%\AutologinForDrcom\appsettings.json.bak` | 旧版单一 JSON 配置的备份（迁移成功后由 `appsettings.json` 改名；程序不再读取） |
-| `%AppData%\AutologinForDrcom\ui-settings.json` | 界面偏好（JSON：主题、上网网卡、托盘与登录偏好等） |
-| `%AppData%\AutologinForDrcom\autologin.log` | 日志（按大小滚动，自动脱敏） |
-| `%AppData%\AutologinForDrcom\hosts.backup.yyyyMMdd-HHmmss.txt` | 写入 hosts 前的原文备份（内容没变化不备份、相同内容复用；保留最近 10 份） |
-| `%AppData%\AutologinForDrcom\adapter-priority.json` | 系统首选网卡的恢复记录（改前原值，恢复成功后删除） |
-| `%AppData%\AutologinForDrcom\adapter-priority-result-*.json` 等 | 内部子命令的结果文件（旧版提权流程的历史残留；定时清理按 1 天保留） |
+| `{安装目录}\Appdata\{auth,app,dns,hosts,sni-fix,tools}.yaml` | 业务配置：6 个 YAML 文件按功能拆分（旧版数据首次启动自动迁入） |
+| `{安装目录}\Appdata\ui-settings.json` | 界面偏好（JSON：主题、上网网卡、托盘与登录偏好等） |
+| `{安装目录}\Appdata\credentials.json` | 凭据（密码为 DPAPI 密文，含 SchemaVersion 校验） |
+| `{安装目录}\Appdata\adapter-priority.json` | 系统首选网卡的恢复记录（改前原值，恢复成功后删除） |
+| `{安装目录}\Appdata\adapter-priority-result-*.json` 等 | 内部子命令的结果文件（旧版提权流程的历史残留；定时清理按 1 天保留） |
+| `{安装目录}\Log\autologin.log` | 日志（按大小滚动，自动脱敏） |
+| `{安装目录}\Backup\hosts.backup.yyyyMMdd-HHmmss.txt` | 写入 hosts 前的原文备份（内容没变化不备份、相同内容复用；保留最近 10 份） |
+| `{安装目录}\Backup\appsettings.json.bak` | 旧版单一 JSON 配置迁移成 YAML 后的备份（可回滚，程序不再读取） |
+
+**从旧版升级**：首次启动时若发现旧数据目录 `%AppData%\AutologinForDrcom`（程序自动识别），会按类别把文件复制到安装目录的
+`Appdata` / `Log` / `Backup`（目标已存在则跳过），旧文件保留不删；之后只读写安装目录。卸载程序不会删除这三个目录及其内容，
+需要彻底清理时手动删除即可。打包验证脚本通过环境变量 `AUTOLOGIN_DATA_DIR` 把数据根目录指向临时目录，不影响真实数据。
 
 **数据目录会自己清理**：程序启动时清一次，之后每 24 小时一次（`AutoLoginNet.Core\DataDirectoryCleaner.cs` +
 `AutoLoginNet.App\Infrastructure\DataCleanupScheduler.cs`）。策略保守、只动下面两类文件：

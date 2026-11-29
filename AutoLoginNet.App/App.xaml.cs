@@ -191,7 +191,7 @@ public partial class App : Application
     {
         try
         {
-            var cleaner = new DataDirectoryCleaner(AppPaths.DataDirectory, Services.Log);
+            var cleaner = new DataDirectoryCleaner(AppPaths.DataDirectory, AppPaths.BackupDirectory, Services.Log);
             _cleanupScheduler = new DataCleanupScheduler(cleaner, Services.Log);
             _cleanupScheduler.Start();
         }

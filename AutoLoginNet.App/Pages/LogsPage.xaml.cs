@@ -100,5 +100,5 @@ public sealed partial class LogsPage : Page
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
-        => ShellHelper.OpenFolder(AppPaths.DataDirectory);
+        => ShellHelper.OpenFolder(AppPaths.LogDirectory);
 }

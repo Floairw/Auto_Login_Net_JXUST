@@ -43,7 +43,8 @@ public sealed class SettingsViewModel : ObservableObject
         _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
 
         SaveCommand = new RelayCommand(Save);
-        OpenDataFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.DataDirectory));
+        // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
+        OpenDataFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.RootDirectory));
         ResetCommand = new RelayCommand(ResetToDefaults);
     }
 
@@ -60,7 +61,8 @@ public sealed class SettingsViewModel : ObservableObject
 
     public string LogFilePath => _services.Log.LogFilePath;
 
-    public string DataDirectory => AppPaths.DataDirectory;
+    /// <summary>数据根目录（与安装位置一致）：Appdata / Log / Backup 三个子目录都在它下面。</summary>
+    public string RootDirectory => AppPaths.RootDirectory;
 
     public ThemeMode Theme
     {

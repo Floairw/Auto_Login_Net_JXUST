@@ -78,7 +78,17 @@ public sealed class DataDirectoryCleaner
 
     private readonly ILogService _log;
 
+    /// <summary>数据目录与备份目录相同（测试或旧布局）。</summary>
     public DataDirectoryCleaner(string directoryPath, ILogService log, DataCleanupOptions? options = null)
+        : this(directoryPath, directoryPath, log, options)
+    {
+    }
+
+    /// <param name="directoryPath">数据目录（提权结果文件所在处）。</param>
+    /// <param name="backupDirectoryPath">hosts 备份所在目录；为空时与数据目录相同。</param>
+    /// <param name="log">日志。</param>
+    /// <param name="options">清理策略。</param>
+    public DataDirectoryCleaner(string directoryPath, string backupDirectoryPath, ILogService log, DataCleanupOptions? options = null)
     {
         if (string.IsNullOrWhiteSpace(directoryPath))
         {
@@ -87,11 +97,15 @@ public sealed class DataDirectoryCleaner
 
         _log = log ?? throw new ArgumentNullException(nameof(log));
         DirectoryPath = directoryPath;
+        BackupDirectoryPath = string.IsNullOrWhiteSpace(backupDirectoryPath) ? directoryPath : backupDirectoryPath;
         Options = options ?? new DataCleanupOptions();
     }
 
-    /// <summary>要清理的目录。</summary>
+    /// <summary>要清理的数据目录（提权结果文件）。</summary>
     public string DirectoryPath { get; }
+
+    /// <summary>hosts 备份所在目录。</summary>
+    public string BackupDirectoryPath { get; }
 
     /// <summary>当前清理策略。</summary>
     public DataCleanupOptions Options { get; }
@@ -103,11 +117,6 @@ public sealed class DataDirectoryCleaner
     /// <param name="now">当前时间（测试可注入固定值，便于断言保留期限）。</param>
     public DataCleanupReport Run(DateTimeOffset? now = null)
     {
-        if (!System.IO.Directory.Exists(DirectoryPath))
-        {
-            return new DataCleanupReport(0, 0, 0);
-        }
-
         int failures = 0;
         int deletedBackups = CleanupHostsBackups(ref failures);
         int deletedResults = CleanupStaleResultFiles((now ?? DateTimeOffset.Now).UtcDateTime, ref failures);
@@ -120,11 +129,16 @@ public sealed class DataDirectoryCleaner
     /// <summary>保留最新的若干份 hosts 备份，删除更早的。</summary>
     private int CleanupHostsBackups(ref int failures)
     {
+        if (!System.IO.Directory.Exists(BackupDirectoryPath))
+        {
+            return 0;
+        }
+
         List<string> backups;
         try
         {
             backups = System.IO.Directory
-                .EnumerateFiles(DirectoryPath, HostsBackupPattern)
+                .EnumerateFiles(BackupDirectoryPath, HostsBackupPattern)
                 .OrderByDescending(BackupTime)
                 .ThenByDescending(LastWriteTimeUtc)
                 .ToList();
@@ -156,6 +170,11 @@ public sealed class DataDirectoryCleaner
     /// <summary>删除超过保留时长的提权结果文件（正常流程读完即删，剩下的都是残留）。</summary>
     private int CleanupStaleResultFiles(DateTime nowUtc, ref int failures)
     {
+        if (!System.IO.Directory.Exists(DirectoryPath))
+        {
+            return 0;
+        }
+
         DateTime cutoff = nowUtc - Options.StaleResultFileAge;
         int deleted = 0;
 

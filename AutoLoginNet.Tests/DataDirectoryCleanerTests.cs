@@ -174,6 +174,47 @@ public sealed class DataDirectoryCleanerTests
     }
 
     [TestMethod]
+    public void Run_UsesSeparateBackupDirectory()
+    {
+        using var data = new TempDirectory();
+        using var backup = new TempDirectory();
+        for (int i = 0; i < 13; i++)
+        {
+            File.WriteAllText(
+                Path.Combine(backup.Path, $"hosts.backup.{Start.AddMinutes(i):yyyyMMdd-HHmmss}.txt"),
+                "x");
+        }
+        string staleResult = ResultPath(data, "dns-result", DateTime.UtcNow.AddDays(-3));
+
+        var cleaner = new DataDirectoryCleaner(data.Path, backup.Path, new RecordingLogService());
+        DataCleanupReport report = cleaner.Run();
+
+        Assert.AreEqual(3, report.DeletedHostsBackups, "hosts 备份应在 Backup 目录里清理");
+        Assert.AreEqual(1, report.DeletedResultFiles, "结果文件应在数据目录里清理");
+        Assert.AreEqual(10, Directory.GetFiles(backup.Path, "hosts.backup.*.txt").Length);
+        Assert.IsFalse(File.Exists(staleResult));
+    }
+
+    [TestMethod]
+    public void Run_IgnoresBackupsInDataDirectory_WhenBackupDirectorySpecified()
+    {
+        using var data = new TempDirectory();
+        using var backup = new TempDirectory();
+        for (int i = 0; i < 12; i++)
+        {
+            File.WriteAllText(
+                Path.Combine(data.Path, $"hosts.backup.{Start.AddMinutes(i):yyyyMMdd-HHmmss}.txt"),
+                "x");
+        }
+
+        var cleaner = new DataDirectoryCleaner(data.Path, backup.Path, new RecordingLogService());
+        DataCleanupReport report = cleaner.Run();
+
+        Assert.AreEqual(0, report.DeletedHostsBackups, "备份目录之外的文件不归它管");
+        Assert.AreEqual(12, Directory.GetFiles(data.Path, "hosts.backup.*.txt").Length);
+    }
+
+    [TestMethod]
     public void Run_ReturnsEmptyReportWhenDirectoryMissing()
     {
         using var dir = new TempDirectory();

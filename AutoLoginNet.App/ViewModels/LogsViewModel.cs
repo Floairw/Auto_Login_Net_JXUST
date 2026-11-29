@@ -84,7 +84,7 @@ public sealed class LogsViewModel : ObservableObject
 
         RefreshCommand = new AsyncRelayCommand(RefreshAsync);
         ClearCommand = new AsyncRelayCommand(ClearAsync);
-        OpenFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.DataDirectory));
+        OpenFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.LogDirectory));
 
         _services.Log.EntryWritten += OnEntryWritten;
     }
