@@ -128,6 +128,23 @@ public sealed class JsonCredentialStoreTests
     }
 
     [TestMethod]
+    public void Save_LogsRedactedAccountOnly()
+    {
+        using var dir = new TempDirectory();
+        var log = new RecordingLogService();
+        var store = new JsonCredentialStore(dir.File("credentials.json"), new FakeCredentialProtector(), log);
+
+        store.Save("2024001@cmcc", "p", OperatorKind.Mobile);
+
+        Assert.IsFalse(
+            log.Entries.Any(e => e.Message.Contains("2024001@cmcc", StringComparison.Ordinal)),
+            "日志不得出现完整账号");
+        Assert.IsTrue(
+            log.Entries.Any(e => e.Message.Contains("20***1@cmcc", StringComparison.Ordinal)),
+            "日志应保留脱敏账号便于排查");
+    }
+
+    [TestMethod]
     public void Record_DefaultSchemaVersionIsZero_SoLegacyFilesAreDetected()
         => Assert.AreEqual(0, new CredentialRecord().SchemaVersion, "默认值必须为 0，否则旧文件会被误判为新格式");
 }

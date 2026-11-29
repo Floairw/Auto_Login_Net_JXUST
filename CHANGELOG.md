@@ -74,6 +74,19 @@ v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
 
 用例数由 364 调整为 340（删除随死代码一起移除的用例；文档同步移除命令行参数表中已删除的内部子命令）。测试中能改用等价生产 API 的断言保留（`ApplyManagedBlock` → `ApplyBlock(.., HostsBlocks.Campus, ..)`、`BeginMarker` → `HostsBlocks.CampusBeginMarker`、`GetStateAsync` → `GetBlockStateAsync`、`ExtractManagedEntries` → `ExtractBlockEntries`）。
 
+### 健壮性修复
+
+- **hosts 文件编码保真**：读取顺序改为「UTF-8 BOM → 严格 UTF-8 → Latin1 字节回退」，写回沿用判定编码，备份保存原始字节、写后按字节校验与回滚。GBK/ANSI 编码 hosts 中的中文注释不再被 U+FFFD 永久覆盖。托管块标记同时改为纯 ASCII（旧中文标记仍可识别，下一次应用时自动迁移）——非 UTF-8 文件按 Latin1 写回时，非 ASCII 标记会被 best-fit 成别的字符，导致程序认不出自己写的块。
+- **DNS 残留备选清理**：设置新 DNS 前先以 `source=dhcp` 清空旧静态列表；回读校验同时比对 IsStatic、首选与备选，旧备选残留或备选写入失败会判定失败并恢复原配置。
+- **日志脱敏补全**：值匹配不再把 `;` 当边界（`user_password=abc;def` 整体遮罩）；新增 `LogRedactor.RedactAccount`，凭据存储与认证日志统一按「前 2 位 + *** + 末 1 位」输出账号。
+- **认证响应限长与编码回退**：最多读取 64 KB（超出截断并记 Warn），按 `Content-Type` 的 charset 解码、未知 charset 回退 UTF-8，避免异常响应撑爆内存或中文乱码。
+- **登录状态机复位**：`LoginAsync` 增加 try/finally，未预期异常时把 Detecting/Authenticating 复位为 Idle，避免按钮永久禁用只能重启。
+- **退出清理超时**：退出前移除 hosts 托管块最多等 5 秒，超时跳过清理直接退出，避免 hosts 被占用或安全软件锁定时程序关不掉。
+- **async void 兜底**：日志页「清空」、设置页「保存 / 恢复默认」补 try/catch 并记日志，不再依赖被调方法内部吞异常。
+- **日志集合并发**：`LogsViewModel` 对共享日志列表的读取统一持锁取快照，避免与后台追加并发时计数错乱。
+
+测试用例由 340 增至 361（新增 hosts 编码保真与旧标记迁移、DNS 备选清理、脱敏与响应读取等回归用例）。
+
 ## 2026-11-24
 
 **业务配置从单一 `appsettings.json` 改为六个 YAML 文件按功能拆分：DNS 提供商与 SNI 修复域名表不再硬编码在代码里，旧 JSON 在首次启动时自动迁移并改名为 `.bak`。**

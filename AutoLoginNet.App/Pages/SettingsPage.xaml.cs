@@ -35,6 +35,11 @@ public sealed partial class SettingsPage : Page
         {
             ViewModel.Save();
         }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"保存设置失败：{ex}", "设置");
+        }
         finally
         {
             App.MainWindow?.SetBusy(false);
@@ -43,18 +48,26 @@ public sealed partial class SettingsPage : Page
 
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
-        bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
-            XamlRoot,
-            "恢复默认配置",
-            "将把认证服务器、工具地址等配置恢复为默认值（不会删除已保存的凭据）。确定继续吗？",
-            "恢复默认");
-
-        if (!confirmed)
+        try
         {
-            return;
-        }
+            bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
+                XamlRoot,
+                "恢复默认配置",
+                "将把认证服务器、工具地址等配置恢复为默认值（不会删除已保存的凭据）。确定继续吗？",
+                "恢复默认");
 
-        ViewModel.ResetToDefaults();
+            if (!confirmed)
+            {
+                return;
+            }
+
+            ViewModel.ResetToDefaults();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"恢复默认配置失败：{ex}", "设置");
+        }
     }
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)

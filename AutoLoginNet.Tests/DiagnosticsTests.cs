@@ -19,6 +19,28 @@ public sealed class LogRedactorTests
     }
 
     [TestMethod]
+    public void Redact_MasksValueAcrossSemicolon()
+    {
+        // 旧实现把 ; 当作值终止符，user_password=abc;def 只遮住了 abc
+        string result = LogRedactor.Redact("user_password=abc;def&user_account=alice");
+
+        Assert.IsFalse(result.Contains("def", StringComparison.Ordinal), "分号后的密码片段不得残留");
+        Assert.IsTrue(result.Contains("user_password=***", StringComparison.Ordinal));
+        Assert.IsTrue(result.Contains("user_account=alice", StringComparison.Ordinal), "非敏感参数应保留");
+    }
+
+    [TestMethod]
+    public void Redact_HandlesEscapedJsonQuotes()
+    {
+        // 日志里可能嵌入被再次转义的 JSON 片段：{\"password\":\"...\"}
+        string escaped = LogRedactor.Redact("{\\\"password\\\":\\\"s3cretValue\\\"}");
+        Assert.IsFalse(escaped.Contains("s3cretValue", StringComparison.Ordinal), "转义 JSON 中的密码不得残留");
+
+        string plain = LogRedactor.Redact("{\"password\":\"s3cretValue\"}");
+        Assert.IsFalse(plain.Contains("s3cretValue", StringComparison.Ordinal), "普通 JSON 中的密码不得残留");
+    }
+
+    [TestMethod]
     public void Redact_HandlesColonAndQuotedForms()
     {
         Assert.IsFalse(LogRedactor.Redact("password: \"hunter2\"").Contains("hunter2", StringComparison.Ordinal));
@@ -48,6 +70,27 @@ public sealed class LogRedactorTests
     [TestMethod]
     public void Redact_DoesNotMaskUnrelatedWordsContainingPass()
         => Assert.AreEqual("bypass=1", LogRedactor.Redact("bypass=1"));
+
+    [TestMethod]
+    public void RedactAccount_NullOrEmpty_ReturnsMask()
+    {
+        Assert.AreEqual("***", LogRedactor.RedactAccount(null));
+        Assert.AreEqual("***", LogRedactor.RedactAccount(string.Empty));
+    }
+
+    [TestMethod]
+    public void RedactAccount_ShortAccount_IsFullyMasked()
+    {
+        Assert.AreEqual("***", LogRedactor.RedactAccount("1234"), "不超过 4 个字符时无法保留首尾");
+        Assert.AreEqual("***@cmcc", LogRedactor.RedactAccount("abc@cmcc"), "名字部分过短时只保留运营商后缀");
+    }
+
+    [TestMethod]
+    public void RedactAccount_KeepsFirstTwoAndLastCharacter()
+    {
+        Assert.AreEqual("20***1", LogRedactor.RedactAccount("2024001"));
+        Assert.AreEqual("20***1@cmcc", LogRedactor.RedactAccount("2024001@cmcc"));
+    }
 }
 
 [TestClass]

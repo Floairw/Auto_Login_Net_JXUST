@@ -3,6 +3,7 @@ using AutoLoginNet.Hosts;
 using AutoLoginNet.Tests.Infrastructure;
 using AutoLoginNet.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Text;
 
 namespace AutoLoginNet.Tests;
 
@@ -282,6 +283,64 @@ public sealed class HostsFileManagedBlockTests
         }
 
         return count;
+    }
+
+    [TestMethod]
+    public void ManagedBlockMarkers_AreAsciiOnly()
+    {
+        // 非 ASCII 标记在 Latin1 回退写回时会被 best-fit 成别的 ASCII 字符，程序会认不出自己写的块
+        void AssertAscii(string marker)
+            => Assert.IsTrue(marker.All(c => c < 128), $"托管块标记必须全 ASCII：{marker}");
+
+        AssertAscii(HostsBlocks.CampusBeginMarker);
+        AssertAscii(HostsBlocks.CampusEndMarker);
+        AssertAscii(HostsBlocks.SniFixBeginMarker);
+        AssertAscii(HostsBlocks.SniFixEndMarker);
+    }
+
+    [TestMethod]
+    public void LegacyMarkers_AreRecognizedAsManagedBlockSentinels()
+    {
+        Assert.IsTrue(HostsBlocks.IsBeginMarker(HostsBlocks.LegacyCampusBeginMarker));
+        Assert.IsTrue(HostsBlocks.IsBeginMarker(HostsBlocks.LegacySniFixBeginMarker));
+        Assert.IsTrue(HostsBlocks.IsEndMarker(HostsBlocks.LegacyCampusEndMarker));
+        Assert.IsTrue(HostsBlocks.IsEndMarker(HostsBlocks.LegacySniFixEndMarker));
+        Assert.IsFalse(HostsBlocks.IsBeginMarker(HostsBlocks.CampusEndMarker), "结束标记不能被当成起始标记");
+        Assert.IsFalse(HostsBlocks.IsEndMarker("127.0.0.1 localhost"));
+    }
+
+    [TestMethod]
+    public void ParseUserEntries_SkipsLegacyChineseBlock()
+    {
+        string content = "127.0.0.1 localhost\r\n"
+            + HostsBlocks.LegacyCampusBeginMarker + "\r\n"
+            + "10.16.17.37 jw.jxust.edu.cn\r\n"
+            + HostsBlocks.LegacyCampusEndMarker + "\r\n"
+            + "192.168.1.10 nas.local\r\n";
+
+        List<HostsEntry> user = HostsFile.ParseUserEntries(content);
+
+        Assert.AreEqual(2, user.Count, "旧版中文标记块内的条目不应算作用户条目");
+        Assert.IsTrue(user.Any(e => e.HostName == "nas.local"));
+    }
+
+    [TestMethod]
+    public void TryApplyBlock_MigratesLegacyChineseMarkers()
+    {
+        string legacy = "127.0.0.1 localhost\r\n"
+            + HostsBlocks.LegacyCampusBeginMarker + "\r\n"
+            + "1.2.3.4 stale.jxust.edu.cn\r\n"
+            + HostsBlocks.LegacyCampusEndMarker + "\r\n";
+
+        bool applied = HostsFile.TryApplyBlock(legacy, HostsBlocks.Campus, Defaults(), out string updated);
+
+        Assert.IsTrue(applied);
+        Assert.IsFalse(updated.Contains(HostsBlocks.LegacyCampusBeginMarker, StringComparison.Ordinal), "旧版起始标记应被迁移掉");
+        Assert.IsFalse(updated.Contains(HostsBlocks.LegacyCampusEndMarker, StringComparison.Ordinal), "旧版结束标记应被迁移掉");
+        Assert.IsTrue(updated.Contains(HostsBlocks.CampusBeginMarker, StringComparison.Ordinal), "应写入新的 ASCII 起始标记");
+        Assert.IsTrue(updated.Contains(HostsBlocks.CampusEndMarker, StringComparison.Ordinal), "应写入新的 ASCII 结束标记");
+        Assert.IsFalse(updated.Contains("stale.jxust.edu.cn", StringComparison.Ordinal), "旧块内的规则应被整体替换");
+        Assert.IsTrue(updated.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "用户条目必须保留");
     }
 }
 
@@ -572,6 +631,149 @@ public sealed class WindowsHostsFileServiceTests
         Assert.IsTrue(secondApply.Success, secondApply.Message);
         Assert.AreEqual(firstApply.BackupPath, secondApply.BackupPath, "内容相同的备份应复用，而不是再写一份");
         Assert.AreEqual(2, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length, "只有原文与注入后内容两份备份");
+    }
+
+    [TestMethod]
+    public async Task Apply_NonUtf8Hosts_PreservesUserCommentBytes()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+
+        // 模拟记事本按 ANSI/GBK 保存的 hosts：中文注释是 GBK 字节，不是合法 UTF-8。
+        // 直接写字节数组，不依赖 CodePages 编码提供程序（net10 默认不再内置）。
+        byte[] gbkComment =
+        [
+            0x23, 0x20,                                     // "# "
+            0xD3, 0xC3, 0xBB, 0xA7, 0xD7, 0xA2, 0xCA, 0xCD, // 用户注释
+            0xA3, 0xBA,                                     // 全角冒号
+            0xBD, 0xCC, 0xCE, 0xF1, 0xCF, 0xB5, 0xCD, 0xB3, // 教务系统
+            0x0D, 0x0A,
+        ];
+        byte[] original = [.. gbkComment, .. Encoding.ASCII.GetBytes("127.0.0.1 localhost\r\n")];
+        await File.WriteAllBytesAsync(hostsPath, original);
+
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
+
+        HostsApplyResult applied = await service.ApplyAsync();
+
+        Assert.IsTrue(applied.Success, applied.Message);
+
+        byte[] after = await File.ReadAllBytesAsync(hostsPath);
+
+        // 旧实现用 UTF-8 + 替换回退读取，非 UTF-8 字节会变成 U+FFFD（EF BF BD）再写回，原字节永久丢失
+        Assert.IsTrue(
+            ContainsBytes(after, gbkComment),
+            "非 UTF-8 的用户注释字节必须原样保留，不能被改写成替换字符");
+        Assert.IsFalse(
+            ContainsBytes(after, new byte[] { 0xEF, 0xBF, 0xBD }),
+            "hosts 中不应出现 UTF-8 替换字符");
+        Assert.IsTrue(
+            ContainsBytes(after, Encoding.ASCII.GetBytes(HostsBlocks.CampusBeginMarker)),
+            "托管块应正常写入");
+
+        // 备份保存原始字节，才能做到字节级回滚
+        Assert.IsFalse(string.IsNullOrEmpty(applied.BackupPath), "写入前必须留下备份");
+        CollectionAssert.AreEqual(
+            original,
+            await File.ReadAllBytesAsync(applied.BackupPath),
+            "备份必须与写入前的原始字节完全一致");
+
+        // 重复应用应判定为「内容没有变化」：Latin1 回退时托管块注释会被归一化成 '?'，
+        // 不能让每次点击都重写整个文件。
+        HostsApplyResult second = await service.ApplyAsync();
+        Assert.IsTrue(second.Success, second.Message);
+        Assert.AreEqual(HostsState.Applied, second.State);
+        Assert.AreEqual(string.Empty, second.BackupPath, "内容未变化时不应重写或新增备份");
+        CollectionAssert.AreEqual(after, await File.ReadAllBytesAsync(hostsPath), "重复应用不应改变文件字节");
+    }
+
+    [TestMethod]
+    public async Task Apply_Utf8BomHosts_KeepsSingleBom()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        byte[] bom = { 0xEF, 0xBB, 0xBF };
+        await File.WriteAllBytesAsync(
+            hostsPath,
+            [.. bom, .. Encoding.UTF8.GetBytes("# 用户条目\r\n127.0.0.1 localhost\r\n")]);
+
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
+        HostsApplyResult applied = await service.ApplyAsync();
+
+        Assert.IsTrue(applied.Success, applied.Message);
+
+        byte[] after = await File.ReadAllBytesAsync(hostsPath);
+        bool hasBom = after.Length >= 3 && after[0] == 0xEF && after[1] == 0xBB && after[2] == 0xBF;
+        bool hasDoubleBom = after.Length >= 6 && after[3] == 0xEF && after[4] == 0xBB && after[5] == 0xBF;
+        Assert.IsTrue(hasBom, "原文件带 UTF-8 BOM 时写回应保留 BOM");
+        Assert.IsFalse(hasDoubleBom, "BOM 只能有一个，不能重复写入");
+        Assert.IsTrue(
+            Encoding.UTF8.GetString(after).Contains(HostsBlocks.CampusBeginMarker, StringComparison.Ordinal),
+            "托管块应正常写入");
+    }
+
+    [TestMethod]
+    public async Task Apply_WithLegacyChineseMarkers_MigratesToAsciiMarkers()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        string legacy = "# 用户条目\r\n127.0.0.1 localhost\r\n"
+            + HostsBlocks.LegacyCampusBeginMarker + "\r\n"
+            + "1.2.3.4 stale.jxust.edu.cn # 旧规则\r\n"
+            + HostsBlocks.LegacyCampusEndMarker + "\r\n";
+        await File.WriteAllTextAsync(hostsPath, legacy);
+
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
+
+        // 旧版中文标记块必须被当成托管块识别，不能当成用户内容（否则会重复追加新块）
+        (HostsState before, _) = await service.GetBlockStateAsync(HostsBlocks.Campus, service.DefaultEntries);
+        Assert.AreEqual(HostsState.Outdated, before, "旧版中文标记块应被识别为托管块，内容与当前配置不一致");
+
+        HostsApplyResult applied = await service.ApplyAsync();
+        Assert.IsTrue(applied.Success, applied.Message);
+
+        string after = await File.ReadAllTextAsync(hostsPath);
+        Assert.IsFalse(after.Contains(HostsBlocks.LegacyCampusBeginMarker, StringComparison.Ordinal), "旧版起始标记应被迁移掉");
+        Assert.IsFalse(after.Contains(HostsBlocks.LegacyCampusEndMarker, StringComparison.Ordinal), "旧版结束标记应被迁移掉");
+        Assert.IsTrue(after.Contains(HostsBlocks.CampusBeginMarker, StringComparison.Ordinal), "应写入新的 ASCII 起始标记");
+        Assert.IsTrue(after.Contains(HostsBlocks.CampusEndMarker, StringComparison.Ordinal), "应写入新的 ASCII 结束标记");
+        Assert.AreEqual(1, after.Split(HostsBlocks.CampusBeginMarker).Length - 1, "迁移后托管块只能有一个");
+        Assert.IsFalse(after.Contains("stale.jxust.edu.cn", StringComparison.Ordinal), "旧块内的规则应被整体替换");
+        Assert.IsTrue(after.Contains("jw.jxust.edu.cn", StringComparison.Ordinal), "应写入当前配置的规则");
+        Assert.IsTrue(after.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "用户条目必须保留");
+    }
+
+    /// <summary>在字节序列里查找另一段字节序列（测试用，避免依赖 Span 扩展方法）。</summary>
+    private static bool ContainsBytes(byte[] haystack, byte[] needle)
+    {
+        if (needle.Length == 0)
+        {
+            return true;
+        }
+
+        for (int i = 0; i + needle.Length <= haystack.Length; i++)
+        {
+            bool match = true;
+            for (int j = 0; j < needle.Length; j++)
+            {
+                if (haystack[i + j] != needle[j])
+                {
+                    match = false;
+                    break;
+                }
+            }
+
+            if (match)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

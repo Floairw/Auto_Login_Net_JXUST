@@ -68,6 +68,10 @@ public sealed record HostsEntry(string IpAddress, string HostName, string Commen
 /// 优点有四——幂等（重复应用不会累积重复行）、可精确撤销（只删自己的块，绝不动用户手写的条目）、
 /// 功能隔离（关闭一个功能不影响另一个）、用户可读（打开文件就能看到哪些是应用写入的）。
 /// </para>
+/// <para>
+/// 块标记使用全 ASCII 文本；旧版中文标记仍可被识别，下次写入时连同旧块一起移除并改成新标记，
+/// 因此升级后第一次应用就完成迁移。
+/// </para>
 /// </summary>
 public static class HostsFile
 {
@@ -98,7 +102,9 @@ public static class HostsFile
         ArgumentNullException.ThrowIfNull(block);
 
         return !string.IsNullOrEmpty(content)
-            && content.Contains(block.BeginMarker, StringComparison.Ordinal);
+            && (content.Contains(block.BeginMarker, StringComparison.Ordinal)
+                || (block.LegacyBeginMarker is not null
+                    && content.Contains(block.LegacyBeginMarker, StringComparison.Ordinal)));
     }
 
     /// <summary>
@@ -117,7 +123,7 @@ public static class HostsFile
         return entries.Count(e => existing.Contains(e.HostName));
     }
 
-    /// <summary>解析用户手写条目（跳过全部托管块内部）。</summary>
+    /// <summary>解析用户手写条目（跳过全部托管块内部，含旧版中文标记块）。</summary>
     public static List<HostsEntry> ParseUserEntries(string content)
     {
         var entries = new List<HostsEntry>();
@@ -173,13 +179,13 @@ public static class HostsFile
         {
             string trimmed = line.Trim();
 
-            if (!insideBlock && trimmed == block.BeginMarker)
+            if (!insideBlock && block.IsBeginMarker(trimmed))
             {
                 insideBlock = true;
                 continue;
             }
 
-            if (insideBlock && trimmed == block.EndMarker)
+            if (insideBlock && block.IsEndMarker(trimmed))
             {
                 break;
             }
@@ -285,7 +291,7 @@ public static class HostsFile
         {
             string trimmed = line.TrimEnd('\r');
 
-            if (!insideBlock && trimmed.Trim() == block.BeginMarker)
+            if (!insideBlock && block.IsBeginMarker(trimmed.Trim()))
             {
                 insideBlock = true;
                 foundBegin = true;
@@ -294,7 +300,7 @@ public static class HostsFile
 
             if (insideBlock)
             {
-                if (trimmed.Trim() == block.EndMarker)
+                if (block.IsEndMarker(trimmed.Trim()))
                 {
                     insideBlock = false;
                 }

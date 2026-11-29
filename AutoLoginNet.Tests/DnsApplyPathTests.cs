@@ -283,6 +283,62 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsFalse(fake.HasStaticDns, "回读确认静态 DNS 已清空才返回 true");
         Assert.IsTrue(log.Contains("改为自动获取", LogLevel.Info));
     }
+
+    [TestMethod]
+    public async Task ApplyAsync_ClearsStaleStaticDnsBeforeSettingNewPrimary()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
+
+        Assert.IsTrue(ok, "命令成功且回读一致时应返回 true");
+        int clearIndex = fake.Commands.FindIndex(
+            command => command.Contains("source=dhcp", StringComparison.Ordinal));
+        int setPrimaryIndex = fake.Commands.FindIndex(
+            command => command.Contains("address=223.5.5.5", StringComparison.Ordinal));
+        Assert.IsTrue(clearIndex >= 0, "设置主 DNS 前必须先 source=dhcp 清空旧静态列表");
+        Assert.IsTrue(setPrimaryIndex > clearIndex, "清空旧列表必须发生在设置新主 DNS 之前");
+        Assert.AreEqual("223.5.5.5", fake.StaticPrimary);
+        Assert.AreEqual("223.6.6.6", fake.StaticBackup, "旧备选必须被清掉，只留下新备选");
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenOnlyPrimaryConfigured_ClearsOldBackup()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
+
+        Assert.IsTrue(ok, "只配置首选时回读首选一致即应成功");
+        Assert.AreEqual("223.5.5.5", fake.StaticPrimary);
+        Assert.IsNull(fake.StaticBackup, "从「主+备」切到「仅主」时必须清掉旧备选");
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenStaleBackupRemainsAfterSuccessfulCommands_RestoresAndFails()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
+        // 所有命令退出码都是 0，但回读时旧备选仍在（模拟驱动/组策略回填旧值）：只比对首选会误判成功
+        fake.AddBackupIgnored = address => address == "223.6.6.6";
+        fake.StaleBackupOnIgnoredAdd = "114.114.115.115";
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
+
+        Assert.IsFalse(ok, "回读仍有旧备选时必须判定失败，不能只看首选");
+        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error), "未生效应记 Error 供界面提示");
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning), "判定失败后应恢复写入前的配置");
+        Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "应恢复原首选");
+        Assert.AreEqual("114.114.115.115", fake.StaticBackup, "应恢复原备选");
+    }
 }
 
 /// <summary>
@@ -306,10 +362,18 @@ internal sealed class FakeDnsCommandRunner
     /// <summary>true 表示「改回自动获取」退出码为 0 但静态配置没被清掉。</summary>
     public bool DhcpResetIgnored { get; set; }
 
+    /// <summary>返回 true 表示这次添加备选 DNS（index=2）退出码为 0 但配置不变（模拟驱动/组策略拒绝写入）。</summary>
+    public Func<string, bool>? AddBackupIgnored { get; set; }
+
+    /// <summary>添加备选被忽略时回读仍看到的旧备选地址；null 表示备选确实没写上。</summary>
+    public string? StaleBackupOnIgnoredAdd { get; set; }
+
     /// <summary>PowerShell 兜底路径的输出；null 表示执行失败（默认即失败）。</summary>
     public string? PowerShellOutput { get; set; }
 
     public string? StaticPrimary { get; private set; }
+
+    public string? StaticBackup => _staticBackup;
 
     public bool HasStaticDns => StaticPrimary is not null;
 
@@ -365,7 +429,15 @@ internal sealed class FakeDnsCommandRunner
         // interface ipv4 add dnsservers <网卡名> address=<地址> index=2 validate=no
         if (args.Length == 8 && args[2] == "add" && args[3] == "dnsservers")
         {
-            _staticBackup = args[5]["address=".Length..];
+            string address = args[5]["address=".Length..];
+            if (AddBackupIgnored?.Invoke(address) == true)
+            {
+                // 退出码 0 但配置没变；可保留一个残留旧备选，模拟驱动/组策略回填旧值
+                _staticBackup = StaleBackupOnIgnoredAdd;
+                return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
+            }
+
+            _staticBackup = address;
             return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
         }
 

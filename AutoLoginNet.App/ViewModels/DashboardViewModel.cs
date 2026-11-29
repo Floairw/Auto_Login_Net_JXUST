@@ -454,32 +454,43 @@ public sealed class DashboardViewModel : ObservableObject
         int maxRetries = _services.Options.Startup.LoginRetryCount;
         int retryDelayMs = _services.Options.Startup.LoginRetryDelaySeconds * 1000;
 
-        for (int attempt = 0; attempt <= maxRetries; attempt++)
+        try
         {
-            if (attempt > 0)
+            for (int attempt = 0; attempt <= maxRetries; attempt++)
             {
-                Stage = LoginStage.Authenticating;
-                StatusTitle = $"正在重试（{attempt}/{maxRetries}）…";
-                StatusMessage = $"上一次连接认证服务器失败，{retryDelayMs / 1000} 秒后重试。";
-                await Task.Delay(retryDelayMs);
-            }
+                if (attempt > 0)
+                {
+                    Stage = LoginStage.Authenticating;
+                    StatusTitle = $"正在重试（{attempt}/{maxRetries}）…";
+                    StatusMessage = $"上一次连接认证服务器失败，{retryDelayMs / 1000} 秒后重试。";
+                    await Task.Delay(retryDelayMs);
+                }
 
-            LoginResult result = await AttemptLoginOnceAsync();
+                LoginResult result = await AttemptLoginOnceAsync();
 
-            if (!result.IsTransient)
-            {
+                if (!result.IsTransient)
+                {
+                    LastResult = result;
+                    ApplyResult(result);
+                    return;
+                }
+
                 LastResult = result;
-                ApplyResult(result);
-                return;
+
+                // 瞬时故障且还有重试机会时继续；否则用最后一次结果收尾
+                if (attempt == maxRetries)
+                {
+                    ApplyResult(result);
+                    return;
+                }
             }
-
-            LastResult = result;
-
-            // 瞬时故障且还有重试机会时继续；否则用最后一次结果收尾
-            if (attempt == maxRetries)
+        }
+        finally
+        {
+            // 任何未预期异常（例如网络检测抛出）都不能让按钮永久停在忙碌态
+            if (Stage is LoginStage.Detecting or LoginStage.Authenticating)
             {
-                ApplyResult(result);
-                return;
+                Stage = LoginStage.Idle;
             }
         }
     }

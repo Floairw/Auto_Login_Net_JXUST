@@ -311,7 +311,15 @@ public sealed class LogsViewModel : ObservableObject
 
     private void Rebuild(LogEntry[]? buffer)
     {
-        buffer ??= _all.ToArray();
+        if (buffer is null)
+        {
+            // 追加来自任意线程并持锁写 _all，这里必须同样持锁取快照，
+            // 否则可能与扩容并发读到不一致的状态
+            lock (_sync)
+            {
+                buffer = _all.ToArray();
+            }
+        }
 
         Entries.Clear();
         foreach (LogEntry entry in buffer)
@@ -347,9 +355,16 @@ public sealed class LogsViewModel : ObservableObject
     private void UpdateStatus()
     {
         _appendsSinceStatusUpdate = 0;
-        StatusText = _all.Count == 0
+
+        int total;
+        lock (_sync)
+        {
+            total = _all.Count;
+        }
+
+        StatusText = total == 0
             ? "暂无日志记录"
-            : $"显示 {Entries.Count} / 共 {_all.Count} 条 · {_services.Log.LogFilePath}";
+            : $"显示 {Entries.Count} / 共 {total} 条 · {_services.Log.LogFilePath}";
         OnPropertyChanged(nameof(IsEmpty));
     }
 }

@@ -12,7 +12,7 @@ namespace AutoLoginNet.Windows;
 /// 1) 只维护带哨兵注释的托管区块，<b>绝不触碰用户手写的任何条目</b>，多个托管块互不影响；
 /// 2) 内容有变化时先把原文件备份到数据目录，文件名带时间戳；内容没变化既不写也不备份，与已有备份相同则复用旧备份；
 /// 3) 写入后读回校验，校验不过立刻用原内容回滚；
-/// 4) 保留原文件的换行风格与无 BOM 编码。
+/// 4) 保留原文件的换行风格与原有编码（UTF-8 BOM 保留；ANSI/GBK 等非 UTF-8 文件按原始字节保真写回）。
 /// </para>
 /// <para>
 /// 为什么不走「临时文件 + 改名替换」：<c>drivers\etc</c> 目录里对 hosts 做同目录改名，
@@ -72,7 +72,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
                 return (HostsState.Unknown, Array.Empty<HostsEntry>());
             }
 
-            string content = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
+            var (content, _, _) = await ReadContentAsync(cancellationToken).ConfigureAwait(false);
             List<HostsEntry> entries = HostsFile.ParseEntries(content);
 
             if (!HostsFile.ContainsBlock(content, block))
@@ -111,7 +111,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
         {
             if (File.Exists(FilePath))
             {
-                string content = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
+                var (content, _, _) = await ReadContentAsync(cancellationToken).ConfigureAwait(false);
                 alreadyMapped = HostsFile.CountExistingMappings(content, expectedEntries);
             }
         }
@@ -151,7 +151,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
         {
             if (File.Exists(FilePath))
             {
-                string content = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
+                var (content, _, _) = await ReadContentAsync(cancellationToken).ConfigureAwait(false);
                 if (!HostsFile.TryRemoveBlock(content, block, out _))
                 {
                     const string message = "hosts 中的托管块缺少结束标记（可能被外部截断或被安全软件改写），"
@@ -196,7 +196,8 @@ public sealed class WindowsHostsFileService : IHostsFileService
                 return HostsApplyResult.Failure($"找不到 hosts 文件：{FilePath}");
             }
 
-            string original = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
+            (string original, byte[] originalBytes, Encoding encoding) =
+                await ReadContentAsync(cancellationToken).ConfigureAwait(false);
 
             // 托管块未闭合（外部截断/断电半写）时边界不可信：写入会追加出第二个起始标记，
             // 后续移除会连带丢掉结束标记之后的用户手写条目。与 RemoveBlockAsync 同一原则：一律拒绝，绝不猜。
@@ -210,6 +211,10 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
             string updated = transform(original);
 
+            // 写入编码可能无法表示托管块里的字符（Latin1 回退时中文注释会被替换成 '?'）：
+            // 先按写入编码归一化，保证「内容是否变化」的判断与磁盘字节一致，重复应用不会每次重写。
+            updated = NormalizeForEncoding(updated, encoding);
+
             // 内容本来就一致：既不需要备份，也不需要重写文件。
             // 否则用户每次点「开启/关闭」都会堆一份内容相同的备份。
             if (string.Equals(updated, original, StringComparison.Ordinal))
@@ -222,21 +227,24 @@ public sealed class WindowsHostsFileService : IHostsFileService
             }
 
             // 写入前备份，便于人工回滚
-            string backupPath = Backup(original);
+            string backupPath = Backup(originalBytes);
 
             _log.Debug(
-                $"{action} hosts 托管块：{expectedEntries.Count} 条规则，{original.Length} 字符 → {updated.Length} 字符，备份 {backupPath}",
+                $"{action} hosts 托管块：{expectedEntries.Count} 条规则，{original.Length} 字符 → {updated.Length} 字符，编码 {encoding.WebName}，备份 {backupPath}",
                 "HOSTS");
 
             step = "写入 hosts 文件";
-            await ReplaceContentAsync(updated, cancellationToken).ConfigureAwait(false);
+            byte[] updatedBytes = EncodeContent(updated, encoding);
+            await WriteContentAsync(updatedBytes, cancellationToken).ConfigureAwait(false);
 
-            // 读回校验：确认写进去的确实是期望内容，否则用原内容回滚
+            // 读回校验：确认写进去的确实是期望内容，否则用写入前的原始字节回滚。
+            // 这里比对字节而不是解码后的文本：非 UTF-8（Latin1 回退）时托管块的中文注释
+            // 无法被该编码表示，会被替换成 '?'，按文本比对会把正常的编码替换误判成写入失败。
             step = "校验 hosts 文件";
-            string written = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
-            if (!string.Equals(written, updated, StringComparison.Ordinal))
+            byte[] writtenBytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
+            if (!writtenBytes.SequenceEqual(updatedBytes))
             {
-                await ReplaceContentAsync(original, cancellationToken).ConfigureAwait(false);
+                await WriteContentAsync(originalBytes, cancellationToken).ConfigureAwait(false);
                 const string corrupt = "hosts 写入后校验失败，已用写入前的内容回滚，文件未被破坏";
                 _log.Error($"{corrupt}（{FilePath}）", "HOSTS");
                 return HostsApplyResult.Failure(corrupt);
@@ -261,17 +269,82 @@ public sealed class WindowsHostsFileService : IHostsFileService
     }
 
     /// <summary>
-    /// 原地覆盖 hosts 内容。
+    /// 读取 hosts 的原始字节并按原编码解码，同时给出写回时应使用的编码。
+    /// <para>
+    /// hosts 可能被记事本等工具保存成 ANSI（GBK）等非 UTF-8 编码：UTF-8 + 替换回退读取会把
+    /// 非 UTF-8 字节变成 U+FFFD，再按 UTF-8 写回就会永久丢失用户原有字节（典型是中文注释）。
+    /// 判定顺序：有 UTF-8 BOM 按带 BOM 的 UTF-8 解码；无 BOM 先按严格 UTF-8 解码；
+    /// 严格解码失败则回退 Latin1（ISO-8859-1，字节 1:1 映射），写回时逐字节还原。
+    /// </para>
+    /// </summary>
+    private async Task<(string Content, byte[] Bytes, Encoding WriteEncoding)> ReadContentAsync(
+        CancellationToken cancellationToken)
+    {
+        byte[] bytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
+
+        byte[] bom = Encoding.UTF8.GetPreamble();
+        bool hasBom = bytes.Length >= bom.Length;
+        for (int i = 0; hasBom && i < bom.Length; i++)
+        {
+            hasBom = bytes[i] == bom[i];
+        }
+
+        if (hasBom)
+        {
+            var utf8WithBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+            return (utf8WithBom.GetString(bytes, bom.Length, bytes.Length - bom.Length), bytes, utf8WithBom);
+        }
+
+        var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        try
+        {
+            return (strictUtf8.GetString(bytes), bytes, strictUtf8);
+        }
+        catch (DecoderFallbackException)
+        {
+            return (Encoding.Latin1.GetString(bytes), bytes, Encoding.Latin1);
+        }
+    }
+
+    /// <summary>
+    /// 按读取时判定的编码生成完整写入字节（UTF-8 无 BOM 保持无 BOM，带 BOM 的补回 BOM，
+    /// 非 UTF-8（Latin1 回退）逐字节还原用户原有字节）。
+    /// </summary>
+    private static byte[] EncodeContent(string content, Encoding encoding)
+    {
+        byte[] body = encoding.GetBytes(content);
+        byte[] preamble = encoding.GetPreamble();
+        if (preamble.Length == 0)
+        {
+            return body;
+        }
+
+        byte[] bytes = new byte[preamble.Length + body.Length];
+        Buffer.BlockCopy(preamble, 0, bytes, 0, preamble.Length);
+        Buffer.BlockCopy(body, 0, bytes, preamble.Length, body.Length);
+        return bytes;
+    }
+
+    /// <summary>
+    /// 按写入编码做一次「编码 → 解码」归一化，抹平该编码无法表示的字符
+    /// （Latin1 回退时托管块的中文注释会被替换成 '?'），让内容比较与写回字节保持一致。
+    /// </summary>
+    private static string NormalizeForEncoding(string content, Encoding encoding)
+    {
+        byte[] bytes = EncodeContent(content, encoding);
+        byte[] preamble = encoding.GetPreamble();
+        return encoding.GetString(bytes, preamble.Length, bytes.Length - preamble.Length);
+    }
+
+    /// <summary>
+    /// 原地写入 hosts 字节。
     /// <para>
     /// 刻意不用「写临时文件再改名」：同目录改名会被安全软件的 HIPS 驱动拦成
     /// <c>Access denied</c>（火绒实测），而原地写入在所有已测路径下都放行。
     /// </para>
     /// </summary>
-    private async Task ReplaceContentAsync(string content, CancellationToken cancellationToken)
+    private async Task WriteContentAsync(byte[] bytes, CancellationToken cancellationToken)
     {
-        var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        byte[] bytes = encoding.GetBytes(content);
-
         using var stream = new FileStream(
             FilePath,
             FileMode.Create,
@@ -308,13 +381,17 @@ public sealed class WindowsHostsFileService : IHostsFileService
     }
 
     /// <summary>
-    /// 把当前 hosts 备份到备份目录；失败不影响主流程。
+    /// 把当前 hosts 的原始字节备份到备份目录；失败不影响主流程。
+    /// <para>
+    /// 备份保存原始字节而不是解码后的文本：hosts 可能是 GBK 等非 UTF-8 编码，
+    /// 按文本重写会让回滚改变用户原有字节。
+    /// </para>
     /// <para>
     /// 已经存在内容完全相同的备份时直接复用，不再写新文件——反复「开启/关闭」会交替出现同样的内容，
     /// 每一轮都新建一份毫无意义的重复备份。
     /// </para>
     /// </summary>
-    private string Backup(string content)
+    private string Backup(byte[] content)
     {
         try
         {
@@ -335,7 +412,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
                 path = Path.Combine(_backupDirectory, $"{BackupFilePrefix}{stamp}-{suffix}.txt");
             }
 
-            File.WriteAllText(path, content, new UTF8Encoding(false));
+            File.WriteAllBytes(path, content);
             return path;
         }
         catch (Exception ex)
@@ -345,8 +422,8 @@ public sealed class WindowsHostsFileService : IHostsFileService
         }
     }
 
-    /// <summary>在已有备份里找内容完全相同的一份；找不到返回 null。</summary>
-    private string? FindIdenticalBackup(string content)
+    /// <summary>在已有备份里找内容完全相同的一份（按原始字节比对）；找不到返回 null。</summary>
+    private string? FindIdenticalBackup(byte[] content)
     {
         try
         {
@@ -355,7 +432,6 @@ public sealed class WindowsHostsFileService : IHostsFileService
                 return null;
             }
 
-            int byteCount = Encoding.UTF8.GetByteCount(content);
             IEnumerable<FileInfo> candidates = new DirectoryInfo(_backupDirectory)
                 .GetFiles(BackupFilePrefix + "*.txt")
                 .OrderByDescending(file => file.Name, StringComparer.Ordinal)
@@ -363,12 +439,12 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
             foreach (FileInfo file in candidates)
             {
-                if (file.Length != byteCount)
+                if (file.Length != content.Length)
                 {
                     continue; // 长度不同直接跳过，省一次读取
                 }
 
-                if (string.Equals(File.ReadAllText(file.FullName), content, StringComparison.Ordinal))
+                if (File.ReadAllBytes(file.FullName).SequenceEqual(content))
                 {
                     return file.FullName;
                 }

@@ -119,7 +119,7 @@ public sealed class JsonCredentialStore : ICredentialStore
                 AtomicFile.WriteAllText(FilePath, json);
                 _lastSaved = (trimmedUserName, password, @operator);
 
-                _log.Info($"凭据已保存（账号 {record.UserName}，运营商 {@operator.ToDisplayName()}）", "凭据");
+                _log.Info($"凭据已保存（账号 {LogRedactor.RedactAccount(record.UserName)}，运营商 {@operator.ToDisplayName()}）", "凭据");
             }
             catch (Exception ex)
             {

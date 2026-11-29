@@ -666,6 +666,9 @@ public sealed partial class MainWindow : Window
         await ExitAsync();
     }
 
+    /// <summary>退出前清理的最长等待时间；超时则跳过清理直接退出，避免程序永远关不掉。</summary>
+    private static readonly TimeSpan ExitCleanupTimeout = TimeSpan.FromSeconds(5);
+
     /// <summary>
     /// 退出前把 SNI 修复的 hosts 托管块移除，再关闭窗口并结束进程。
     /// <para>
@@ -675,7 +678,17 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task ExitAsync()
     {
-        await CleanupHostsBlockAsync();
+        // hosts 被占用或安全软件锁定时，清理可能长时间不返回：最多等 5 秒，超时就跳过清理退出
+        try
+        {
+            await CleanupHostsBlockAsync().WaitAsync(ExitCleanupTimeout);
+        }
+        catch (TimeoutException)
+        {
+            App.Services?.Log.Warn(
+                $"退出前清理 hosts 托管块超过 {ExitCleanupTimeout.TotalSeconds:0} 秒，已跳过清理直接退出",
+                "SNI修复");
+        }
 
         _allowClose = true;
         try

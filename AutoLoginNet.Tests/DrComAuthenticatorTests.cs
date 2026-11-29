@@ -210,4 +210,27 @@ public sealed class DrComAuthenticatorTests
             log.Entries.Any(e => e.Message.Contains("SuperSecret123", StringComparison.Ordinal)),
             "明文密码绝不能出现在日志中");
     }
+
+    [TestMethod]
+    public async Task LoginAsync_LogsAccountInRedactedForm()
+    {
+        var log = new RecordingLogService();
+        var handler = new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("dr1003({\"result\":\"1\",\"msg\":\"ok\"})"),
+        }));
+
+        using var http = new HttpClient(handler);
+        var options = new AppOptions();
+        options.Normalize();
+
+        await new DrComAuthenticator(options, http, log).LoginAsync("2024001@cmcc", "pw", CancellationToken.None);
+
+        Assert.IsFalse(
+            log.Entries.Any(e => e.Message.Contains("2024001@cmcc", StringComparison.Ordinal)),
+            "完整账号不得进入日志");
+        Assert.IsTrue(
+            log.Entries.Any(e => e.Message.Contains("20***1@cmcc", StringComparison.Ordinal)),
+            "日志应保留脱敏账号便于排查");
+    }
 }

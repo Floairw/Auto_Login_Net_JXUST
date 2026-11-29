@@ -13,8 +13,8 @@ namespace AutoLoginNet.Network;
 ///    <b>不接受</b> <c>idx=</c> 参数（会直接报 “'idx' is not a valid argument”），
 ///    只接受位置参数形式的接口名。名称单独作为 argv 传参即可，由 .NET 负责加引号，
 ///    因此不需要也不应该手工拼接引号。
-/// 2) 写入后立即回读并比对，只有真正生效才报告成功——避免「命令退出码为 0 但设置未生效」
-///    这种最容易误导用户的假成功。
+/// 2) 写入后立即回读并比对（首选与配置的备选都要一致），只有真正生效才报告成功——避免
+///    「命令退出码为 0 但设置未生效」这种最容易误导用户的假成功。
 /// </para>
 /// </summary>
 public sealed partial class WindowsDnsService : IDnsService
@@ -116,16 +116,21 @@ public sealed partial class WindowsDnsService : IDnsService
         if (await TryApplyWithNetshAsync(adapter, dns, cancellationToken).ConfigureAwait(false)
             || await TryApplyWithPowerShellAsync(adapter, dns, cancellationToken).ConfigureAwait(false))
         {
-            // 回读确认，避免「命令成功但设置未生效」的假成功
+            // 回读确认，避免「命令成功但设置未生效」的假成功。
+            // 必须同时校验：静态配置、首选一致、配置了备选时备选也一致；
+            // 只比对首选时，备选写失败或旧备选残留都会被当成成功。
             DnsPair? applied = await GetCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
-            if (applied is not null && AddressesMatch(applied.Value.Primary, dns.Primary))
+            if (applied is DnsPair current
+                && current.IsStatic
+                && AddressesMatch(current.Primary, dns.Primary)
+                && (string.IsNullOrWhiteSpace(dns.Backup) || AddressesMatch(current.Backup, dns.Backup)))
             {
-                _log.Info($"已将 {adapter.Display} 的 DNS 设置为 {applied.Value.AddressText}", "DNS");
+                _log.Info($"已将 {adapter.Display} 的 DNS 设置为 {current.AddressText}", "DNS");
                 return true;
             }
 
             _log.Error(
-                $"DNS 设置未生效（{adapter.Display}）：期望首选 {dns.Primary}，实际 {applied?.AddressText ?? "无"}",
+                $"DNS 设置未生效（{adapter.Display}）：期望 {dns.AddressText}，实际 {applied?.AddressText ?? "无"}",
                 "DNS");
             await TryRestorePreviousDnsAsync(adapter, previous, cancellationToken).ConfigureAwait(false);
             return false;
@@ -207,12 +212,33 @@ public sealed partial class WindowsDnsService : IDnsService
         return true;
     }
 
-    /// <summary>主路径：netsh（使用接口名作为位置参数）。</summary>
+    /// <summary>
+    /// 主路径：netsh（使用接口名作为位置参数）。
+    /// <para>
+    /// 设置前先把网卡改回 DHCP，清空旧的静态 DNS 列表：<c>set source=static</c> 只替换首项，
+    /// 不会删除 index=2 及以后的旧备选，用户从「主+备」切到「仅主」时旧备选仍会生效。
+    /// 清空失败只记 Warn 不中断——紧接着的 <c>set source=static</c> 会把首选重新设上。
+    /// </para>
+    /// </summary>
     private async Task<bool> TryApplyWithNetshAsync(
         AdapterInfo adapter,
         DnsPair dns,
         CancellationToken cancellationToken)
     {
+        // 清掉旧的静态 DNS 列表（含旧备选）；失败不中断，后续 set static 会重新写入主 DNS。
+        var clearStatic = await _runNetshAsync(
+            "netsh.exe",
+            new[] { "interface", "ipv4", "set", "dnsservers", adapter.Name, "source=dhcp" },
+            10000,
+            cancellationToken).ConfigureAwait(false);
+
+        if (!clearStatic.Succeeded)
+        {
+            _log.Warn(
+                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{FirstLine(clearStatic.StdErr)}，继续设置新 DNS",
+                "DNS");
+        }
+
         var setPrimary = await _runNetshAsync(
             "netsh.exe",
             new[]
@@ -245,7 +271,7 @@ public sealed partial class WindowsDnsService : IDnsService
 
             if (!addBackup.Succeeded)
             {
-                // 首选已生效，备选失败只记录不视为整体失败
+                // 不在这里判整体失败：ApplyAsync 的回读校验会同时比对首选与备选，不一致即回滚
                 _log.Warn($"添加备选 DNS 失败（{adapter.Display}）：{FirstLine(addBackup.StdErr)}", "DNS");
             }
         }
