@@ -93,6 +93,8 @@ public sealed class SniFixOptions
         // 域名与兜底地址取自正常网络下启动 UU 加速器的抓包（2026-11-09）：
         // win/log/service/pay/archive 五个域名同一个 CDN 边缘节点，uu.res 与 fp 域名走网宿/阿里云。
         // 只收录「实测确实用它做过 TLS SNI」的域名，login/sdk/dl/update 从没发过 ClientHello。
+        // baike.uu.163.com（UU 百科，CNAME 到 stars.uu.163.com）2026-11-29 实测同样按 SNI 精确重置：
+        // 直连带 SNI 全部 Connection was reset；同一 IP 去掉 SNI 或换无关 SNI 都能正常握手（404）。
         [SniFixTargets.ToKey(SniFixGroup.UuAccelerator)] = new()
         {
             Domains = new List<SniFixDomain>
@@ -104,6 +106,7 @@ public sealed class SniFixOptions
                 new("archive.uu.163.com", "106.225.239.30"),
                 new("tglg.uu.163.com", "106.225.242.107"),
                 new("uu.163.com", "117.40.89.82"),
+                new("baike.uu.163.com", "59.111.45.66"),
                 new("uu.res.netease.com", "117.21.231.90"),
                 new("uu.fp.ps.netease.com", "59.63.238.82"),
                 new("uum.fp.ps.netease.com", "117.21.231.92"),

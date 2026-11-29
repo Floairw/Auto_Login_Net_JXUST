@@ -329,6 +329,7 @@ public sealed class SniFixTests
         Assert.IsTrue(entries.Any(e => e.HostName == "api.nrd.nie.163.com"));
         Assert.IsTrue(entries.Any(e => e.HostName == "dns.qq.com"));
         Assert.IsTrue(entries.Any(e => e.HostName == "win.uu.163.com"));
+        Assert.IsTrue(entries.Any(e => e.HostName == "baike.uu.163.com"));
     }
 
     [TestMethod]
