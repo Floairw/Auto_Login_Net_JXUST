@@ -39,7 +39,7 @@
                     <StackPanel Spacing="4">
                         <TextBlock Text="DNS 优选" Style="{StaticResource SectionTitleTextStyle}" />
                         <TextBlock
-                            Text="测试各公共 DNS 的实际延迟，自动选出延迟最低的首选与备选。测试与修改都只针对下面选中的上网网卡：探测包从这张卡发出，DNS 也只写这张卡；指定网卡不在线时直接提示不可用，不会改用其他网卡。"
+                            Text="测试各公共 DNS 的延迟，自动选出延迟最低的首选与备选。测试与修改都只针对下面选中的上网网卡：DNS 也只写这张卡；指定网卡不在线时直接提示不可用"
                             Style="{StaticResource CaptionTextStyle}" />
                     </StackPanel>
 
@@ -220,10 +220,6 @@
                             <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
                         </InfoBar.ActionButton>
                     </InfoBar>
-
-                    <TextBlock
-                        Text="程序以管理员身份运行，应用 DNS 直接生效，不会再弹 UAC。"
-                        Style="{StaticResource CaptionTextStyle}" />
                 </StackPanel>
             </Border>
 
@@ -309,7 +305,7 @@
                     </StackPanel>
 
                     <TextBlock
-                        Text="只维护一个带标记的区块，不会改动你自己写的条目；每次写入前会自动备份到安装目录下的 Backup 目录。「修改 hosts 文件」会用记事本打开，可直接编辑保存。"
+                        Text="只维护一个带标记的区块，不会改动你自己写的条目；每次写入前会自动备份到安装目录下的 Backup 目录。"
                         Style="{StaticResource CaptionTextStyle}" />
                 </StackPanel>
             </Border>
@@ -428,7 +424,7 @@
                     </StackPanel>
 
                     <TextBlock
-                        Text="开启后会写入 hosts（与校内域名解析共用同一套区块维护与备份机制）。分片代理跟随本程序运行，不注册计划任务；因此需要修复时请保持本程序运行——退出后这些域名暂时不可用，重新打开程序即恢复。"
+                        Text="开启后会写入 hosts（与校内域名解析共用同一套区块维护与备份机制）。需要修复时请保持本程序运行，退出后这些域名暂时不可用，重新打开程序即恢复。"
                         Style="{StaticResource CaptionTextStyle}" />
                 </StackPanel>
             </Border>

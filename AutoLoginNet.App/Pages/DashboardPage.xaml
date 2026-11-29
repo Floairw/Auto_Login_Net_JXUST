@@ -263,7 +263,7 @@
                             HorizontalAlignment="Stretch"
                             Click="Logout_Click"
                             IsEnabled="{x:Bind ViewModel.CanLogout, Mode=OneWay}"
-                            ToolTipService.ToolTip="断开校园网认证会话；断开后将无法访问外网，可随时重新登录" />
+                            ToolTipService.ToolTip="断开校园网认证会话；断开后将无法访问外网" />
 
                         <ProgressBar
                             IsIndeterminate="True"
