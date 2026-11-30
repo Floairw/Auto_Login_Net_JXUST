@@ -9,7 +9,7 @@
 #   被 msiexec 拒绝的 LIKE），夹具全绿而功能从未生效。这里不再复刻逻辑。
 #
 # 探测对象从哪里来（2026-10 起）：
-#   以前这里写死了本机的产品码与目录（2.0.7 在 D:\Apps\AutoLoginNet）。换一台机器、或装的是
+#   以前这里写死了产品码与目录（2.0.7 在 D:\Apps\AutoLoginNet）。换一台机器、或装的是
 #   别的版本，整段断言就失去意义甚至全红。现在改为**自动发现**：复用
 #   Setup\Get-InstalledProducts.ps1，扫描本机 ARP 里所有「校园网认证客户端」产品，
 #   再读各自的**缓存 MSI**（File 表 + MsiGetComponentPath），判断它是不是我们的 2.x

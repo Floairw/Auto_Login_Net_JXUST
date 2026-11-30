@@ -690,7 +690,7 @@ WinUI 原生组件（约 50 MB）和 WinRT 投影（约 33 MB）。
 
 - **装新版会另起一个目录，旧目录里的东西留在原地**：以前无论旧版装在哪里，升级都装到
   `C:\Program Files\AutoLoginNet`（默认目录），旧目录不会被覆盖，用户看到的是「两份安装」。
-  例如本机旧版装在自定义的 `D:\Apps\AutoLoginNet`，升级后新文件却跑到了 Program Files。
+  例如旧版装在自定义的 `D:\Apps\AutoLoginNet`，升级后新文件却跑到了 Program Files。
   现在安装时会先定位旧版实际所在目录，再把它作为本次安装目录，做到原地覆盖。
 
   实现要点（结论都来自本机实测，不是推断）：
@@ -781,7 +781,7 @@ WinUI 原生组件（约 50 MB）和 WinRT 投影（约 33 MB）。
 | 检查项 | 结果 |
 | --- | --- |
 | 计划任务存在 | ✓ `\AutologinForDrcom`，状态 Ready |
-| 动作 | ✓ `"D:\Apps\AutoLoginNet\AutoLoginNet.exe" --autostart` |
+| 动作 | ✓ `"<安装目录>\AutoLoginNet.exe" --autostart` |
 | 触发方式 | ✓ 登录时（At logon time） |
 | 权限 | ✓ 最高权限（`/RL HIGHEST`） |
 | 目标文件 | ✓ 存在，512 个文件，含 `App.xbf` 与 `AutoLoginNet.pri` |
@@ -790,7 +790,7 @@ WinUI 原生组件（约 50 MB）和 WinRT 投影（约 33 MB）。
 
 **两点注意事项**：
 
-1. 任务指向 `D:\Apps\AutoLoginNet\` 下的一份**副本**，而非本仓库构建产物。改完代码需重新发布到该目录，
+1. 任务指向 `<安装目录>\` 下的一份**副本**，而非本仓库构建产物。改完代码需重新发布到该目录，
    否则开机执行的仍是旧版本。
 2. 该任务带有「使用电池时不启动」（`Stop On Battery Mode, No Start On Batteries`，schtasks 默认值），
    若希望插拔电源都能自启需调整任务设置。

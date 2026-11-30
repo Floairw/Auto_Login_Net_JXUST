@@ -7,7 +7,7 @@
 #
 # 安全性：
 #   为了触发 WiX 的 WIX_UPGRADE_DETECTED，探针 MSI 必须共用真实产品的 UpgradeCode，
-#   因此它确实会进入升级流程、并真的把新文件写进 2.x 旧版目录（默认 D:\Apps\AutoLoginNet）。
+#   因此它确实会进入升级流程、并真的把新文件写进 2.x 旧版目录（示例 D:\Apps\AutoLoginNet）。
 #   写入的只有一个 aln-ca-probe.txt 标记文件，脚本结束后会立刻卸载探针产品并删除该文件。
 #   不要在本机装有正式版且不希望被动过的情况下运行。
 

@@ -301,7 +301,7 @@ static bool TryGetComponentDirectory(const wchar_t* productCode, const wchar_t* 
 // 判断某个已装产品是不是我们的产品、装在哪、什么版本。
 //
 // 核心是「别猜」：不照 MSI 里的默认目录名去找，因为用户改过安装目录就完全对不上。
-// 本机实测 2.0.7 的 MSI 里 DefaultDir 是 "AutoLoginNet"，而它其实装在 D:\Apps\AutoLoginNet。
+// 实测 2.0.7 的 MSI 里 DefaultDir 是 "AutoLoginNet"，而它其实装在 D:\Apps\AutoLoginNet。
 // 可靠做法是问 Windows Installer 自己：读该产品**缓存 MSI** 的 File 表找到主程序，
 // 取出它所属组件，再用 MsiGetComponentPath 求该组件的实际落地路径。这个值就是安装时
 // 真正用到的路径，用户改没改目录都不影响。实测 2.0.7：
