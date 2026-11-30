@@ -47,6 +47,21 @@ public static class ShellHelper
         }
     }
 
+    /// <summary>用系统默认方式运行文件（MSI 安装包会弹出安装向导）。</summary>
+    /// <returns>true 表示进程已启动；false 表示启动失败。</returns>
+    public static bool RunFile(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// 以管理员权限用记事本打开文件（hosts 需要管理员权限才能保存修改）。
     /// </summary>

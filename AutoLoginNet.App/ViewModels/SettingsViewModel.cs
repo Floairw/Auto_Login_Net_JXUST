@@ -30,6 +30,12 @@ public sealed class SettingsViewModel : ObservableObject
     private string _updateStatus = "点击「检查更新」从 GitHub 获取最新发布版本。";
     private bool _isCheckingUpdate;
     private bool _hasUpdate;
+    private bool _hasInstallableUpdate;
+    private bool _isDownloadingUpdate;
+    private string? _downloadUrl;
+    private string? _downloadFileName;
+    private long _downloadSizeBytes;
+    private string? _downloadDigest;
 
     public SettingsViewModel(AppServices services)
     {
@@ -89,6 +95,35 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>GitHub Releases 页面地址（「打开下载页」按钮用）。</summary>
     public string ReleasePageUrl => GitHubUpdateChecker.ReleasesPageUrl;
+
+    /// <summary>是否提供了一键下载安装包（有更新且发布里含 MSI 资产）。</summary>
+    public bool HasInstallableUpdate
+    {
+        get => _hasInstallableUpdate;
+        private set
+        {
+            if (SetProperty(ref _hasInstallableUpdate, value))
+            {
+                OnPropertyChanged(nameof(CanDownloadUpdate));
+            }
+        }
+    }
+
+    /// <summary>是否正在下载安装包。</summary>
+    public bool IsDownloadingUpdate
+    {
+        get => _isDownloadingUpdate;
+        private set
+        {
+            if (SetProperty(ref _isDownloadingUpdate, value))
+            {
+                OnPropertyChanged(nameof(CanDownloadUpdate));
+            }
+        }
+    }
+
+    /// <summary>「下载安装」按钮是否可用。</summary>
+    public bool CanDownloadUpdate => _hasInstallableUpdate && !_isDownloadingUpdate && !_isCheckingUpdate;
 
     /// <summary>配置文件所在目录（六个 YAML 文件都在这里）。</summary>
     public string ConfigDirectory => _services.Settings.DirectoryPath;
@@ -274,6 +309,13 @@ public sealed class SettingsViewModel : ObservableObject
             UpdateCheckResult result = await _services.UpdateChecker.CheckAsync();
             UpdateStatus = result.Message;
             HasUpdate = result.Succeeded && result.HasUpdate;
+
+            // 有更新且发布里带 MSI 安装包时才启用一键下载安装
+            _downloadUrl = result.DownloadUrl;
+            _downloadFileName = result.DownloadFileName;
+            _downloadSizeBytes = result.DownloadSizeBytes;
+            _downloadDigest = result.DownloadDigest;
+            HasInstallableUpdate = result.Succeeded && result.HasUpdate && !string.IsNullOrWhiteSpace(result.DownloadUrl);
         }
         catch (Exception ex)
         {
@@ -283,6 +325,51 @@ public sealed class SettingsViewModel : ObservableObject
         finally
         {
             IsCheckingUpdate = false;
+        }
+    }
+
+    /// <summary>
+    /// 下载当前最新版本的安装包；失败只体现在状态文本里并返回 null。
+    /// <para>下载完成后由页面负责确认并启动安装程序。</para>
+    /// </summary>
+    public async Task<string?> DownloadUpdateAsync()
+    {
+        if (_isDownloadingUpdate
+            || string.IsNullOrWhiteSpace(_downloadUrl)
+            || string.IsNullOrWhiteSpace(_downloadFileName))
+        {
+            return null;
+        }
+
+        IsDownloadingUpdate = true;
+        UpdateStatus = "正在下载安装包…";
+        try
+        {
+            var progress = new Progress<double>(fraction =>
+            {
+                UpdateStatus = $"正在下载安装包… {fraction * 100:F0}%";
+            });
+
+            UpdateDownloadResult result = await _services.UpdateDownloader.DownloadAsync(
+                _downloadUrl,
+                _downloadFileName,
+                System.IO.Path.GetTempPath(),
+                _downloadSizeBytes,
+                _downloadDigest,
+                progress);
+
+            UpdateStatus = result.Message;
+            return result.Succeeded ? result.FilePath : null;
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error($"下载安装包失败：{ex}", "更新");
+            UpdateStatus = $"下载失败：{ex.Message}";
+            return null;
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
         }
     }
 

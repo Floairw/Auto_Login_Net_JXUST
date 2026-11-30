@@ -137,4 +137,103 @@ public sealed class UpdateCheckerTests
 
     private static string Json(string tag)
         => $"{{\"tag_name\":\"{tag}\",\"prerelease\":false,\"draft\":false}}";
+    // ---------------- 安装包资产选择与下载 ----------------
+
+    [TestMethod]
+    public async Task CheckAsync_ReleaseWithAssets_PrefersBundledInstaller()
+    {
+        string json = """{"tag_name":"v2.2.0.5","prerelease":false,"draft":false,"assets":[{"name":"AutoLoginNet-2.2.0.5-x64.msi","browser_download_url":"https://example.com/fd.msi","size":100},{"name":"AutoLoginNet-2.2.0.5-was-fd-x64.msi","browser_download_url":"https://example.com/bundled.msi","size":200,"digest":"sha256:abc"}]}""";
+        using var http = CreateHttp(json);
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.IsTrue(result.HasUpdate);
+        Assert.AreEqual("https://example.com/bundled.msi", result.DownloadUrl);
+        Assert.AreEqual(200, result.DownloadSizeBytes);
+        Assert.AreEqual("sha256:abc", result.DownloadDigest);
+    }
+
+    [TestMethod]
+    public async Task CheckAsync_ReleaseWithoutMsiAsset_StillReportsUpdateWithoutDownload()
+    {
+        string json = """{"tag_name":"v2.2.0.5","prerelease":false,"draft":false,"assets":[{"name":"AutoLoginNet-2.2.0.5-portable.zip","browser_download_url":"https://example.com/p.zip","size":100}]}""";
+        using var http = CreateHttp(json);
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.IsTrue(result.HasUpdate);
+        Assert.IsNull(result.DownloadUrl);
+    }
+
+    [TestMethod]
+    public async Task DownloadAsync_Success_WritesFileAndVerifiesDigest()
+    {
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes("fake installer bytes");
+        string digest = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+        using var dir = new TempDirectory();
+        using var http = new HttpClient(new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(payload),
+        })));
+        var downloader = new UpdateDownloader(http, new RecordingLogService());
+
+        UpdateDownloadResult result = await downloader.DownloadAsync(
+            "https://example.com/app.msi", "app.msi", dir.Path, payload.Length, digest, null);
+
+        Assert.IsTrue(result.Succeeded, result.Message);
+        Assert.IsNotNull(result.FilePath);
+        CollectionAssert.AreEqual(payload, await File.ReadAllBytesAsync(result.FilePath!));
+    }
+
+    [TestMethod]
+    public async Task DownloadAsync_SizeMismatch_Fails()
+    {
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes("fake installer bytes");
+        using var dir = new TempDirectory();
+        using var http = new HttpClient(new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(payload),
+        })));
+        var downloader = new UpdateDownloader(http, new RecordingLogService());
+
+        UpdateDownloadResult result = await downloader.DownloadAsync(
+            "https://example.com/app.msi", "app.msi", dir.Path, payload.Length + 1, null, null);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsFalse(File.Exists(System.IO.Path.Combine(dir.Path, "app.msi")));
+    }
+
+    [TestMethod]
+    public async Task DownloadAsync_DigestMismatch_Fails()
+    {
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes("fake installer bytes");
+        using var dir = new TempDirectory();
+        using var http = new HttpClient(new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(payload),
+        })));
+        var downloader = new UpdateDownloader(http, new RecordingLogService());
+
+        UpdateDownloadResult result = await downloader.DownloadAsync(
+            "https://example.com/app.msi", "app.msi", dir.Path, payload.Length, "sha256:deadbeef", null);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsFalse(File.Exists(System.IO.Path.Combine(dir.Path, "app.msi")));
+    }
+
+    [TestMethod]
+    public async Task DownloadAsync_HttpError_Fails()
+    {
+        using var dir = new TempDirectory();
+        using var http = new HttpClient(new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))));
+        var downloader = new UpdateDownloader(http, new RecordingLogService());
+
+        UpdateDownloadResult result = await downloader.DownloadAsync(
+            "https://example.com/app.msi", "app.msi", dir.Path, 0, null, null);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsTrue(result.Message.Contains("404", StringComparison.Ordinal));
+    }
 }

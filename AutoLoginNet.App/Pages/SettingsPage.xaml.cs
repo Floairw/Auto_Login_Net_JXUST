@@ -94,4 +94,50 @@ public sealed partial class SettingsPage : Page
     /// <summary>在浏览器中打开发布页。</summary>
     private void OpenReleases_Click(object sender, RoutedEventArgs e)
         => AutoLoginNet.App.Infrastructure.ShellHelper.OpenUrl(ViewModel.ReleasePageUrl);
+
+    /// <summary>
+    /// 下载安装包并在用户确认后启动安装程序。
+    /// <para>升级安装需要先卸载旧版，因此启动安装向导后本程序会正常退出（走既有的退出清理）。</para>
+    /// </summary>
+    private async void DownloadInstall_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string? installerPath = await ViewModel.DownloadUpdateAsync();
+            if (installerPath is null)
+            {
+                return;
+            }
+
+            bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
+                XamlRoot,
+                "下载完成",
+                "是否立即启动安装程序？\n\n安装向导启动后本程序会退出（升级安装需要先卸载旧版），请按向导提示完成安装。",
+                "立即安装");
+            if (!confirmed)
+            {
+                await Infrastructure.ShellHelper.ShowMessageAsync(
+                    XamlRoot,
+                    "安装包已下载",
+                    $"安装包保存在：\n{installerPath}\n\n可随时双击运行安装。");
+                return;
+            }
+
+            if (!Infrastructure.ShellHelper.RunFile(installerPath))
+            {
+                await Infrastructure.ShellHelper.ShowMessageAsync(
+                    XamlRoot,
+                    "无法启动安装程序",
+                    $"安装包已下载到：\n{installerPath}\n\n请手动双击运行。");
+                return;
+            }
+
+            App.MainWindow?.Close();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"下载安装更新失败：{ex}", "更新");
+        }
+    }
 }

@@ -81,7 +81,20 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
             if (comparison > 0)
             {
                 _log.Info($"发现新版本 {latest}（当前 {_currentVersion}）", "更新");
-                return UpdateCheckResult.Available(latest, _currentVersion);
+                GitHubAsset? installer = SelectInstaller(release);
+                if (installer is null)
+                {
+                    // 有新版本但没有可识别的一键安装包（例如发布里只有 zip）：仍提示更新，界面只提供「打开下载页」
+                    return UpdateCheckResult.Available(latest, _currentVersion);
+                }
+
+                return UpdateCheckResult.Available(
+                    latest,
+                    _currentVersion,
+                    installer.BrowserDownloadUrl!.Trim(),
+                    installer.Name!.Trim(),
+                    installer.Size,
+                    installer.Digest?.Trim());
             }
 
             _log.Info($"已是最新版本（{_currentVersion}）", "更新");
@@ -103,4 +116,30 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
             return UpdateCheckResult.Failed(ex.Message);
         }
     }
+
+    /// <summary>
+    /// 从发布资产中挑选一键安装包：优先全内置版（<c>-was-fd-x64.msi</c>，目标机无需运行时），
+    /// 其次框架依赖版（<c>-x64.msi</c>）；只有普通 x64 包匹配时要排除 was-fd，避免重复命中。
+    /// </summary>
+    private static GitHubAsset? SelectInstaller(GitHubRelease release)
+    {
+        if (release.Assets is null)
+        {
+            return null;
+        }
+
+        return FirstBySuffix(release.Assets, "-was-fd-x64.msi")
+            ?? FirstBySuffix(release.Assets, "-x64.msi", "-was-fd-x64.msi");
+    }
+
+    private static GitHubAsset? FirstBySuffix(
+        List<GitHubAsset> assets,
+        string suffix,
+        string? excludedSuffix = null)
+        => assets.FirstOrDefault(asset =>
+            !string.IsNullOrWhiteSpace(asset.Name)
+            && !string.IsNullOrWhiteSpace(asset.BrowserDownloadUrl)
+            && asset.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && (excludedSuffix is null
+                || !asset.Name.EndsWith(excludedSuffix, StringComparison.OrdinalIgnoreCase)));
 }

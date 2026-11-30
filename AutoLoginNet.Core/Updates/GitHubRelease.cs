@@ -23,4 +23,28 @@ public sealed class GitHubRelease
     /// <summary>是否为草稿。</summary>
     [JsonPropertyName("draft")]
     public bool Draft { get; set; }
+
+    /// <summary>本次发布附带的下载文件（安装包等）。</summary>
+    [JsonPropertyName("assets")]
+    public List<GitHubAsset>? Assets { get; set; }
+}
+
+/// <summary>GitHub 发布附件中本程序用到的字段。</summary>
+public sealed class GitHubAsset
+{
+    /// <summary>文件名，例如 <c>AutoLoginNet-2.2.0.5-was-fd-x64.msi</c>。</summary>
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    /// <summary>下载地址（HTTPS）。</summary>
+    [JsonPropertyName("browser_download_url")]
+    public string? BrowserDownloadUrl { get; set; }
+
+    /// <summary>文件字节数。</summary>
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
+
+    /// <summary>文件摘要，格式为 <c>sha256:...</c>；旧资产可能为空。</summary>
+    [JsonPropertyName("digest")]
+    public string? Digest { get; set; }
 }

@@ -177,6 +177,11 @@
                                 Content="检查更新"
                                 Click="CheckUpdate_Click"
                                 IsEnabled="{x:Bind ViewModel.CanCheckUpdate, Mode=OneWay}" />
+                            <Button
+                                Content="下载安装"
+                                Click="DownloadInstall_Click"
+                                IsEnabled="{x:Bind ViewModel.CanDownloadUpdate, Mode=OneWay}"
+                                Visibility="{x:Bind ViewModel.HasInstallableUpdate, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                             <HyperlinkButton
                                 Content="打开下载页"
                                 Click="OpenReleases_Click"

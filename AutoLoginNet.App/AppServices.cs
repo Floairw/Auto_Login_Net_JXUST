@@ -90,6 +90,7 @@ public sealed class AppServices
 
         // 更新检查用独立 HttpClient：GitHub 首次握手可能较慢，不跟随认证超时（默认 3 秒）
         UpdateChecker = new GitHubUpdateChecker(CreateUpdateHttpClient(), Log, AppVersion.Value);
+        UpdateDownloader = new UpdateDownloader(CreateDownloadHttpClient(), Log);
         DnsLatencyProbe = new UdpDnsLatencyProbe();
 
         AdapterResolver = new WindowsNetworkAdapterResolver(Log);
@@ -138,6 +139,9 @@ public sealed class AppServices
 
     /// <summary>更新检查服务（使用独立 HttpClient，不受认证 HTTP 超时影响）。</summary>
     public IUpdateChecker UpdateChecker { get; }
+
+    /// <summary>安装包下载服务（独立 HttpClient，超时 10 分钟）。</summary>
+    public IUpdateDownloader UpdateDownloader { get; }
 
     public ICredentialStore CredentialStore { get; }
 
@@ -248,4 +252,7 @@ public sealed class AppServices
 
     /// <summary>更新检查专用的 HttpClient：超时固定 10 秒，与认证超时配置无关。</summary>
     private static HttpClient CreateUpdateHttpClient() => new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    /// <summary>下载安装包专用的 HttpClient：大文件可能下载几分钟，超时放宽到 10 分钟。</summary>
+    private static HttpClient CreateDownloadHttpClient() => new() { Timeout = TimeSpan.FromMinutes(10) };
 }
