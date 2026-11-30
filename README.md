@@ -151,6 +151,7 @@ Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMEN
 
 docs/                  # 文档与技术记录
                        #   CONFIGURATION.md：六个 YAML 配置文件的字段、示例、默认值、容错与旧版迁移
+                       #   YAML-GUIDE.md：直接编辑 YAML 的语法速查、编写规则与避坑
                        #   DEPLOYMENT.md：部署、构建、打包与安装排障
                        #   uu-blocking-analysis-report.md / uu-blocking-bypass.md：UU 阻断修复的技术记录
 ```

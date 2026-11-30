@@ -1,6 +1,6 @@
 # 配置说明
 
-本文件详细说明 Auto_Login_Net_JXUST 的六个 YAML 配置文件。程序功能、数据目录布局与安全设计见 [README](../README.md)；安装、构建与部署见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+本文件详细说明 Auto_Login_Net_JXUST 的六个 YAML 配置文件。**只想学怎么改文件（语法、规则、避坑）请先看 [YAML 编写指南](YAML-GUIDE.md)。**程序功能、数据目录布局与安全设计见 [README](../README.md)；安装、构建与部署见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 ---
 
