@@ -36,13 +36,13 @@
 | Windows App Runtime | **1.8**（须与 `Microsoft.WindowsAppSDK` 引用版本对齐） | <https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe> |
 | .NET 桌面运行时 | **10.x**（仅框架依赖版需要） | <https://dotnet.microsoft.com/download/dotnet/10.0> |
 
-`@powershell
+```powershell
 # 先把上面两个安装器放进 Setup\Runtime\（该目录不入库，运行时安装器是二进制大文件，需自行从官方下载）
 pwsh -NoProfile -File .\Setup\Install-Runtime.ps1
 
 # 只想看会做什么、不动系统
 pwsh -NoProfile -File .\Setup\Install-Runtime.ps1 -WhatIf
-`@
+```
 
 > Windows App Runtime 是**按主版本并行**的产品线：装了 2.x **不等于**满足 1.8 的依赖。
 
@@ -50,9 +50,9 @@ pwsh -NoProfile -File .\Setup\Install-Runtime.ps1 -WhatIf
 
 框架依赖版要发给别人，用 `-BundleRuntime` 把两个运行时安装器一起放进 `dist\Runtime\`，得到一份完全离线的交付物（安装器共约 160 MB，不入库）：
 
-`@powershell
+```powershell
 pwsh -NoProfile -File .\Setup\Export-Installer.ps1 -FrameworkDependent -BundleRuntime
-`@
+```
 
 > 安装包未签名，首次安装时 Windows SmartScreen 会提示「未知发布者」，属预期行为。
 
@@ -70,9 +70,9 @@ pwsh -NoProfile -File .\Setup\Export-Installer.ps1 -FrameworkDependent -BundleRu
 
 ## 3. 构建
 
-`@powershell
+```powershell
 dotnet build Auto_Login_Net_JXUST.sln -c Release
-`@
+```
 
 产物：`AutoLoginNet.App\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64\AutoLoginNet.exe`
 
@@ -84,10 +84,10 @@ dotnet build Auto_Login_Net_JXUST.sln -c Release
 
 一次性准备：
 
-`@powershell
+```powershell
 dotnet tool install --global wix --version 5.0.2
 wix extension add -g WixToolset.UI.wixext/5.0.2
-`@
+```
 
 > 安装向导使用 `Setup\UiWizard.wxs` 里的自定义对话框集（WiX 5 不允许修改或替换内置对话框），但编译时仍引用 `WixToolset.UI.wixext`，所以上面的扩展必须安装。
 
@@ -95,7 +95,7 @@ wix extension add -g WixToolset.UI.wixext/5.0.2
 
 一条命令完成「发布 → 裁剪 → 验证 → 出 MSI」，两种形态各一条（**不加形态开关就是全内置**）：
 
-`@powershell
+```powershell
 # 全内置（默认，含 .NET 与 Windows App Runtime，约 47 MB，文件名带 -was-fd）
 pwsh -NoProfile -File .\Setup\Export-Installer.ps1 -Desktop
 
@@ -104,7 +104,7 @@ pwsh -NoProfile -File .\Setup\Export-Installer.ps1 -FrameworkDependent -Desktop
 
 # 已有发布目录、只要 MSI 时（形态必须与发布目录一致，脚本会自检）
 pwsh -NoProfile -File .\Setup\Build-Installer.ps1 -SkipPublish -FrameworkDependent
-`@
+```
 
 > 早先的第三种形态「自包含 .NET」（只带 .NET，仍需系统 Windows App Runtime）已停止交付：`-SelfContained` 现在直接报错，不会再导出一个名字和内容都容易搞混的中间包。
 
@@ -136,11 +136,11 @@ pwsh -NoProfile -File .\Setup\Build-Installer.ps1 -SkipPublish -FrameworkDepende
 
 `Setup\AutoLoginNet.Setup.wixproj` 是 SDK 式 WiX v5 工程，已经加进 `Auto_Login_Net_JXUST.sln`。它**不重写打包规则**，只把命令行那几步挂到 MSBuild 上：生成前跑 `Export-Installer.ps1 -PrepareOnly`（编译原生自定义动作 → `dotnet publish` → 裁剪 → 生成 `Setup\obj\Product.wxs` / `Install.wxs`），WiX SDK 编译出 MSI，生成后再跑 `Build-Installer.ps1 -FinalizeMsi`（形态自检 → 中文化断言 → 落 `dist\` 规范命名）。于是 Visual Studio 的「生成解决方案」、`dotnet build` 与命令行脚本产出的是同一套产物。
 
-`@powershell
+```powershell
 # 在 VS 里直接「生成解决方案」即可；命令行等价于：
 dotnet build Setup\AutoLoginNet.Setup.wixproj -c Release                                   # 全内置（默认）
 dotnet build Setup\AutoLoginNet.Setup.wixproj -c Release -p:SetupFlavor=FrameworkDependent # 框架依赖
-`@
+```
 
 - **交付形态**：`-p:SetupFlavor=` 取 `AllBundled`（默认，全内置）/ `FrameworkDependent`（框架依赖）。形态一变会强制重新准备载荷；万一载荷与所要求的形态不符，`-FinalizeMsi` 会直接报错，绝不会印出名字和内容对不上的包。`SelfContained` 已于 2026-10-15 停用，传了会报错。
 - **载荷固定按 Release 编译**：解决方案当前配置只影响程序自身，安装包内容永远是 Release 载荷。否则在 VS 里用 Debug 生成，会把 Debug 载荷灌进 `dist\AutoLoginNet`、并盖上与之前 Release 那个同名的 MSI（实测踩到过）。真要出 Debug 载荷的包，用 `-p:SetupPayloadConfiguration=Debug`。
@@ -193,24 +193,24 @@ MSI 打完后会读安装包的表逐项校验（`Setup\Test-InstallerLocalizati
 
 ### 6.1 运行单元测试
 
-`@powershell
+```powershell
 dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
-`@
+```
 
 测试使用 MSTest 4 + Microsoft.Testing.Platform：测试项目本身是可执行程序，上面这条命令直接运行测试程序，既不启动 VSTest 的 testhost 子进程，也不走 `dotnet test` 与测试进程之间的 IPC 管道——部分受限终端（禁止打开父进程句柄或命名管道）下这是唯一能完整跑完的方式。在允许上述访问的普通环境里也可以用：
 
-`@powershell
+```powershell
 dotnet test AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
-`@
+```
 
 仓库根的 `global.json` 已通过 `test.runner` 打开 .NET 10 的新 `dotnet test` 体验。
 
 测试用例的临时目录优先取环境变量 `AUTOLOGIN_TEST_TEMP`；未设置时用系统临时目录，若系统临时目录不可写（受限终端常见），自动回退到测试程序输出目录下的 `test-temp`，不会在仓库里留下文件。需要固定位置时：
 
-`@powershell
+```powershell
 $env:AUTOLOGIN_TEST_TEMP = "D:\temp\aln-test"
 dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
-`@
+```
 
 当前 **374 个用例**，覆盖认证响应解析与限长（含 charset 回退）、凭据加解密、日志脱敏（分号/JSON 转义/账号）、配置校验与回退（含保存失败上报、迁移不覆盖已有 YAML）、网络判定、hosts 托管块生成与写入（原地写入、编码保真、旧标记迁移、备份还原）、系统首选网卡的跃点计划与回滚、DNS 写入回滚与备选清理、SNI 分片（含首包超时）、协议伪装选项与配置化参数、开发者日志级别过滤。
 

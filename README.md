@@ -116,7 +116,7 @@ DNS 优选、上网网卡、系统首选网卡、校内域名解析、游戏平�
 
 ## 项目结构
 
-`@
+```
 AutoLoginNet.Core      # 领域逻辑（net10.0，无 Windows 依赖，可跨平台测试）
 ├─ Auth/               # Dr.COM ePortal 认证、注销与响应解析
 ├─ Configuration/      # 配置模型、校验与 YAML 读写
@@ -153,7 +153,7 @@ docs/                  # 文档与技术记录
                        #   CONFIGURATION.md：六个 YAML 配置文件的字段、示例、默认值、容错与旧版迁移
                        #   DEPLOYMENT.md：部署、构建、打包与安装排障
                        #   uu-blocking-analysis-report.md / uu-blocking-bypass.md：UU 阻断修复的技术记录
-`@
+```
 
 依赖方向严格单向：`App → Windows → Core`。Core 不引用任何 Windows API，因此认证解析、凭据格式、日志脱敏等关键逻辑都能在测试中直接验证。
 

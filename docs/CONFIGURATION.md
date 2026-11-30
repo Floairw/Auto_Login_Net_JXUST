@@ -23,7 +23,7 @@
 
 ## auth.yaml —— 认证服务器与网络探测
 
-`@yaml
+```yaml
 auth:
   host: 10.17.8.18
   port: 801
@@ -38,13 +38,13 @@ probes:
   externalProbeHost: baidu.com
   externalProbeTimeoutMs: 1500
   externalFallbackTcpPort: 443
-`@
+```
 
 ---
 
 ## app.yaml —— 日志与启动策略
 
-`@yaml
+```yaml
 logging:
   maxFileSizeMb: 5
   retainedFileCount: 5
@@ -57,7 +57,7 @@ startup:
   healthCheckIntervalMinutes: 5
   loginRetryCount: 2
   loginRetryDelaySeconds: 3
-`@
+```
 
 ---
 
@@ -65,7 +65,7 @@ startup:
 
 `providers` 是 DNS 优选页参与测速与推荐的候选，可自行增删（`primary` 必填，`backup` 可留空）：
 
-`@yaml
+```yaml
 providers:
   - name: 114 DNS
     primary: "114.114.114.114"
@@ -82,7 +82,7 @@ providers:
   - name: Cloudflare
     primary: "1.1.1.1"
     backup: "1.0.0.1"
-`@
+```
 
 ---
 
@@ -90,7 +90,7 @@ providers:
 
 `enabled` 控制「修改 hosts 文件」功能是否可用；`entries` 是要注入的校内映射（内置 16 条，下面节选 3 条）：
 
-`@yaml
+```yaml
 enabled: true
 entries:
   - ipAddress: "219.229.232.50"
@@ -102,7 +102,7 @@ entries:
   - ipAddress: "10.16.17.37"
     hostName: jw.jxust.edu.cn
     comment: 教务系统
-`@
+```
 
 ---
 
@@ -110,7 +110,7 @@ entries:
 
 `enabled` 是功能总开关（关闭时界面整块隐藏）；`groups` 下的键名固定为 `uu-remote` / `uu-accelerator` / `tencent-httpdns`，分组开关默认全部关闭，需要时把对应分组的 `enabled` 改为 `true`。`domains` 里 `host` 是要接管的域名，`fallbackIp` 是它的兜底地址：
 
-`@yaml
+```yaml
 enabled: true
 groups:
   uu-remote:
@@ -130,7 +130,7 @@ groups:
     domains:
       - host: dns.qq.com
         fallbackIp: "119.29.29.229"
-`@
+```
 
 ### 协议伪装与 UDP 解析参数（可选）
 
@@ -147,7 +147,7 @@ groups:
 | `udpDns.timeoutMs` | 2000 | 单次 DNS 查询超时，100–10000 |
 | `udpDns.cacheSeconds` | 300 | 解析结果缓存时长（秒），0–3600 |
 
-`@yaml
+```yaml
 uu:
   tcpChunkSize: 10
   tcpChunkDelayMs: 15
@@ -165,7 +165,7 @@ udpDns:
   servers: ["223.5.5.5", "114.114.114.114"]
   timeoutMs: 2000
   cacheSeconds: 300
-`@
+```
 
 越界值会被收敛到上表范围；列表为空时回落默认值。
 
@@ -173,7 +173,7 @@ udpDns:
 
 ## tools.yaml —— 工具页外链与诊断目标
 
-`@yaml
+```yaml
 campusSpeedTestUrl: http://speedtest.jxust.edu.cn
 internetSpeedTestUrl: http://wangsuceshi.bmcx.com
 pingTargets:
@@ -181,7 +181,7 @@ pingTargets:
   - baidu.com
   - 223.5.5.5
   - www.jxust.edu.cn
-`@
+```
 
 ---
 
