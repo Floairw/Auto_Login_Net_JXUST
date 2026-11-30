@@ -26,6 +26,7 @@
 | **连通性诊断** | Ping 失败自动回退 TCP 443，避免对端丢弃 ICMP 时误判为断网 |
 | **运行日志** | 实时查看、按级别/关键字过滤；密码等敏感字段写入前已脱敏；增量渲染，长日志不卡顿；可在设置页开启「开发者日志」记录详细诊断信息 |
 | **最小化到托盘** | 点「最小化」时窗口收进系统托盘而不是任务栏；可在设置里让「关闭主窗口」也收进托盘；左键/双击图标还原，右键菜单提供「显示主窗口」/「上网网卡」（选中网卡会真正改系统跃点，直接生效）/「退出程序」 |
+| **检查更新** | 设置页「数据与关于」可手动从 GitHub Releases 检查最新正式版：显示最新版本号，发现新版本时提供「打开下载页」（浏览器打开发布页）；只比较版本号，不自动下载安装包 |
 | **主题** | 跟随系统 / 浅色 / 深色，全部使用系统 Fluent 主题资源 |
 
 ---
@@ -145,7 +146,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ UiSupport/          # 值转换器
 └─ WinDivert/          # WinDivert.dll / WinDivert64.sys（协议伪装层依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，374 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，385 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMENT.md）
 

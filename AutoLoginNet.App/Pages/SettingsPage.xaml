@@ -171,6 +171,22 @@
                         <TextBlock Text="数据与关于" Style="{StaticResource SectionTitleTextStyle}" />
 
                         <TextBlock Text="{x:Bind ViewModel.VersionText}" FontWeight="SemiBold" />
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                Content="检查更新"
+                                Click="CheckUpdate_Click"
+                                IsEnabled="{x:Bind ViewModel.CanCheckUpdate, Mode=OneWay}" />
+                            <HyperlinkButton
+                                Content="打开下载页"
+                                Click="OpenReleases_Click"
+                                Visibility="{x:Bind ViewModel.HasUpdate, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                        <TextBlock
+                            Text="{x:Bind ViewModel.UpdateStatus, Mode=OneWay}"
+                            Style="{StaticResource CaptionTextStyle}"
+                            TextWrapping="Wrap" />
+
                         <TextBlock
                             Text="{x:Bind ViewModel.ConfigDirectory}"
                             Style="{StaticResource CaptionTextStyle}" />

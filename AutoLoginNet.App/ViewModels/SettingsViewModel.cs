@@ -2,6 +2,7 @@ using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.Mvvm;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
+using AutoLoginNet.Updates;
 using System.Windows.Input;
 
 namespace AutoLoginNet.App.ViewModels;
@@ -26,6 +27,9 @@ public sealed class SettingsViewModel : ObservableObject
     private string _statusTitle = string.Empty;
     private bool _isStatusOpen;
     private bool _statusIsError;
+    private string _updateStatus = "点击「检查更新」从 GitHub 获取最新发布版本。";
+    private bool _isCheckingUpdate;
+    private bool _hasUpdate;
 
     public SettingsViewModel(AppServices services)
     {
@@ -52,6 +56,39 @@ public sealed class SettingsViewModel : ObservableObject
     public ICommand OpenDataFolderCommand { get; }
 
     public string VersionText => $"版本 {AppVersion.Value}";
+
+    /// <summary>更新检查的状态说明。</summary>
+    public string UpdateStatus
+    {
+        get => _updateStatus;
+        private set => SetProperty(ref _updateStatus, value);
+    }
+
+    /// <summary>是否正在检查更新（检查期间禁用按钮）。</summary>
+    public bool IsCheckingUpdate
+    {
+        get => _isCheckingUpdate;
+        private set
+        {
+            if (SetProperty(ref _isCheckingUpdate, value))
+            {
+                OnPropertyChanged(nameof(CanCheckUpdate));
+            }
+        }
+    }
+
+    /// <summary>「检查更新」按钮是否可用。</summary>
+    public bool CanCheckUpdate => !_isCheckingUpdate;
+
+    /// <summary>是否发现新版本（控制「打开下载页」按钮的显示）。</summary>
+    public bool HasUpdate
+    {
+        get => _hasUpdate;
+        private set => SetProperty(ref _hasUpdate, value);
+    }
+
+    /// <summary>GitHub Releases 页面地址（「打开下载页」按钮用）。</summary>
+    public string ReleasePageUrl => GitHubUpdateChecker.ReleasesPageUrl;
 
     /// <summary>配置文件所在目录（六个 YAML 文件都在这里）。</summary>
     public string ConfigDirectory => _services.Settings.DirectoryPath;
@@ -217,6 +254,37 @@ public sealed class SettingsViewModel : ObservableObject
         private set => SetProperty(ref _statusMessage, value);
     }
 
+
+    /// <summary>
+    /// 从 GitHub 检查是否有新版本。
+    /// <para>网络与解析异常都由更新检查服务收敛为失败结果，这里只保留兜底日志。</para>
+    /// </summary>
+    public async Task CheckUpdateAsync()
+    {
+        if (_isCheckingUpdate)
+        {
+            return;
+        }
+
+        IsCheckingUpdate = true;
+        HasUpdate = false;
+        UpdateStatus = "正在检查更新…";
+        try
+        {
+            UpdateCheckResult result = await _services.UpdateChecker.CheckAsync();
+            UpdateStatus = result.Message;
+            HasUpdate = result.Succeeded && result.HasUpdate;
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error($"检查更新失败：{ex}", "更新");
+            UpdateStatus = $"检查更新失败：{ex.Message}";
+        }
+        finally
+        {
+            IsCheckingUpdate = false;
+        }
+    }
 
     /// <summary>保存认证与工具配置。</summary>
     public void Save()

@@ -76,4 +76,22 @@ public sealed partial class SettingsPage : Page
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
         => ViewModel.OpenDataFolderCommand.Execute(null);
+
+    /// <summary>从 GitHub 检查更新；请求与状态更新都由视图模型完成。</summary>
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await ViewModel.CheckUpdateAsync();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"检查更新时出错：{ex}", "更新");
+        }
+    }
+
+    /// <summary>在浏览器中打开发布页。</summary>
+    private void OpenReleases_Click(object sender, RoutedEventArgs e)
+        => AutoLoginNet.App.Infrastructure.ShellHelper.OpenUrl(ViewModel.ReleasePageUrl);
 }

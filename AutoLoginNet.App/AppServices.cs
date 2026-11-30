@@ -8,6 +8,7 @@ using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
+using AutoLoginNet.Updates;
 using AutoLoginNet.Windows;
 using Microsoft.UI.Dispatching;
 
@@ -86,6 +87,9 @@ public sealed class AppServices
         LoginService = new LoginService(Authenticator, NetworkDetector, CredentialStore, Log);
         LogoutService = new DrComLogoutService(Options, HttpClient, Log);
         PingService = new PingService(_probe);
+
+        // 更新检查用独立 HttpClient：GitHub 首次握手可能较慢，不跟随认证超时（默认 3 秒）
+        UpdateChecker = new GitHubUpdateChecker(CreateUpdateHttpClient(), Log, AppVersion.Value);
         DnsLatencyProbe = new UdpDnsLatencyProbe();
 
         AdapterResolver = new WindowsNetworkAdapterResolver(Log);
@@ -131,6 +135,9 @@ public sealed class AppServices
 
     /// <summary>当前使用的 HttpClient（HTTP 超时变更后会被重建）。</summary>
     public HttpClient HttpClient { get; private set; }
+
+    /// <summary>更新检查服务（使用独立 HttpClient，不受认证 HTTP 超时影响）。</summary>
+    public IUpdateChecker UpdateChecker { get; }
 
     public ICredentialStore CredentialStore { get; }
 
@@ -238,4 +245,7 @@ public sealed class AppServices
 
     private static HttpClient CreateHttpClient(AppOptions options)
         => new() { Timeout = TimeSpan.FromSeconds(options.Auth.HttpTimeoutSeconds) };
+
+    /// <summary>更新检查专用的 HttpClient：超时固定 10 秒，与认证超时配置无关。</summary>
+    private static HttpClient CreateUpdateHttpClient() => new() { Timeout = TimeSpan.FromSeconds(10) };
 }

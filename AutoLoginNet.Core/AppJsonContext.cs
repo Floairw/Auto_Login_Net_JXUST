@@ -13,6 +13,7 @@ namespace AutoLoginNet;
 [JsonSerializable(typeof(Credentials.CredentialRecord))]
 [JsonSerializable(typeof(Services.AutoStartMarker))]
 [JsonSerializable(typeof(Network.AdapterPrioritySnapshot))]
+[JsonSerializable(typeof(Updates.GitHubRelease))]
 public sealed partial class AppJsonContext : JsonSerializerContext
 {
 }
