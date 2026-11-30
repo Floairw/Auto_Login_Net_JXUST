@@ -79,6 +79,8 @@ public sealed class SettingsViewModel : ObservableObject
             if (SetProperty(ref _isCheckingUpdate, value))
             {
                 OnPropertyChanged(nameof(CanCheckUpdate));
+                // 检查结束后「下载安装」的可用性也随之变化（检查期间该按钮应保持禁用）
+                OnPropertyChanged(nameof(CanDownloadUpdate));
             }
         }
     }
