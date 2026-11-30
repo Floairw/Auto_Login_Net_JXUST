@@ -3,7 +3,6 @@
 param(
     [string[]]$MsiPath = @(),
     [string[]]$ProductCode = @(
-        '{4FEDDE3C-C7B2-48BE-880A-7CB1A377E365}',  # 1.0.0
         '{36D0C2B2-807C-40DF-A422-C228394C6F98}'   # 2.0.7
     )
 )
@@ -90,8 +89,7 @@ foreach ($t in $targets) {
 
     Write-Host "--- 主程序文件所在目录 ---"
     $view3 = $db.OpenView('SELECT ' + $q + 'Component' + $q + ',' + $q + 'Directory_' + $q + ',' + $q + 'FileName' + $q +
-                          ' FROM ' + $q + 'File' + $q + ' WHERE ' + $q + 'FileName' + $q + "='AutoLoginNet.exe' OR " +
-                          $q + 'FileName' + $q + "='AutoLoginNet.App.exe'")
+                          ' FROM ' + $q + 'File' + $q + ' WHERE ' + $q + 'FileName' + $q + "='AutoLoginNet.exe'")
     $view3.Execute()
     while ($true) {
         $rec = $view3.Fetch()

@@ -7,7 +7,7 @@
 #
 # 安全性：
 #   为了触发 WiX 的 WIX_UPGRADE_DETECTED，探针 MSI 必须共用真实产品的 UpgradeCode，
-#   因此它确实会进入升级流程、并真的把新文件写进旧版目录（C:\Program Files\AutoLoginNet App）。
+#   因此它确实会进入升级流程、并真的把新文件写进 2.x 旧版目录（默认 D:\Apps\AutoLoginNet）。
 #   写入的只有一个 aln-ca-probe.txt 标记文件，脚本结束后会立刻卸载探针产品并删除该文件。
 #   不要在本机装有正式版且不希望被动过的情况下运行。
 
@@ -56,7 +56,8 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 $probeFile = Join-Path $tempDir 'aln-ca-probe.txt'
 Set-Content -Path $probeFile -Value 'probe' -Encoding ASCII
 
-$legacyDir = 'C:\Program Files\AutoLoginNet App'
+# 本机已装 2.0.7 的实际安装目录（探针会被装进这里）；装在别处时改这一行。
+$legacyDir = 'D:\Apps\AutoLoginNet'
 $installedMarker = Join-Path $legacyDir 'aln-ca-probe.txt'
 $junkDir = Join-Path $tempDir 'junk-target'
 
@@ -64,8 +65,7 @@ $productWxs = Join-Path $tempDir 'Probe.wxs'
 $msiPath = Join-Path $tempDir 'Probe.msi'
 $logPath = Join-Path $tempDir 'install.log'
 
-# Version 必须小于已安装的 1.0.0 之外还要触发 WIX_UPGRADE_DETECTED：
-# 探针版本取 9.9.9，这样已安装的 1.0.0 与 2.0.7 都会被识别为「旧版」。
+# 探针版本取 9.9.9：必须大于已安装的 2.0.7，WIX_UPGRADE_DETECTED 才会被填充。
 $wxs = @"
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
@@ -73,7 +73,7 @@ $wxs = @"
            UpgradeCode="$UpgradeCode" Language="2052" Codepage="65001"
            Scope="perMachine" InstallerVersion="500" Compressed="yes">
     <!-- Schedule="afterInstallFinalize" 让升级移除排到最后，而 FindRelatedProducts
-         依然会填充 WIX_UPGRADE_DETECTED —— 探测需要的东西拿到了，本机已装的两个正式版
+         依然会填充 WIX_UPGRADE_DETECTED —— 探测需要的东西拿到了，本机已装的正式版
          也不会被这个探针提前拆掉（测试流程会在移除发生前就卸载探针）。 -->
     <MajorUpgrade DowngradeErrorMessage="探针不应被降级。" Schedule="afterInstallFinalize" />
     <MediaTemplate EmbedCab="yes" />

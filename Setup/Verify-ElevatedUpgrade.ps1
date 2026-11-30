@@ -14,7 +14,7 @@
 #   以前这里把「2.0.7 的产品码」和「D:\Apps\AutoLoginNet」硬编码成参数默认值，换一台机器
 #   （没装那个版本、或装在别的目录）脚本就无效甚至误判。现在改为自动发现：
 #   复用 Setup\Get-InstalledProducts.ps1 扫描 ARP 并读缓存 MSI，找到本机已装的 2.x
-#   产品及其真实安装目录，作为「旧版原位」的期望值；1.x 同理，用于跨代检查。
+#   产品及其真实安装目录，作为「旧版原位」的期望值。
 #   找不到已安装的 2.x（且没有显式传 -ExpectedDir）时，脚本会明确报错并以非 0 退出，
 #   而不是拿着错误的默认目录跑一遍得出假结论。
 #   包内默认安装目录仍是 C:\Program Files\AutoLoginNet —— 自定义动作若失效就会落在这里，
@@ -23,10 +23,9 @@
 [CmdletBinding()]
 param(
     [string]$MsiPath,
-    # 以下三项留空 = 自动检测本机已装的产品与目录；显式传值可覆盖（复现特定场景）。
+    # 以下两项留空 = 自动检测本机已装的产品与目录；显式传值可覆盖（复现特定场景）。
     [string]$ExpectedDir,
     [string]$DefaultDir  = 'C:\Program Files\AutoLoginNet',
-    [string]$LegacyDir,
     [string]$ProductCode2x,
     [string]$LogPath
 )
@@ -77,7 +76,6 @@ function Get-VersionKey($product) {
 
 $installed = @(Get-InstalledAutoLoginNetProducts)
 $product2x = $installed | Where-Object { $_.AppKind -eq '2x' } | Sort-Object { Get-VersionKey $_ } -Descending | Select-Object -First 1
-$product1x = $installed | Where-Object { $_.AppKind -eq '1x' } | Sort-Object { Get-VersionKey $_ } -Descending | Select-Object -First 1
 
 Write-Host ''
 Write-Host '=== 自动发现的本机产品 ===' -ForegroundColor Cyan
@@ -87,23 +85,20 @@ foreach ($product in $installed) {
     Write-Host ("    {0,-3} {1,-10} {2}" -f $kindText, $product.Version, $product.ProductCode)
     Write-Host ("        目录: {0}" -f $(if ($product.InstallDirectory) { $product.InstallDirectory } else { '(未知)' })) -ForegroundColor DarkGray
 }
-if (-not $product1x) { Write-Host '    1.x：未安装（跨代检查将跳过）' -ForegroundColor DarkGray }
 if (-not $product2x) { Write-Host '    2.x：未安装' -ForegroundColor DarkGray }
 
 # 显式传入的参数优先，缺省才用自动发现的结果。
 if ([string]::IsNullOrEmpty($ProductCode2x) -and $product2x) { $ProductCode2x = $product2x.ProductCode }
 if ([string]::IsNullOrEmpty($ExpectedDir) -and $product2x -and $product2x.InstallDirectory) { $ExpectedDir = $product2x.InstallDirectory }
-if ([string]::IsNullOrEmpty($LegacyDir) -and $product1x -and $product1x.InstallDirectory) { $LegacyDir = $product1x.InstallDirectory }
 
 if ([string]::IsNullOrEmpty($ExpectedDir)) {
     Write-Host ''
     Write-Host '找不到本机已安装的 2.x 产品，因而无法确定「旧版原位」的期望目录。' -ForegroundColor Red
     Write-Host '本脚本要验证的是「装新版时原地覆盖旧版」，所以必须先装一个 2.x 版本；' -ForegroundColor Red
-    Write-Host '如需验证特定场景，请显式传 -ExpectedDir（以及 -ProductCode2x / -LegacyDir）。' -ForegroundColor Red
+    Write-Host '如需验证特定场景，请显式传 -ExpectedDir（以及 -ProductCode2x）。' -ForegroundColor Red
     exit 3
 }
 Write-Host "==> 期望的旧版原位：$ExpectedDir" -ForegroundColor Cyan
-if (-not [string]::IsNullOrEmpty($LegacyDir)) { Write-Host "==> 1.x 目录（跨代检查）：$LegacyDir" -ForegroundColor Cyan }
 
 # ---------------------------------------------------------------- 安装前检查
 Write-Host ''
@@ -213,18 +208,6 @@ if ($task) {
     Check '开机自启指向的程序仍然存在' (Test-Path $taskTarget) "缺少 $taskTarget"
 } else {
     Write-Host '    （未找到计划任务 AutologinForDrcom，跳过）' -ForegroundColor DarkGray
-}
-
-# 7) 1.x 那代的目录不应被本次安装碰到
-if ([string]::IsNullOrEmpty($LegacyDir)) {
-    Write-Host '    （本机未安装 1.x，跳过跨代检查）' -ForegroundColor DarkGray
-} elseif (Test-Path $LegacyDir) {
-    $legacyExe = Join-Path $LegacyDir 'AutoLoginNet.App.exe'
-    Check '1.x 的目录没有被本次 2.x 安装触碰' `
-        ((Test-Path $legacyExe) -and -not (Test-Path (Join-Path $LegacyDir 'AutoLoginNet.exe'))) `
-        "$LegacyDir 的内容不符合预期"
-} else {
-    Write-Host "    （$LegacyDir 不存在，跳过跨代检查）" -ForegroundColor DarkGray
 }
 
 Write-Host ''

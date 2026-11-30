@@ -1,7 +1,7 @@
 # 把产品码/UpgradeCode 转成注册表里那种「打包」形式，便于在
 # HKLM\SOFTWARE\Classes\Installer\{Products|UpgradeCodes}\<打包串> 下查表。
 #
-# 规则（已由两组真实 Products 子键名反推验证）：
+# 规则（已由真实 Products 子键名反推验证）：
 #   1) 按 8-4-4-16 切成四组；
 #   2) 前 3 组内部的「字节」整体倒序（组 1 是 4 字节倒序，组 2/3 是 2 字节倒序）
 #      ——注意是字节倒序，不是字符倒序；**第 4 组不倒序**；
@@ -47,8 +47,7 @@ function ConvertTo-PackedGuid([string]$g) {
 
 # 自检样本：产品码 -> 已知 Products 子键名
 $samples = @(
-    @{ Guid = '{36D0C2B2-807C-40DF-A422-C228394C6F98}'; Expect = '2B2C0D63C708FD044A222C8293C4F689'; Note = '2.0.7 产品码' },
-    @{ Guid = '{4FEDDE3C-C7B2-48BE-880A-7CB1A377E365}'; Expect = 'C3EDDEF42B7CEB8488A0C71B3A773E56'; Note = '1.0.0 产品码' }
+    @{ Guid = '{36D0C2B2-807C-40DF-A422-C228394C6F98}'; Expect = '2B2C0D63C708FD044A222C8293C4F689'; Note = '2.0.7 产品码' }
 )
 
 Write-Host '=== 转换规则自检 ==='

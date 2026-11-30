@@ -1,19 +1,16 @@
 # 只读扫描：本机所有「属于我们的」MSI 已安装产品、它们的 UpgradeCode，
-# 以及每个产品属于哪一代（1.x / 2.x）和它真实的安装目录。
+# 以及每个产品真实的安装目录。
 #
 # 为什么需要这个：
 #   产品码与 UpgradeCode 都不在 ARP 表里，但
 #   HKLM\SOFTWARE\Classes\Installer\UpgradeCodes\<打包UpgradeCode>  -> 值名 = 打包产品码
 #   把升级链完整登记了下来。因此可以反查：给定产品码，逐个 UpgradeCodes 子键去找它。
 #
-# 更深一层的动机：1.0.0 与 2.0.7 虽然显示名相同，但它们的 UpgradeCode 并不相同，
-# 所以仅靠「同一个 UpgradeCode」并不能发现旧版。检测旧版必须同时覆盖
-#   (a) 同 UpgradeCode 的升级链（FindRelatedProducts / 本键），
-#   (b) 显示名/发布者相同但 UpgradeCode 不同的历史版本（只能靠 ARP 扫描）。
-# 本脚本就是把 (b) 的实际范围摸清楚，并顺带给出每一代次的真实目录。
+#   当前产品线（2.x）只有一个 UpgradeCode，同族升级完全由它覆盖；本脚本负责把
+#   本机已装的同族产品及其真实目录摸清楚。
 #
 # 为什么真实安装目录不能靠 ARP 的 InstallLocation：
-#   历史包（1.0.0 / 2.0.7）都没有写 ARPINSTALLLOCATION，ARP 里该值是空的；而用户可以把
+#   历史包（2.0.7 及更早）都没有写 ARPINSTALLLOCATION，ARP 里该值是空的；而用户可以把
 #   程序装到任意目录，目录名也猜不出来（本机 2.0.7 的 MSI 记录成 AutoLoginNet，实际在
 #   D:\Apps\AutoLoginNet）。可靠做法与生产代码 Setup\CustomActions.Native\UpgradeLocation.cpp 完全
 #   一致：读该产品**缓存 MSI** 的 File 表找到主程序，取出它所属组件，再用
@@ -38,12 +35,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# 旧版主程序文件名，顺序与生产代码 kAppExecutableNames 一致：下标越小越新。
-$script:AppExecutableNames = @(
-    'AutoLoginNet.exe',      # 0 = 2.x
-    'AutoLoginNet.App.exe'   # 1 = 1.x
-)
-$script:AppKindNames = @('2x', '1x')
+# 当前产品线的主程序文件名，与生产代码 kAppExecutableName 一致。
+$script:AppExecutableNames = @('AutoLoginNet.exe')
+$script:AppKind = '2x'   # 命中主程序的产品只有一个产品线标记
 $script:MsiIdentifierQuote = [char]0x60   # MSI SQL 的标识符引号
 
 function ConvertTo-PackedGuid([string]$g) {
@@ -177,7 +171,7 @@ function Get-MsiTableRows($database, [string]$sql, [int]$columnCount) {
     return ,$rows.ToArray()
 }
 
-# 读某个已装产品的缓存 MSI：判断它属于哪一代、主程序装在哪。
+# 读某个已装产品的缓存 MSI：判断它是不是我们的产品、主程序装在哪。
 # 返回对象（字段可能为 $null，表示查不出来 —— 调用方不要把它当成「没装」）。
 function Get-ProductInstallInfo([string]$productCode) {
     $info = [pscustomobject]@{
@@ -205,7 +199,7 @@ function Get-ProductInstallInfo([string]$productCode) {
         for ($kind = 0; $kind -lt $script:AppExecutableNames.Count; $kind++) {
             if ($fileName -ine $script:AppExecutableNames[$kind]) { continue }
             if (-not $info.AppKind) {
-                $info.AppKind = $script:AppKindNames[$kind]
+                $info.AppKind = $script:AppKind
                 $info.PrimaryExecutable = $fileName
                 $componentKey = [string]$row[1]
             }
@@ -238,7 +232,7 @@ function Get-ProductInstallInfo([string]$productCode) {
 }
 
 # ---------------------------------------------------------------- 对外主函数
-# 返回本机所有「属于我们的」MSI 产品（含 1.x / 2.x 代次与真实目录）。
+# 返回本机所有「属于我们的」MSI 产品（含产品线标记与真实目录）。
 function Get-InstalledAutoLoginNetProducts {
     Initialize-MsiInterop
 
@@ -317,7 +311,7 @@ foreach ($p in $products) {
     Write-Host ''
     Write-Host ("  显示名       : {0}" -f $p.DisplayName)
     Write-Host ("  版本         : {0}" -f $p.Version)
-    Write-Host ("  代次         : {0}" -f $(if ($p.AppKind) { $p.AppKind } else { '(无法判定：缓存 MSI 不可读)' }))
+    Write-Host ("  产品线       : {0}" -f $(if ($p.AppKind) { $p.AppKind } else { '(无法判定：缓存 MSI 不可读)' }))
     Write-Host ("  产品码       : {0}" -f $p.ProductCode)
     Write-Host ("  真实安装目录 : {0}" -f $(if ($p.InstallDirectory) { $p.InstallDirectory } else { '(未知)' }))
     Write-Host ("  ARP 记录目录 : {0}" -f $p.InstallLocation)
@@ -327,7 +321,7 @@ foreach ($p in $products) {
 
 Write-Host ''
 Write-Host '=== 说明 ==='
-Write-Host '  「代次」由缓存 MSI 的 File 表判定：含 AutoLoginNet.exe = 2.x，含 AutoLoginNet.App.exe = 1.x。'
+Write-Host '  「产品线」由缓存 MSI 的 File 表判定：含 AutoLoginNet.exe 即当前 2.x 产品线。'
 Write-Host '  「真实安装目录」由 MsiGetComponentPath 求主程序组件的落地路径得到，与生产自定义动作同源。'
 Write-Host '  UpgradeCode 显示「(未登记在 UpgradeCodes 中)」表示该产品所在升级链没有登记，'
 Write-Host '  这通常意味着它已损坏卸载信息，或由非 MSI 方式安装/清理过。'

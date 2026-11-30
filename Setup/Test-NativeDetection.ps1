@@ -9,13 +9,13 @@
 #   被 msiexec 拒绝的 LIKE），夹具全绿而功能从未生效。这里不再复刻逻辑。
 #
 # 探测对象从哪里来（2026-10 起）：
-#   以前这里写死了本机的两个产品码与两个目录（1.0.0 在 C:\Program Files\AutoLoginNet App、
-#   2.0.7 在 D:\Apps\AutoLoginNet）。换一台机器、或装的是别的版本，整段断言就失去意义甚至全红。
-#   现在改为**自动发现**：复用 Setup\Get-InstalledProducts.ps1，扫描本机 ARP 里所有
-#   「校园网认证客户端」产品，再读各自的**缓存 MSI**（File 表 + MsiGetComponentPath）
-#   判断它属于 1.x 还是 2.x、真实装在哪个目录。逻辑与生产 C++ 自定义动作同源。
+#   以前这里写死了本机的产品码与目录（2.0.7 在 D:\Apps\AutoLoginNet）。换一台机器、或装的是
+#   别的版本，整段断言就失去意义甚至全红。现在改为**自动发现**：复用
+#   Setup\Get-InstalledProducts.ps1，扫描本机 ARP 里所有「校园网认证客户端」产品，
+#   再读各自的**缓存 MSI**（File 表 + MsiGetComponentPath），判断它是不是我们的 2.x
+#   产品、真实装在哪个目录。逻辑与生产 C++ 自定义动作同源。
 #
-#   某代次没装时不再静默通过：明确打印「跳过（本机未安装 X）」并计入 skipped；
+#   没找到已装的 2.x 时不再静默通过：明确打印「跳过（本机未安装）」并计入 skipped；
 #   断言只对实际找到的产品生效。仍然可以用参数显式覆盖，便于复现特定场景。
 #
 # 用法：
@@ -24,10 +24,8 @@
 
 [CmdletBinding()]
 param(
-    # 留空 = 自动检测本机已装的对应代次产品；显式传值可复现特定场景。
-    [string]$Legacy1x,
+    # 留空 = 自动检测本机已装的 2.x 产品；显式传值可复现特定场景。
     [string]$Legacy2x,
-    [string]$Dir1x,
     [string]$Dir2x
 )
 
@@ -64,7 +62,6 @@ function Get-VersionKey($product) {
 }
 
 $installed = @(Get-InstalledAutoLoginNetProducts)
-$product1x = $installed | Where-Object { $_.AppKind -eq '1x' } | Sort-Object { Get-VersionKey $_ } -Descending | Select-Object -First 1
 $product2x = $installed | Where-Object { $_.AppKind -eq '2x' } | Sort-Object { Get-VersionKey $_ } -Descending | Select-Object -First 1
 
 Write-Host '==> 本机已装的「校园网认证客户端」产品（自动发现）' -ForegroundColor Cyan
@@ -76,12 +73,9 @@ foreach ($product in $installed) {
     Write-Host ("    {0,-3} {1,-10} {2}" -f $kindText, $product.Version, $product.ProductCode)
     Write-Host ("        目录: {0}" -f $(if ($product.InstallDirectory) { $product.InstallDirectory } else { '(未知)' })) -ForegroundColor DarkGray
 }
-if (-not $product1x) { Write-Host '    1.x: 本机未安装' -ForegroundColor DarkGray }
 if (-not $product2x) { Write-Host '    2.x: 本机未安装' -ForegroundColor DarkGray }
 
 # 显式传入的参数优先，缺省才用自动发现的结果。
-if ([string]::IsNullOrEmpty($Legacy1x) -and $product1x) { $Legacy1x = $product1x.ProductCode }
-if ([string]::IsNullOrEmpty($Dir1x) -and $product1x) { $Dir1x = $product1x.InstallDirectory }
 if ([string]::IsNullOrEmpty($Legacy2x) -and $product2x) { $Legacy2x = $product2x.ProductCode }
 if ([string]::IsNullOrEmpty($Dir2x) -and $product2x) { $Dir2x = $product2x.InstallDirectory }
 
@@ -125,49 +119,31 @@ function Get-ChosenVia($lines) {
 
 function Show($lines) { $lines | ForEach-Object { Write-Host "    $_" } }
 
-$path1 = $null; $via1 = $null; $ranScenario1 = $false
-$path2 = $null; $via2 = $null; $ranScenario2 = $false
-$path3 = $null
+$pathUpgrade = $null; $viaUpgrade = $null; $ranUpgrade = $false
+$pathFresh = $null
 
 try {
     Write-Host ''
-    Write-Host '==> 场景一：只有 1.x 登记在关联产品里（2.x 的目录仍在）' -ForegroundColor Cyan
-    Write-Host '    （这正是当年 1.x -> 2.x 的升级形态；关键是不能把新版装进 1.x 的目录）' -ForegroundColor DarkGray
-    if ([string]::IsNullOrEmpty($Legacy1x)) {
-        Skip '场景一：从 1.x 升级' '本机未安装 1.x（找不到代次 1x 的产品），且未显式指定 -Legacy1x'
-    }
-    elseif ([string]::IsNullOrEmpty($Dir2x)) {
-        Skip '场景一：从 1.x 升级' '本机未安装 2.x（找不到代次 2x 的产品），无法断言升级目标目录；可用 -Dir2x 显式指定'
-    }
-    else {
-        $lines1 = Invoke-SelfTest $Legacy1x
-        Show $lines1
-        $path1 = Get-ChosenPath $lines1
-        $via1 = Get-ChosenVia $lines1
-        $ranScenario1 = $true
-    }
-
-    Write-Host ''
-    Write-Host '==> 场景二：只有 2.x 登记在关联产品里（用户可能自定义安装目录）' -ForegroundColor Cyan
+    Write-Host '==> 场景一：2.x 登记在关联产品里（用户可能自定义安装目录）' -ForegroundColor Cyan
     if ([string]::IsNullOrEmpty($Legacy2x)) {
-        Skip '场景二：从 2.x 升级' '本机未安装 2.x（找不到代次 2x 的产品），且未显式指定 -Legacy2x'
+        Skip '场景一：从 2.x 升级' '本机未安装 2.x（找不到 2x 产品），且未显式指定 -Legacy2x'
     }
     elseif ([string]::IsNullOrEmpty($Dir2x)) {
-        Skip '场景二：从 2.x 升级' '找不到 2.x 的真实安装目录；可用 -Dir2x 显式指定'
+        Skip '场景一：从 2.x 升级' '找不到 2.x 的真实安装目录；可用 -Dir2x 显式指定'
     }
     else {
-        $lines2 = Invoke-SelfTest $Legacy2x
-        Show $lines2
-        $path2 = Get-ChosenPath $lines2
-        $via2 = Get-ChosenVia $lines2
-        $ranScenario2 = $true
+        $linesUpgrade = Invoke-SelfTest $Legacy2x
+        Show $linesUpgrade
+        $pathUpgrade = Get-ChosenPath $linesUpgrade
+        $viaUpgrade = Get-ChosenVia $linesUpgrade
+        $ranUpgrade = $true
     }
 
     Write-Host ''
-    Write-Host '==> 场景三：WIX_UPGRADE_DETECTED 为空（全新安装，不应误选任何现有目录）' -ForegroundColor Cyan
-    $lines3 = Invoke-SelfTest ''
-    Show $lines3
-    $path3 = Get-ChosenPath $lines3
+    Write-Host '==> 场景二：WIX_UPGRADE_DETECTED 为空（全新安装，不应误选任何现有目录）' -ForegroundColor Cyan
+    $linesFresh = Invoke-SelfTest ''
+    Show $linesFresh
+    $pathFresh = Get-ChosenPath $linesFresh
 } finally {
     Remove-Item Env:\ALN_SELFTEST_LOG -ErrorAction SilentlyContinue
     Remove-Item Env:\ALN_SELFTEST_CODES -ErrorAction SilentlyContinue
@@ -176,44 +152,20 @@ try {
 
 Write-Host ''
 Write-Host '=== 结论 ===' -ForegroundColor Cyan
-Write-Host ("  仅 1.x 关联 -> {0}   (via={1})" -f $(if ($ranScenario1) { $path1 } else { '(未运行)' }), $via1)
-Write-Host ("  仅 2.x 关联 -> {0}   (via={1})" -f $(if ($ranScenario2) { $path2 } else { '(未运行)' }), $via2)
-Write-Host ("  全新安装    -> {0}" -f $path3)
+Write-Host ("  2.x 关联 -> {0}   (via={1})" -f $(if ($ranUpgrade) { $pathUpgrade } else { '(未运行)' }), $viaUpgrade)
+Write-Host ("  全新安装 -> {0}" -f $pathFresh)
 Write-Host ''
 
-# 最关键的一条回归：新版本绝不能落到 1.x 的目录里。
-if (-not $ranScenario1) {
-    Skip '从 1.x 升级的目录断言' '场景一未运行（缺少 1.x 产品或 2.x 目录信息）'
+if (-not $ranUpgrade) {
+    Skip '从 2.x 升级的目录断言' '场景一未运行（缺少 2.x 产品或目录信息）'
 }
 else {
-    if (-not [string]::IsNullOrEmpty($Dir1x)) {
-        Check '从 1.x 升级时不会把新版装进 1.x 的目录' ($path1 -ne $Dir1x) "实际 '$path1'（1.x 目录 '$Dir1x'）"
-    }
-    else {
-        Skip '从 1.x 升级时不会把新版装进 1.x 的目录' '未知 1.x 的安装目录（可用 -Dir1x 显式指定）'
-    }
-    Check '从 1.x 升级时解析到同代的 2.x 目录' ($path1 -eq $Dir2x) "实际 '$path1'，期望 '$Dir2x'"
-    Check '该目录确实存在且含 2.x 主程序' (Test-Path (Join-Path $path1 'AutoLoginNet.exe')) "缺少 $path1\AutoLoginNet.exe"
+    Check '从 2.x 升级时装回它自己的目录' ($pathUpgrade -eq $Dir2x) "实际 '$pathUpgrade'，期望 '$Dir2x'"
+    Check '该目录确实存在且含 2.x 主程序' (Test-Path (Join-Path $pathUpgrade 'AutoLoginNet.exe')) "缺少 $pathUpgrade\AutoLoginNet.exe"
+    Check '2.x 的解析走的是关联产品（lineage）' ($viaUpgrade -eq 'lineage') "实际 via='$viaUpgrade'"
 }
 
-if (-not $ranScenario2) {
-    Skip '从 2.x 升级的目录断言' '场景二未运行（缺少 2.x 产品或目录信息）'
-}
-else {
-    Check '从 2.x 升级时装回它自己的目录' ($path2 -eq $Dir2x) "实际 '$path2'，期望 '$Dir2x'"
-    Check '该目录确实存在且含 2.x 主程序' (Test-Path (Join-Path $path2 'AutoLoginNet.exe')) "缺少 $path2\AutoLoginNet.exe"
-    Check '2.x 的解析走的是关联产品（lineage）而不是全量枚举兜底' ($via2 -eq 'lineage') "实际 via='$via2'"
-}
-
-# 同时存在两份安装时，两条产品线不能互相串台。
-if ($ranScenario1 -and $ranScenario2 -and -not [string]::IsNullOrEmpty($Dir1x)) {
-    Check '两条产品线不会互相串台（1.x 的目录从未被选中）' ($path1 -ne $Dir1x -and $path2 -ne $Dir1x) "1.x 关联='$path1' 2.x 关联='$path2'"
-}
-else {
-    Skip '两条产品线不会互相串台' '需要 1.x 与 2.x 同时安装（或显式提供 1.x 目录）才能验证'
-}
-
-Check '全新安装时不误选任何现有旧目录' ([string]::IsNullOrEmpty($path3) -or $path3 -eq '<empty>') "实际 '$path3'"
+Check '全新安装时不误选任何现有旧目录' ([string]::IsNullOrEmpty($pathFresh) -or $pathFresh -eq '<empty>') "实际 '$pathFresh'"
 
 Write-Host ''
 Write-Host "通过 $passed 项，跳过 $skipped 项，失败 $failed 项"

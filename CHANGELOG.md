@@ -1,7 +1,7 @@
 # 更新日志
 
 本文件记录 Auto_Login_Net_JXUST 的版本变更。
-v2.0 是一次彻底重构，v1.x 的历史记录保留在文件末尾。
+v2.0 是一次彻底重构。
 每个日期一个条目，同一天的多项改动合并成该条目下的 `###` 小节。
 
 ---
@@ -654,7 +654,6 @@ WinUI 原生组件（约 50 MB）和 WinRT 投影（约 33 MB）。
 | 运行日志页只显示登录与凭据两类，与日志文件不符 | 界面读的是内存环形缓冲；`FileLogService` 从磁盘读全文并解析后合并进列表 | 日志页合并「磁盘历史 + 内存最近」两路来源，并在过滤后显示「显示 N / 共 M 条」，避免误判为丢日志 |
 | 输入框弹出的下拉列表是白色不透明的 | WinUI 默认 `ComboBoxDropDownBackgroundBrush` 是半透明亚克力，叠在 Mica 背景上会透出后面内容 | 在 `AppStyles.xaml` 的 `ThemeDictionaries` 里把该画刷连同 PointerOver / Pressed 三个状态全部换成实心主题色（三个都要给，否则悬停时会短暂变回半透明） |
 | 启动时先白屏一段时间，窗口也不出现在最前 | 主窗口 `Activate()` 之前先做了服务初始化与静默登录；且 `Activate()` 不保证抢到前台 | 静默登录改由 `--autostart` 分支执行，GUI 启动路径不再阻塞；`Activate()` 之后调用 `SetForegroundWindow` 前置窗口 |
-| 1.x 的数据与桌面快捷方式在新版上失效 | 数据目录、凭据文件名、启动参数都变了 | 首次运行时迁移：旧凭据文件转换到新格式，旧版 `--silent` 参数作为 `--autostart` 的别名继续可用 |
 | 历史遗留兼容代码无人清理 | 换架构时留下的死分支 | 删除旧 WPF / 控制台路径与已无引用的兼容分支，详见下方「打包」小节 |
 
 #### 打包
@@ -701,18 +700,11 @@ WinUI 原生组件（约 50 MB）和 WinRT 投影（约 33 MB）。
     **没有一个**带 `InstallLocation`。早期设想的 `AppSearch`/`RegistrySearch` 方案
     在这里永远搜不到东西。
   - **目录名也不能用来猜**。`2.0.7` 的 MSI 里记录的目录名是 `AutoLoginNet`，
-    而用户实际装在 `D:\Apps\AutoLoginNet`；`1.0.0` 记录的是 `AutoLoginNet App`。
+    而用户实际装在 `D:\Apps\AutoLoginNet`。
     按名字匹配必然落空。
   - **改为逐产品询问组件路径**：枚举本机已装产品，读它缓存 MSI 的 `File` 表确认
     确实包含本产品主程序，再用 `MsiGetComponentPath` 取到该产品**真实的**安装路径。
     这条路径不受用户改目录、目录改名、注册表缺值的影响。
-  - **必须跨代防串台**：本机同时装着 `1.0.0`（`C:\Program Files\AutoLoginNet App`，
-    主程序 `AutoLoginNet.App.exe`）与 `2.0.7`（`D:\Apps\AutoLoginNet`，主程序 `AutoLoginNet.exe`）。
-    两条产品线的 `UpgradeCode` **不同**（`1.0.0` 是 `{6F5D0F1B-…}`，`2.x` 是 `{80D113DF-…}`），
-    所以从 `1.0.0` 升级时 `WIX_UPGRADE_DETECTED` 里根本没有同族产品。
-    探测逻辑因此按「主程序文件名」区分代次：`2.x` 的包只认 `2.x` 的目录，
-    绝不会把新版装进 `1.x` 的目录（反之亦然）；只有确实检测到旧版时才启用全量枚举兜底，
-    全新安装不会去占用机器上另一条产品线的目录。
   - **顺带修好「同一版本号重装」**：`MajorUpgrade` 默认的版本范围上界是**独占**的，
     所以「已装 2.0.7、又装 2.0.7」不被视为升级，会并排装上第二份。
     现启用 `AllowSameVersionUpgrades="yes"`，开发期反复用同一版本号自测也能原地覆盖。
@@ -1009,11 +1001,4 @@ WinUI 原生组件（约 50 MB）和 WinRT 投影（约 33 MB）。
     （用户条目位于托管块之前，Windows 取首个匹配，因此优先级更高）。
   - 配置项 `tools.hostsEntries` / `tools.enableHostsFeature` 可自定义规则或关闭该功能。
 
-## v1.x 历史（WPF / 控制台，已移除）
 
-- v1.5：UI 主题改为 Material 风格，按钮水波纹与卡片阴影。
-- v1.4：主界面开机自启即时生效；修复 `schtasks` 引号问题与自启无法关闭的问题。
-- v1.3：抽取 `AutoLoginNet.Core` 共享核心库；控制台与 WPF 双入口。
-- v1.2：浅色主题、暗黑模式、DNS 优选与 Ping 诊断。
-- v1.1：WinUI 3 界面改为自包含部署，解决运行时版本不匹配。
-- v1.0：初始版本，控制台自动登录 + 计划任务开机自启。

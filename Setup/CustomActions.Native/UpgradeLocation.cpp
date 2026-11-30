@@ -106,49 +106,32 @@ static void SelfTestAppend(const wchar_t* line)
 
 #endif // ALN_SELFTEST
 
-// 旧版主程序文件名。1.x 叫 AutoLoginNet.App.exe，2.x 叫 AutoLoginNet.exe。
-// 列表按「新到旧」排列，因此下标越小越新。
-static const wchar_t* kAppExecutableNames[] = {
-    L"AutoLoginNet.exe",
-    L"AutoLoginNet.App.exe",
-};
+// 当前产品线（2.x）的主程序文件名。同族升级只认这一种主程序。
+static const wchar_t* kAppExecutableName = L"AutoLoginNet.exe";
 
-// 当前这个包自己那一代的主程序下标。2.x 的包为 0。
-// 升级时「同代优先」就是拿它和别的产品的主程序下标比较：相等即同代。
-static const int kAppKind = 0;
-
-// 「这份安装是 1.x 还是 2.x」由目录里的主程序文件名决定 —— 这是实测本机唯一可靠的判据：
-//   C:\Program Files\AutoLoginNet App  只有 AutoLoginNet.App.exe (1.0.0.0)
-//   D:\Apps\AutoLoginNet                       只有 AutoLoginNet.exe     (2.0.7.0)
+// 目录里是否真的存在我们的主程序。
 //
-// 顺带把「目录里到底有没有我们的主程序」也判掉了：两者是同一个循环的两个侧面，
-// 分开写就变成两份会各自漂移的重复逻辑（踩过）。命中返回下标（越小越新），否则 -1。
-static int DetectAppKind(const wchar_t* directory)
+// 这是「这个目录是不是我们的安装」的唯一判据：不照 MSI 里的默认目录名去猜，
+// 因为用户改过安装目录时名字完全对不上（本机 2.0.7 的 MSI 里 DefaultDir 记的是
+// "AutoLoginNet"，实际却装在 D:\Apps\AutoLoginNet）。
+static bool DirectoryLooksLikeOurInstall(const wchar_t* directory)
 {
     if (directory == NULL || directory[0] == L'\0')
     {
-        return -1;
+        return false;
     }
 
-    for (int i = 0; i < ARRAYSIZE(kAppExecutableNames); ++i)
+    wchar_t candidate[MAX_PATH * 2];
+    if (swprintf_s(candidate, ARRAYSIZE(candidate), L"%s\\%s", directory, kAppExecutableName) < 0)
     {
-        wchar_t candidate[MAX_PATH * 2];
-        if (swprintf_s(candidate, ARRAYSIZE(candidate), L"%s\\%s", directory, kAppExecutableNames[i]) < 0)
-        {
-            continue;
-        }
-
-        DWORD attributes = GetFileAttributesW(candidate);
-        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
-        {
-            return i;
-        }
+        return false;
     }
 
-    return -1;
+    DWORD attributes = GetFileAttributesW(candidate);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
-// 把版本串（"1.0.0"、"2.0.7"）打成可比较的 64 位整数。
+// 把版本串（"2.0.7"、"2.1.0"）打成可比较的 64 位整数。
 //
 // 为什么要自己打：MsiGetProductInfo 只给字符串，"2.0.10" < "2.0.9" 这种字符串比较是错的；
 // 而 MSI 的版本规则是四段、每段 0..65535，正好一字节 16 位装得下。
@@ -187,14 +170,8 @@ static unsigned __int64 GetProductVersionValue(const wchar_t* productCode)
     return PackVersion(value);
 }
 
-// 目录里是否真的存在某个历史版本的主程序。
-static bool DirectoryLooksLikeOurInstall(const wchar_t* directory)
-{
-    return DetectAppKind(directory) >= 0;
-}
-
 // 去掉 MSI 目录表 DefaultDir 里的短名前缀：
-// "vkfebun5|AutoLoginNet App" 变成 "AutoLoginNet App"。
+// "vkfebun5|AutoLoginNet" 变成 "AutoLoginNet"。
 // 没有竖线时原样返回（已经统一了长短名，或者本来就是短名）。
 static void StripShortNamePrefix(wchar_t* value)
 {
@@ -204,36 +181,6 @@ static void StripShortNamePrefix(wchar_t* value)
         MoveMemory(value, bar + 1, (wcslen(bar + 1) + 1) * sizeof(wchar_t));
     }
 }
-
-class ProductEnumerator
-{
-public:
-    ProductEnumerator()
-    {
-        m_index = 0;
-    }
-
-    bool Next(wchar_t* buffer, DWORD bufferCount)
-    {
-        // 防御性上限：本机实测已装产品约 400+ 个，20000 足够且能避免异常环境下卡死。
-        if (m_index >= 20000)
-        {
-            return false;
-        }
-
-        DWORD length = bufferCount;
-        if (MsiEnumProductsW(m_index, buffer) != ERROR_SUCCESS)
-        {
-            return false;
-        }
-
-        ++m_index;
-        return length > 0 && buffer[0] != L'\0';
-    }
-
-private:
-    DWORD m_index;
-};
 
 // 从 "D:\Apps\AutoLoginNet\AutoLoginNet.exe" 得到 "D:\Apps\AutoLoginNet"。
 static bool IsDirectorySeparator(wchar_t c)
@@ -257,7 +204,7 @@ static bool TryGetParentDirectory(wchar_t* path)
 
 struct ProductInfo
 {
-    int kind;                      // 本产品这一代的主程序下标；<0 表示不是我们的产品
+    bool isOurProduct;             // 缓存 MSI 的 File 表里是否有我们的主程序
     bool hasInstalledDirectory;    // installedDirectory 是否可信
     wchar_t installedDirectory[MAX_PATH * 2];
     unsigned __int64 version;      // 打包后的版本号，越大越新
@@ -312,7 +259,7 @@ static bool TryReadComponentId(MSIHANDLE database, const wchar_t* componentKey,
 // 按产品码 + 上下文后缀求组件的实际落地路径。
 //
 // szProduct 是「产品上下文」，不是裸产品码。实测本机两种上下文的表现（产品码为
-// {4FEDDE3C-...}，1.0.0 按机器安装）：
+// {36D0C2B2-...}，2.0.7 按机器安装）：
 //   裸产品码          -> state=3（INSTALLSTATE_LOCAL），path 正确   ← 要的是这个
 //   产品码后加 'G'    -> state=-2（INSTALLSTATE_UNKNOWN）
 // 所以先试裸产品码。加 'G' 的写法只在上下文本身是 SID（如 "S-1-5-18"）时才成立；
@@ -357,15 +304,14 @@ static bool TryGetComponentDirectory(const wchar_t* productCode, const wchar_t* 
 // 本机实测 2.0.7 的 MSI 里 DefaultDir 是 "AutoLoginNet"，而它其实装在 D:\Apps\AutoLoginNet。
 // 可靠做法是问 Windows Installer 自己：读该产品**缓存 MSI** 的 File 表找到主程序，
 // 取出它所属组件，再用 MsiGetComponentPath 求该组件的实际落地路径。这个值就是安装时
-// 真正用到的路径，用户改没改目录都不影响。实测两个版本：
-//   1.0.0 -> C:\Program Files\AutoLoginNet App\AutoLoginNet.App.exe
-//   2.0.7 -> D:\Apps\AutoLoginNet\AutoLoginNet.exe
+// 真正用到的路径，用户改没改目录都不影响。实测 2.0.7：
+//   D:\Apps\AutoLoginNet\AutoLoginNet.exe（MSI 里 DefaultDir 记的是 "AutoLoginNet"）
 //   MsiGetComponentPath 返回值：3 = INSTALLSTATE_LOCAL（已装到本地），1 = 该功能未装。
 //
-// 返回值：true 表示这是我们的产品（info.kind >= 0）；false 表示不是或查不出来。
+// 返回值：true 表示这是我们的产品（缓存 MSI 的 File 表里含 2.x 主程序）；false 表示不是或查不出来。
 static bool ReadProductInfo(const wchar_t* productCode, ProductInfo* info)
 {
-    info->kind = -1;
+    info->isOurProduct = false;
     info->hasInstalledDirectory = false;
     info->installedDirectory[0] = L'\0';
     info->version = GetProductVersionValue(productCode);
@@ -442,25 +388,17 @@ static bool ReadProductInfo(const wchar_t* productCode, ProductInfo* info)
             {
                 StripShortNamePrefix(fileName);
 
-                for (int i = 0; i < ARRAYSIZE(kAppExecutableNames); ++i)
+                if (_wcsicmp(fileName, kAppExecutableName) == 0)
                 {
-                    if (_wcsicmp(fileName, kAppExecutableNames[i]) != 0)
-                    {
-                        continue;
-                    }
-
 #ifdef ALN_SELFTEST
                     {
                         wchar_t trace[MAX_PATH * 4];
-                        swprintf_s(trace, ARRAYSIZE(trace), L"probe | 命中主程序：[%s] | kind=%d", fileName, i);
+                        swprintf_s(trace, ARRAYSIZE(trace), L"probe | 命中主程序：[%s]", fileName);
                         SelfTestProbe(trace);
                     }
 #endif
 
-                    if (info->kind < 0)
-                    {
-                        info->kind = i;
-                    }
+                    info->isOurProduct = true;
 
                     // 只有在本次调用还没定下目录时才去问路径。
                     if (!info->hasInstalledDirectory)
@@ -497,32 +435,29 @@ static bool ReadProductInfo(const wchar_t* productCode, ProductInfo* info)
     }
 
     MsiCloseHandle(database);
-    return info->kind >= 0;
+    return info->isOurProduct;
 }
 
 // 在给定产品码里挑一个「值得装回去」的安装目录。
 //
 // 取舍规则（安全优先，宁可退回默认目录也不装错地方）：
 //   1) 只要真装到本地的、且目录里现在确实还有主程序的产品；
-//   2) 同代（主程序文件名与当前包一致）优先于异代；
-//   3) 同代里取版本号最大的 —— 用户当前正在用的就是最新的那份；
-//   4) 版本也并列时取先枚举到的，保证结果稳定；
-//   5) 一个都不满足就返回 false，退回默认安装目录。
+//   2) 取版本号最大的 —— 用户当前正在用的就是最新的那份；
+//   3) 版本也并列时取先枚举到的，保证结果稳定；
+//   4) 一个都不满足就返回 false，退回默认安装目录。
 //
-// requireSameKind：为真时只接受与当前包同代（主程序文件名一致）的产品。
-// 两段解析的要求不同：
-//   · WIX_UPGRADE_DETECTED 那段要 true —— 它保证至少含一个同族产品（就是它把动作唤起来的），
-//     绝不能因为同族那份恰好没装成而退回到**另一代**的目录：从 1.0.0 升级到 2.x 时
-//     那样会把新版装进 1.x 的目录里（踩过）。
-//   · 全量枚举那段要 false —— 它就是为「同族产品一个都没枚举到」准备的兜底。
-static bool TryFindPreviousInstallLocation(const wchar_t* productCodes, bool requireSameKind,
+// 产品码来自 WIX_UPGRADE_DETECTED：当前包的 UpgradeCode 覆盖所有 2.x 版本，
+// 同族升级时这个属性一定非空。
+static bool TryFindPreviousInstallLocation(const wchar_t* productCodes,
                                            wchar_t* pathBuffer, DWORD pathCount)
 {
     wchar_t codes[4096];
     wcsncpy_s(codes, ARRAYSIZE(codes), productCodes, _TRUNCATE);
 
+    // 兜底保护：异常环境下最多 15 秒，超时按「找不到旧目录」处理（安装退回默认目录继续）。
+    ULONGLONG started = GetTickCount64();
+
     bool haveBest = false;
-    int bestKind = 0;
     unsigned __int64 bestVersion = 0;
     wchar_t bestPath[MAX_PATH * 2];
     bestPath[0] = L'\0';
@@ -530,6 +465,11 @@ static bool TryFindPreviousInstallLocation(const wchar_t* productCodes, bool req
     wchar_t* context = NULL;
     for (wchar_t* code = wcstok_s(codes, L";,", &context); code != NULL; code = wcstok_s(NULL, L";,", &context))
     {
+        if (GetTickCount64() - started > 15000)
+        {
+            break;
+        }
+
         while (*code == L' ')
         {
             ++code;
@@ -552,30 +492,10 @@ static bool TryFindPreviousInstallLocation(const wchar_t* productCodes, bool req
             continue;
         }
 
-        if (requireSameKind && info.kind != kAppKind)
-        {
-            continue;
-        }
-
-        // 「更值得选」的判据：同代优先，其次版本更高。
-        bool better = false;
-        if (!haveBest)
-        {
-            better = true;
-        }
-        else if ((info.kind == kAppKind) != (bestKind == kAppKind))
-        {
-            better = info.kind == kAppKind;
-        }
-        else if (info.version > bestVersion)
-        {
-            better = true;
-        }
-
-        if (better)
+        // 取版本号最大的；版本并列时保留先枚举到的。
+        if (!haveBest || info.version > bestVersion)
         {
             haveBest = true;
-            bestKind = info.kind;
             bestVersion = info.version;
             wcsncpy_s(bestPath, ARRAYSIZE(bestPath), info.installedDirectory, _TRUNCATE);
         }
@@ -597,148 +517,6 @@ static bool ReadSessionProperty(MSIHANDLE session, const wchar_t* name, wchar_t*
     return MsiGetPropertyW(session, name, buffer, &length) == ERROR_SUCCESS && buffer[0] != L'\0';
 }
 
-// 已知旧代的 UpgradeCode 清单（定向枚举用）。
-//
-// 1.x 与 2.x 不在同一条升级链上：1.0.0 缓存 MSI 里的 UpgradeCode 是下面这个，
-// 与当前包的 {80D113DF-2411-D8B9-A63B-B0FCC546EF9B} 不同，所以 WIX_UPGRADE_DETECTED
-// 覆盖不到它。MsiEnumRelatedProducts 按 UpgradeCode 直接枚举，代价只与命中数有关。
-static const wchar_t* kLegacyUpgradeCodes[] = {
-    L"{6F5D0F1B-9C24-4E8A-9B3E-2A1C7D0E5B44}", // 1.x
-};
-
-// 本产品的发布者与产品名：用于轻量筛选全机产品，不读缓存 MSI。
-static const wchar_t* kOurPublisher = L"AutoLoginNet";
-static const wchar_t* kOurProductName = L"校园网认证客户端";
-
-// 轻量判断某个已装产品是不是我们的产品：只查 Publisher / ProductName 两项注册信息，
-// 不打开缓存 MSI。全机四百个产品逐个做这一步是毫秒级；只有命中的少数产品才需要
-// 走 ReadProductInfo（读缓存 MSI 的 File 表），这正是本函数要避免的那件慢事。
-static bool LooksLikeOurProduct(const wchar_t* productCode)
-{
-    wchar_t value[256];
-
-    DWORD length = ARRAYSIZE(value);
-    if (MsiGetProductInfoW(productCode, INSTALLPROPERTY_PUBLISHER, value, &length) == ERROR_SUCCESS &&
-        _wcsicmp(value, kOurPublisher) == 0)
-    {
-        return true;
-    }
-
-    length = ARRAYSIZE(value);
-    if (MsiGetProductInfoW(productCode, INSTALLPROPERTY_PRODUCTNAME, value, &length) == ERROR_SUCCESS &&
-        _wcsicmp(value, kOurProductName) == 0)
-    {
-        return true;
-    }
-
-    return false;
-}
-
-// 把产品码追加到「;」分隔的缓冲区；已存在则跳过（两条来源可能命中同一个产品）。
-static void AppendProductCode(wchar_t* buffer, DWORD bufferCount, const wchar_t* productCode)
-{
-    if (productCode == NULL || productCode[0] == L'\0')
-    {
-        return;
-    }
-
-    wchar_t existing[8192];
-    wcsncpy_s(existing, ARRAYSIZE(existing), buffer, _TRUNCATE);
-    wchar_t* context = NULL;
-    for (wchar_t* code = wcstok_s(existing, L";", &context); code != NULL; code = wcstok_s(NULL, L";", &context))
-    {
-        if (_wcsicmp(code, productCode) == 0)
-        {
-            return;
-        }
-    }
-
-    size_t used = wcslen(buffer);
-    if (used != 0)
-    {
-        if (used + 1 >= bufferCount)
-        {
-            return;
-        }
-
-        buffer[used++] = L';';
-        buffer[used] = L'\0';
-    }
-
-    if (used + wcslen(productCode) >= bufferCount)
-    {
-        return;
-    }
-
-    wcsncpy_s(buffer + used, bufferCount - used, productCode, _TRUNCATE);
-}
-
-// 汇总「值得去查实际安装路径」的产品码，写入分号分隔的字符串。
-//
-// 为什么要它：WIX_UPGRADE_DETECTED 只包含 UpgradeCode 与当前包相同的产品；从 1.x 升级上来时
-// 该属性为空，必须能自己找到旧产品。
-//
-// 为什么不再是「枚举全部产品、逐个打开缓存 MSI」：本机约有 400 个已装产品、6.5 GB 缓存 MSI，
-// 逐个 MsiOpenDatabase 在实时防护下会让安装向导停数分钟（2.1.3 之前就是这么卡在「验证安装」的）。
-// 现在改为两条定向来源，且都只做不读 MSI 的轻量判断：
-//   1) 已知旧代 UpgradeCode 的 MsiEnumRelatedProducts —— 直接命中 1.x；
-//   2) 全机产品的 Publisher / ProductName 筛选 —— 覆盖未知旧代，成本是每个产品两次注册表查询。
-// 只有命中的产品才走 ReadProductInfo（读缓存 MSI 的 File 表 + MsiGetComponentPath）。
-// 排序仍在 TryFindPreviousInstallLocation 里做，这里不重复读 MSI。
-static bool CollectCandidateProducts(wchar_t* buffer, DWORD bufferCount)
-{
-    buffer[0] = L'\0';
-
-    ULONGLONG started = GetTickCount64();
-
-    // 来源 1：已知旧代 UpgradeCode 定向枚举。
-    for (int i = 0; i < ARRAYSIZE(kLegacyUpgradeCodes); ++i)
-    {
-        for (DWORD index = 0;; ++index)
-        {
-            wchar_t productCode[64];
-            if (MsiEnumRelatedProductsW(kLegacyUpgradeCodes[i], 0, index, productCode) != ERROR_SUCCESS)
-            {
-                break;
-            }
-
-            if (LooksLikeOurProduct(productCode))
-            {
-                AppendProductCode(buffer, bufferCount, productCode);
-            }
-
-            if (GetTickCount64() - started > 15000)
-            {
-                return buffer[0] != L'\0';
-            }
-        }
-    }
-
-    // 来源 2：全机产品的轻量筛选（不打开缓存 MSI）。
-    ProductEnumerator products;
-    for (;;)
-    {
-        wchar_t productCode[64];
-        if (!products.Next(productCode, ARRAYSIZE(productCode)))
-        {
-            break;
-        }
-
-        if (LooksLikeOurProduct(productCode))
-        {
-            AppendProductCode(buffer, bufferCount, productCode);
-        }
-
-        // 兜底保护：异常环境下最多 15 秒，超时按「找不到旧目录」处理（安装退回默认目录继续）。
-        if (GetTickCount64() - started > 15000)
-        {
-            break;
-        }
-    }
-
-    return buffer[0] != L'\0';
-}
-
 // 真正的实现。自定义动作的返回值只用来表示是否中止安装，
 // 这里任何失败都在内部安静降级（退回默认安装目录），所以恒返回 ERROR_SUCCESS。
 static UINT DetectCore(MSIHANDLE session)
@@ -756,41 +534,20 @@ static UINT DetectCore(MSIHANDLE session)
         return ERROR_SUCCESS;
     }
 
-    wchar_t previous[MAX_PATH * 2];
-
-    // 两段解析：
-    //   1) WIX_UPGRADE_DETECTED —— UpgradeCode 与当前包相同的旧产品，最可信；
-    //   2) 定向枚举已知旧产品（已知旧代 UpgradeCode + Publisher/ProductName 筛选）——
-    //      覆盖旧版 UpgradeCode 与当前不同的情形（例如 1.x）。
-    // 实测本机 1.0.0 的 UpgradeCode 与当前包不同，因此从 1.0.0 升级时第 1 段为空；
-    // 早期版本正是在这里「属性为空就直接返回」，导致 1.0.0 → 新版永远装不回旧目录。
-    //
-    // 第 2 段不能退化成「扫受管目录」：那样既无法判断目录属于哪个产品，也拿不到
-    // 版本号，只能靠目录名猜——而用户改过安装目录时名字根本对不上（本机 2.0.7 的
-    // MSI 记 "AutoLoginNet"，实际装在 D:\Apps\AutoLoginNet）。改为逐个产品问
-    // MsiGetComponentPath，拿到的是货真价实的安装路径。
-    //
-    // 第 2 段的前置条件是「确实检测到了关联产品」。否则全新安装会去翻出机器上
-    // 另一条产品线的目录并占用它 —— 那不是升级，是篡改（踩过）。
+    // 当前包的 UpgradeCode 覆盖所有 2.x 版本，因此 WIX_UPGRADE_DETECTED 非空
+    // 即代表「存在同族旧版」。它同时是闸门：全新安装时该属性为空，绝不能去占用
+    // 机器上其他目录 —— 那不是升级，是篡改（踩过）。
     wchar_t upgradeDetected[2048];
     upgradeDetected[0] = L'\0';
-    bool hasRelatedProduct = ReadSessionProperty(session, L"WIX_UPGRADE_DETECTED",
-                                                 upgradeDetected, ARRAYSIZE(upgradeDetected));
-    if (!hasRelatedProduct)
+    if (!ReadSessionProperty(session, L"WIX_UPGRADE_DETECTED",
+                             upgradeDetected, ARRAYSIZE(upgradeDetected)))
     {
         return ERROR_SUCCESS;
     }
 
-    if (TryFindPreviousInstallLocation(upgradeDetected, true, previous, ARRAYSIZE(previous)))
-    {
-        MsiSetPropertyW(session, kInstallFolderProperty, previous);
-        return ERROR_SUCCESS;
-    }
-
-    wchar_t allProducts[8192];
-    allProducts[0] = L'\0';
-    if (CollectCandidateProducts(allProducts, ARRAYSIZE(allProducts)) &&
-        TryFindPreviousInstallLocation(allProducts, false, previous, ARRAYSIZE(previous)))
+    // 同族产品可能有多个，按版本取最新那份的目录。
+    wchar_t previous[MAX_PATH * 2];
+    if (TryFindPreviousInstallLocation(upgradeDetected, previous, ARRAYSIZE(previous)))
     {
         MsiSetPropertyW(session, kInstallFolderProperty, previous);
     }
@@ -958,16 +715,16 @@ extern "C" UINT __stdcall ValidateInstallPath(MSIHANDLE session)
 // ---------------------------------------------------------------------------
 namespace
 {
-    void SelfTest(const wchar_t* label, const wchar_t* productCodes, bool requireSameKind)
+    void SelfTest(const wchar_t* label, const wchar_t* productCodes)
     {
         wchar_t resolved[MAX_PATH * 2];
         resolved[0] = L'\0';
 
-        bool ok = TryFindPreviousInstallLocation(productCodes, requireSameKind, resolved, ARRAYSIZE(resolved));
+        bool ok = TryFindPreviousInstallLocation(productCodes, resolved, ARRAYSIZE(resolved));
 
         wchar_t line[MAX_PATH * 4];
-        swprintf_s(line, ARRAYSIZE(line), L"%s | codes=[%s] | sameKindOnly=%d | ok=%d | path=[%s]",
-                   label, productCodes, requireSameKind ? 1 : 0, ok ? 1 : 0,
+        swprintf_s(line, ARRAYSIZE(line), L"%s | codes=[%s] | ok=%d | path=[%s]",
+                   label, productCodes, ok ? 1 : 0,
                    resolved[0] != L'\0' ? resolved : L"<empty>");
         SelfTestAppend(line);
     }
@@ -983,13 +740,13 @@ extern "C" void __cdecl AlnSelfTestDetect()
 
     SelfTestAppend(L"version=6");
 
-    // 第一段：调用方给的产品码（真实安装里就是 WIX_UPGRADE_DETECTED），只认同族。
+    // 第一段：调用方给的产品码（真实安装里就是 WIX_UPGRADE_DETECTED）。
     wchar_t codes[2048];
     bool hasRelatedProduct = false;
     if (GetEnvironmentVariableW(L"ALN_SELFTEST_CODES", codes, ARRAYSIZE(codes)) != 0 && codes[0] != L'\0')
     {
         hasRelatedProduct = true;
-        SelfTest(L"lineage", codes, true);
+        SelfTest(L"lineage", codes);
     }
     else
     {
@@ -997,24 +754,10 @@ extern "C" void __cdecl AlnSelfTestDetect()
         codes[0] = L'\0';
     }
 
-    // 第二段：定向枚举已知旧产品（已知旧代 UpgradeCode + Publisher/ProductName 轻量筛选）——
-    // 覆盖「旧版 UpgradeCode 与当前不同、WIX_UPGRADE_DETECTED 里只有当前版本」这种从 1.x
-    // 升级上来的情形。允许异族兜底。
-    wchar_t allProducts[8192];
-    allProducts[0] = L'\0';
-    if (CollectCandidateProducts(allProducts, ARRAYSIZE(allProducts)))
-    {
-        SelfTest(L"enumerated", allProducts, false);
-    }
-    else
-    {
-        SelfTestAppend(L"enumerated | 未找到任何本产品");
-    }
-
-    // 把 DetectCore 的**最终决策**复刻出来，而不是只报两段的中间结果。
+    // 把 DetectCore 的**最终决策**复刻出来，而不是只报中间结果。
     //
     // 为什么必须单独打这一行：真正生效的是「有没有关联产品」这道闸门 —— 全新安装时
-    // 即使机器上存在别的产品线目录也必须什么都不选。若只断言两段的中间结果，
+    // 即使机器上存在别的目录也必须什么都不选。若只断言中间结果，
     // 这道闸门失效时自检照样全绿（踩过：夹具绿、功能从未生效）。
     wchar_t chosen[MAX_PATH * 2];
     chosen[0] = L'\0';
@@ -1022,16 +765,10 @@ extern "C" void __cdecl AlnSelfTestDetect()
     bool decided = false;
     if (hasRelatedProduct)
     {
-        decided = TryFindPreviousInstallLocation(codes, true, chosen, ARRAYSIZE(chosen));
+        decided = TryFindPreviousInstallLocation(codes, chosen, ARRAYSIZE(chosen));
         if (decided)
         {
             via = L"lineage";
-        }
-        else if (CollectCandidateProducts(allProducts, ARRAYSIZE(allProducts)) &&
-                 TryFindPreviousInstallLocation(allProducts, false, chosen, ARRAYSIZE(chosen)))
-        {
-            decided = true;
-            via = L"enumerated";
         }
     }
 
