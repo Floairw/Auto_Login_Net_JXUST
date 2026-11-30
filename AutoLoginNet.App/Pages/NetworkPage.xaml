@@ -119,13 +119,12 @@
                     <ItemsControl ItemsSource="{x:Bind ViewModel.DnsCandidates}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="net:DnsCandidateEntry">
-                                <Grid Margin="0,4" ColumnSpacing="12" Padding="0,6" BorderThickness="0,0,0,1"
+                                <Grid Margin="0,4" ColumnSpacing="16" Padding="0,6" BorderThickness="0,0,0,1"
                                       BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="132" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="104" />
                                     </Grid.ColumnDefinitions>
 
                                     <!-- 提供商 -->
@@ -136,38 +135,26 @@
                                         VerticalAlignment="Center"
                                         TextTrimming="CharacterEllipsis" />
 
-                                    <!-- 首选地址与其解析延迟 -->
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock
-                                            Text="{x:Bind Primary.Address}"
-                                            FontSize="13"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <TextBlock
-                                            Text="{x:Bind Primary.LatencyText, Mode=OneWay}"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </StackPanel>
-
-                                    <!-- 备选地址与其解析延迟 -->
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                        <TextBlock
-                                            Text="{x:Bind Backup.Address}"
-                                            FontSize="13"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <TextBlock
-                                            Text="{x:Bind Backup.LatencyText, Mode=OneWay}"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </StackPanel>
-
-                                    <!-- 推荐角色：首选 / 备选 -->
-                                    <StackPanel
-                                        Grid.Column="3"
-                                        Orientation="Horizontal"
-                                        Spacing="6"
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Center">
+                                    <!-- 首选地址、解析延迟与推荐标记（标记紧跟在地址右侧） -->
+                                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock
+                                                Text="{x:Bind Primary.Address}"
+                                                FontSize="13"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Text="{x:Bind Primary.LatencyText, Mode=OneWay}"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
                                         <Border
+                                            Grid.Column="1"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center"
                                             Style="{StaticResource StatusPillStyle}"
                                             Background="{ThemeResource AccentFillColorDefaultBrush}"
                                             Visibility="{x:Bind Primary.IsChosen, Mode=OneWay, Converter={StaticResource BoolToVis}}">
@@ -176,7 +163,28 @@
                                                 FontSize="11"
                                                 Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                                         </Border>
+                                    </Grid>
+
+                                    <!-- 备选地址、解析延迟与推荐标记（标记紧跟在地址右侧） -->
+                                    <Grid Grid.Column="2" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock
+                                                Text="{x:Bind Backup.Address}"
+                                                FontSize="13"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Text="{x:Bind Backup.LatencyText, Mode=OneWay}"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
                                         <Border
+                                            Grid.Column="1"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center"
                                             Style="{StaticResource StatusPillStyle}"
                                             Background="{ThemeResource SystemFillColorSuccessBrush}"
                                             Visibility="{x:Bind Backup.IsChosen, Mode=OneWay, Converter={StaticResource BoolToVis}}">
@@ -185,7 +193,7 @@
                                                 FontSize="11"
                                                 Foreground="White" />
                                         </Border>
-                                    </StackPanel>
+                                    </Grid>
                                 </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
