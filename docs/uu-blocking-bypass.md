@@ -118,7 +118,7 @@ UU 用 UDP 9999 探测加速节点（一次下发 300+ 个 IP），校园网对�
 
 **关键坑**：最初方案是「前面插入 1 字节前缀」，服务端 echo 正常，但**回包到不了应用层**。
 
-根因：**出站包一旦改变长度，系统的 UDP 连接跟踪就失效**，回包被上游防火墙驱动（本机为火绒 `hrfwdrv.sys`）当作「无主回包」丢弃。抓包能看到回包到达网卡，但 WinDivert 的入站层收不到——因为它在防火墙之后。
+根因：**出站包一旦改变长度，系统的 UDP 连接跟踪就失效**，回包被上游防火墙驱动（如火绒 `hrfwdrv.sys`）当作「无主回包」丢弃。抓包能看到回包到达网卡，但 WinDivert 的入站层收不到——因为它在防火墙之后。
 
 **可行方案**：出站只翻转 payload **最后一个字节**（长度不变），入站再翻回来。
 
@@ -136,7 +136,7 @@ UU 用 UDP 9999 探测加速节点（一次下发 300+ 个 IP），校园网对�
 
 ### 3.1 安全软件拦截驱动加载
 
-驱动加载失败时报 `ERROR_NO_SYSTEM_RESOURCES (1450)`，极易误判为资源不足。实测本机火绒（`HipsDaemon` + `hrfwdrv.sys`）会拦截，需用户手动放行：
+驱动加载失败时报 `ERROR_NO_SYSTEM_RESOURCES (1450)`，极易误判为资源不足。实测火绒（`HipsDaemon` + `hrfwdrv.sys`）会拦截，需用户手动放行：
 
 ```
 C:\Windows\System32\drivers\WinDivert64.sys
@@ -151,7 +151,7 @@ C:\Windows\System32\drivers\WinDivert64.sys
 
 ### 3.2 同名僵尸服务导致加载失败
 
-若系统里已存在名为 `WinDivert` 服务且其 `BINARY_PATH_NAME` 指向不存在的文件（本机由 CMCCAcc 中国移动加速器残留），`WinDivertOpen` 会返回 `ERROR_FILE_NOT_FOUND (2)`。
+若系统里已存在名为 `WinDivert` 服务且其 `BINARY_PATH_NAME` 指向不存在的文件（例如 CMCCAcc 中国移动加速器卸载残留），`WinDivertOpen` 会返回 `ERROR_FILE_NOT_FOUND (2)`。
 
 处理：`sc query WinDivert` 查看 `BINARY_PATH_NAME`，确认文件不存在后 `sc delete WinDivert` 再重试。
 
