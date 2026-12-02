@@ -1,4 +1,3 @@
-using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Hosts;
@@ -6,7 +5,7 @@ using AutoLoginNet.SniFix;
 
 using AutoLoginNet.Presentation.Services;
 
-namespace AutoLoginNet.App.ViewModels;
+namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>
 /// 网络工具页的「游戏平台 SNI 修复」部分：三个分组开关、hosts 接管状态与分片代理状态。

@@ -1,8 +1,6 @@
 using AutoLoginNet.Network;
 
-using AutoLoginNet.Presentation.Services;
-
-namespace AutoLoginNet.App.Infrastructure;
+namespace AutoLoginNet.Presentation.Services;
 
 /// <summary>
 /// 「当前上网网卡」的选择与解析，网络工具页与托盘右键菜单共用。

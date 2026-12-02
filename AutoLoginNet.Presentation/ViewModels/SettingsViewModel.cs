@@ -1,4 +1,3 @@
-using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
@@ -8,7 +7,7 @@ using System.Windows.Input;
 
 using AutoLoginNet.Presentation.Services;
 
-namespace AutoLoginNet.App.ViewModels;
+namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>设置页视图模型：界面偏好、开机自启、认证服务器与工具配置。</summary>
 public sealed class SettingsViewModel : ObservableObject
@@ -46,7 +45,7 @@ public sealed class SettingsViewModel : ObservableObject
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
 
-        _theme = ThemeService.Parse(services.UiSettings.Current.Theme);
+        _theme = ParseTheme(services.UiSettings.Current.Theme);
         _autoDetectOnStartup = services.UiSettings.Current.AutoDetectOnStartup;
         _closeToTray = services.UiSettings.Current.CloseToTray;
         _rememberCredential = services.UiSettings.Current.RememberCredential;
@@ -73,12 +72,12 @@ public sealed class SettingsViewModel : ObservableObject
         _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
 
         // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
-        OpenDataFolderCommand = new RelayCommand(() => ShellHelper.OpenFolder(AppPaths.RootDirectory));
+        OpenDataFolderCommand = new RelayCommand(() => _services.Shell.OpenFolder(AppPaths.RootDirectory));
     }
 
     public ICommand OpenDataFolderCommand { get; }
 
-    public string VersionText => $"版本 {AppVersion.Value}";
+    public string VersionText => $"版本 {_services.Version}";
 
     /// <summary>更新检查的状态说明。</summary>
     public string UpdateStatus
@@ -159,8 +158,8 @@ public sealed class SettingsViewModel : ObservableObject
         {
             if (SetProperty(ref _theme, value))
             {
-                App.MainWindow?.Theme.Apply(value);
-                _services.UiSettings.Current.Theme = ThemeService.ToName(value);
+                _services.Theme.Apply(value);
+                _services.UiSettings.Current.Theme = value.ToString();
                 Persist();
             }
         }
@@ -554,6 +553,9 @@ public sealed class SettingsViewModel : ObservableObject
             ShowStatus("重新加载配置失败", ex.Message, isError: true);
         }
     }
+
+    private static ThemeMode ParseTheme(string? name)
+        => Enum.TryParse<ThemeMode>(name, ignoreCase: true, out ThemeMode mode) ? mode : ThemeMode.System;
 
     private void UpdateConfigCheckText()
     {

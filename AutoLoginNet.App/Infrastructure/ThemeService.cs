@@ -1,18 +1,8 @@
+using AutoLoginNet.Presentation.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32;
 
 namespace AutoLoginNet.App.Infrastructure;
-
-/// <summary>主题模式。</summary>
-public enum ThemeMode
-{
-    /// <summary>跟随系统。</summary>
-    System,
-
-    Light,
-
-    Dark,
-}
 
 /// <summary>在 WinUI 3 中切换应用主题。</summary>
 public sealed class ThemeService

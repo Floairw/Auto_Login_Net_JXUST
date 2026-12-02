@@ -1,8 +1,6 @@
 using AutoLoginNet.Network;
 
-using AutoLoginNet.Presentation.Services;
-
-namespace AutoLoginNet.App.Infrastructure;
+namespace AutoLoginNet.Presentation.Services;
 
 /// <summary>
 /// 一次「系统首选网卡」操作的结果：网络工具页按钮与切换上网网卡服务共用同一种返回值。

@@ -1,0 +1,176 @@
+using AutoLoginNet.Auth;
+using AutoLoginNet.Configuration;
+using AutoLoginNet.Configuration.Yaml;
+using AutoLoginNet.Credentials;
+using AutoLoginNet.Diagnostics;
+using AutoLoginNet.Network;
+using AutoLoginNet.Presentation.Preferences;
+using AutoLoginNet.Presentation.Services;
+using AutoLoginNet.Presentation.ViewModels;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AutoLoginNet.Tests;
+
+/// <summary>
+/// 首页视图模型的测试：登录重试、自动登录只执行一次、注销后的状态收敛。
+/// 视图模型在 Presentation 工程里，测试只注入假服务，不需要 WinUI 宿主。
+/// </summary>
+[TestClass]
+public sealed class DashboardViewModelTests
+{
+    [TestMethod]
+    public async Task LoginAsync_TransientThenSuccess_RetriesAndSucceeds()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        services.Options.Startup.LoginRetryCount = 1;
+        services.Options.Startup.LoginRetryDelaySeconds = 0;
+
+        var login = new FakeLoginService(attempt => attempt < 2
+            ? LoginResult.NetworkFailure("连接被拒绝", TimeSpan.Zero)
+            : new LoginResult { Status = LoginStatus.Success });
+
+        services.LoginService = login;
+        var viewModel = CreateViewModel(services);
+        viewModel.UserName = "2024001";
+        viewModel.Password = "pw";
+
+        await viewModel.LoginAsync();
+
+        Assert.AreEqual(LoginStage.Succeeded, viewModel.Stage);
+        Assert.AreEqual(2, login.CallCount, "瞬时故障应重试一次后成功");
+        Assert.IsTrue(services.Session.Snapshot(DateTimeOffset.Now).IsOnline, "登录成功后会话应标记为在线");
+    }
+
+    [TestMethod]
+    public async Task LoginAsync_EmptyPassword_DoesNotCallLoginService()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        var login = new FakeLoginService(_ => new LoginResult { Status = LoginStatus.Success });
+        services.LoginService = login;
+
+        var viewModel = CreateViewModel(services);
+        viewModel.UserName = "2024001";
+        viewModel.Password = string.Empty;
+
+        await viewModel.LoginAsync();
+
+        Assert.AreEqual(0, login.CallCount, "密码为空时不应发起认证");
+        Assert.AreEqual(LoginStage.Idle, viewModel.Stage);
+    }
+
+    [TestMethod]
+    public async Task LoginAsync_ManualSuccess_DoesNotNotify()
+    {
+        // 手动登录成功时界面已经显示结果，不再用气泡打扰
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        var notification = new FakeNotificationService();
+        var login = new FakeLoginService(_ => new LoginResult { Status = LoginStatus.Success });
+        services.LoginService = login;
+        services.Notification = notification;
+
+        var viewModel = CreateViewModel(services);
+        viewModel.UserName = "2024001";
+        viewModel.Password = "pw";
+
+        await viewModel.LoginAsync();
+
+        Assert.AreEqual(0, notification.Notifications.Count);
+    }
+
+    [TestMethod]
+    public async Task LoginAsync_AutomaticSuccess_Notifies()
+    {
+        // 启动时的自动登录发生在后台，成功也要通知
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        var notification = new FakeNotificationService();
+        services.Notification = notification;
+        services.LoginService = new FakeLoginService(_ => new LoginResult { Status = LoginStatus.Success });
+
+        var viewModel = CreateViewModel(services);
+        viewModel.UserName = "2024001";
+        viewModel.Password = "pw";
+
+        await viewModel.LoginAsync(isAutomatic: true);
+
+        Assert.AreEqual(1, notification.Notifications.Count);
+        Assert.AreEqual(NotificationLevel.Info, notification.Notifications[0].Level);
+    }
+
+    [TestMethod]
+    public async Task LogoutAsync_Success_MarksSessionOffline()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        services.LoginService = new FakeLoginService(_ => new LoginResult { Status = LoginStatus.Success });
+        var logout = new FakeLogoutService { Status = LogoutStatus.Success };
+        services.LogoutService = logout;
+
+        var viewModel = CreateViewModel(services);
+        viewModel.UserName = "2024001";
+        viewModel.Password = "pw";
+
+        await viewModel.LoginAsync();
+        Assert.IsTrue(services.Session.Snapshot(DateTimeOffset.Now).IsOnline);
+
+        await viewModel.LogoutAsync();
+
+        Assert.AreEqual(1, logout.CallCount);
+        Assert.IsFalse(services.Session.Snapshot(DateTimeOffset.Now).IsOnline, "注销成功后会话应离线");
+        Assert.AreEqual(LoginStage.Idle, viewModel.Stage);
+    }
+
+    [TestMethod]
+    public async Task TryAutoLoginOnStartupAsync_CalledTwice_LoginsOnce()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        services.UiSettings.Current.AutoLoginOnStartup = true;
+        services.CredentialStore.Save("2024001", "pw", OperatorKind.Campus);
+
+        var login = new FakeLoginService(_ => new LoginResult { Status = LoginStatus.Success });
+        services.LoginService = login;
+
+        var viewModel = CreateViewModel(services);
+
+        bool first = await viewModel.TryAutoLoginOnStartupAsync();
+        bool second = await viewModel.TryAutoLoginOnStartupAsync();
+
+        Assert.IsTrue(first, "首次应发起自动登录");
+        Assert.IsFalse(second, "同一次运行内不应再次自动登录");
+        Assert.AreEqual(1, login.CallCount);
+    }
+
+    private static FakeAppServices CreateServices(TempDirectory dir)
+    {
+        var log = new RecordingLogService();
+        var options = new AppOptions();
+        options.Normalize();
+
+        var settings = new YamlSettingsService(dir.Path, log);
+        var uiSettings = new UiSettingsStore(dir.File("ui-settings.json"), log);
+        uiSettings.Load();
+
+        var detector = new FakeNetworkDetector();
+
+        return new FakeAppServices
+        {
+            Options = options,
+            Log = log,
+            Settings = settings,
+            UiSettings = uiSettings,
+            CredentialStore = new JsonCredentialStore(dir.File("credentials.json"), new FakeCredentialProtector(), log),
+            Connectivity = new ConnectivityViewModel(detector),
+            NetworkDetector = detector,
+            AutoStart = new FakeAutoStartService(),
+            Notification = new FakeNotificationService(),
+            Session = new SessionStatusTracker(),
+        };
+    }
+
+    private static DashboardViewModel CreateViewModel(FakeAppServices services)
+        => new(services, services.Connectivity);
+}

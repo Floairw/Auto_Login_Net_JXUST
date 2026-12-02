@@ -1,7 +1,7 @@
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.ViewModels;
-using AutoLoginNet.App.ViewModels;
+using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;
@@ -45,6 +45,11 @@ public sealed class AppServices : IAppServices, IDisposable
     public AppServices(bool enableHotReload = true, string logFileName = "autologin.log")
     {
         _dispatcher = new DispatcherQueueUiAdapter(() => App.MainWindow?.DispatcherQueue);
+
+        // 界面桥接：全部延迟取主窗口，组合根构造时窗口还不存在
+        Dialog = new ContentDialogService(() => App.MainWindow?.Content?.XamlRoot, Log);
+        Theme = new ThemeApplier(() => App.MainWindow?.Theme);
+        Busy = new BusyIndicator(busy => App.MainWindow?.SetBusy(busy));
 
         // 数据/日志/备份都放在与安装位置一致的目录下：先建目录，再把旧版 %AppData% 数据搬过来
         AppPaths.EnsureDirectories();
@@ -282,8 +287,23 @@ public sealed class AppServices : IAppServices, IDisposable
     /// <summary>当前可执行文件路径，供视图模型组装开机自启命令。</summary>
     public string ExecutablePath => ShellHelper.ExecutablePath;
 
+    /// <summary>程序版本号（界面与诊断包展示用）。</summary>
+    public string Version => AppVersion.Value;
+
     /// <summary>开机自启参数（计划任务把它传给本程序）。</summary>
     public string AutoStartArgument => StartupRouter.AutoStartArgument;
+
+    /// <summary>确认与提示对话框（ContentDialog 实现）。</summary>
+    public IDialogService Dialog { get; }
+
+    /// <summary>打开目录、网址与文件。</summary>
+    public IShellLauncher Shell { get; } = new ShellLauncher();
+
+    /// <summary>主题应用（主窗口 ThemeService 的包装）。</summary>
+    public IThemeApplier Theme { get; }
+
+    /// <summary>全局忙碌指示条。</summary>
+    public IBusyIndicator Busy { get; }
 
     private readonly IUiDispatcher _dispatcher;
 

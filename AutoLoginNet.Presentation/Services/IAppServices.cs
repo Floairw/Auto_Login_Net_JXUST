@@ -81,6 +81,9 @@ public interface IAppServices
     /// <summary>当前可执行文件路径（注册开机自启用）。</summary>
     string ExecutablePath { get; }
 
+    /// <summary>程序版本号（界面与诊断包展示用）。</summary>
+    string Version { get; }
+
     /// <summary>开机自启参数。</summary>
     string AutoStartArgument { get; }
 
@@ -88,6 +91,18 @@ public interface IAppServices
 
     /// <summary>检测到配置文件被外部修改（参数是变化的文件名）。</summary>
     event EventHandler<IReadOnlyList<string>>? ConfigChangedExternally;
+
+    /// <summary>确认与提示对话框。</summary>
+    IDialogService Dialog { get; }
+
+    /// <summary>打开目录、网址与文件。</summary>
+    IShellLauncher Shell { get; }
+
+    /// <summary>主题应用。</summary>
+    IThemeApplier Theme { get; }
+
+    /// <summary>全局忙碌指示条。</summary>
+    IBusyIndicator Busy { get; }
 
     bool TryClaimStartupAutoLogin();
 

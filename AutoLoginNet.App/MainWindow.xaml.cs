@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.Pages;
-using AutoLoginNet.App.ViewModels;
+using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.Presentation.ViewModels;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
@@ -11,6 +11,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using AutoLoginNet.Network;
 using Windows.Graphics;
+
+using AutoLoginNet.Presentation.Services;
 
 namespace AutoLoginNet.App;
 

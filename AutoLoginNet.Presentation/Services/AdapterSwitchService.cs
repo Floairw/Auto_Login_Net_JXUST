@@ -1,8 +1,6 @@
 using AutoLoginNet.Network;
 
-using AutoLoginNet.Presentation.Services;
-
-namespace AutoLoginNet.App.Infrastructure;
+namespace AutoLoginNet.Presentation.Services;
 
 /// <summary>一次「切换上网网卡」的结果：网络工具页与托盘右键菜单共用的统一返回值。</summary>
 /// <param name="Success">是否成功；选「自动选择」但没有跃点快照也算成功，只是不修改系统跃点。</param>

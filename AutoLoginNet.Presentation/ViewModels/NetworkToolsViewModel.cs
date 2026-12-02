@@ -1,4 +1,3 @@
-using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
@@ -6,7 +5,7 @@ using System.Collections.ObjectModel;
 
 using AutoLoginNet.Presentation.Services;
 
-namespace AutoLoginNet.App.ViewModels;
+namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>上网网卡下拉项。<see cref="Name"/> 为 <c>null</c> 表示「自动选择」。</summary>
 public sealed record AdapterChoice(string? Name, string Label);

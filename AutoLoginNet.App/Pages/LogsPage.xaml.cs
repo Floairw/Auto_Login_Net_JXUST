@@ -1,5 +1,5 @@
 using AutoLoginNet.App.Infrastructure;
-using AutoLoginNet.App.ViewModels;
+using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;

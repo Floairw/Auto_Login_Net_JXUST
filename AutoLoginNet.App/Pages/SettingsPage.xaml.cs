@@ -1,4 +1,4 @@
-using AutoLoginNet.App.ViewModels;
+using AutoLoginNet.Presentation.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 

@@ -1,12 +1,10 @@
-using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Diagnostics;
-using Microsoft.UI.Dispatching;
 using System.Collections.ObjectModel;
 
 using AutoLoginNet.Presentation.Services;
 
-namespace AutoLoginNet.App.ViewModels;
+namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>日志页过滤器。</summary>
 public sealed class LogFilter : ObservableObject
@@ -219,8 +217,7 @@ public sealed class LogsViewModel : ObservableObject
     /// <summary>清空内存与磁盘日志（确认流程由调用方负责）。</summary>
     public async Task ClearAsync()
     {
-        bool confirmed = await ShellHelper.ConfirmAsync(
-            App.MainWindow?.Content?.XamlRoot,
+        bool confirmed = await _services.Dialog.ConfirmAsync(
             "清空日志",
             "将删除内存缓存与磁盘上的全部日志文件，确定继续吗？",
             "清空");
