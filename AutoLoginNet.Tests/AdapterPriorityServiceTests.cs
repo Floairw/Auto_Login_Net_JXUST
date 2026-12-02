@@ -960,6 +960,39 @@ public sealed class AdapterPriorityServiceTests
         Assert.IsFalse(fixture.Service.HasSnapshot);
     }
 
+    [TestMethod]
+    public async Task ApplyPreferredAsync_WhileAnotherWriteInProgress_ReturnsBusyWithoutTouchingSystem()
+    {
+        // 托盘菜单与网络工具页是两个入口，改的是同一套系统跃点：服务内必须串行
+        using var fixture = new ServiceFixture();
+        fixture.Netsh.With("以太网 2", 25).With("WLAN", 35);
+
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        fixture.Netsh.BeforeCommand = () =>
+        {
+            // 只卡住第一次调用，让第一个操作停在命令执行阶段
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+        };
+
+        Task<AdapterPriorityOutcome> first = Task.Run(() => fixture.Service.ApplyPreferredAsync("以太网 2"));
+        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5)), "第一个操作应已进入命令执行阶段");
+
+        AdapterPriorityOutcome second = await fixture.Service.ApplyPreferredAsync("WLAN");
+
+        Assert.IsFalse(second.Success, "写闸被占用时不应并行执行第二个操作");
+        StringAssert.Contains(second.Message, "尚未完成");
+
+        release.Set();
+        AdapterPriorityOutcome firstResult = await first;
+        Assert.IsTrue(firstResult.Success, firstResult.Message);
+    }
+
     // ===================== 测试替身 =====================
 
     /// <summary>按给定网卡表生成旧式快照（不含默认路由记录）；IPv6 一律按缺失约定记 -1。</summary>
@@ -1027,6 +1060,9 @@ public sealed class AdapterPriorityServiceTests
 
         /// <summary>执行过的命令参数原始列表，用于确认「带空格的接口名是一个 argv」。</summary>
         public List<string[]> Invocations { get; } = new();
+
+        /// <summary>每条命令执行前的钩子：用于验证写闸（卡住第一个操作，观察第二个操作的行为）。</summary>
+        public Action? BeforeCommand { get; set; }
 
         public bool Ipv4ShowFails { get; set; }
 
@@ -1107,6 +1143,8 @@ public sealed class AdapterPriorityServiceTests
             IReadOnlyList<string> arguments,
             CancellationToken cancellationToken)
         {
+            BeforeCommand?.Invoke();
+
             if (!string.Equals(fileName, "netsh.exe", StringComparison.Ordinal))
             {
                 throw new InvalidOperationException($"被测服务只应执行 netsh.exe，实际为 {fileName}");

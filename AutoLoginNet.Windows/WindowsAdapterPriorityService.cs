@@ -56,6 +56,9 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
     /// <summary>日志分类，与界面「网络」页一致。</summary>
     private const string LogCategory = "网络";
 
+    /// <summary>写闸被占用时返回的提示：两路操作改的是同一套系统跃点，不能并行。</summary>
+    private const string WriteBusyMessage = "上一次网卡跃点操作尚未完成，请稍候再试";
+
     /// <summary>
     /// 清空系统「目标缓存」（destination cache）的参数。Windows 会为每条用过的目标记住
     /// 下一跳与出接口；只改跃点不清缓存时，缓存里的旧条目仍按旧网卡选路，
@@ -69,6 +72,12 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
     private readonly ILogService _log;
     private readonly AdapterPrioritySnapshotStore _store;
     private readonly Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessOutcome>> _runAsync;
+
+    /// <summary>
+    /// 写闸：托盘右键菜单与网络工具页是两个入口、各自调用同一份服务实例，
+    /// 改的是同一套系统跃点与同一份快照。非阻塞获取，占用时直接返回失败，避免两路交错写入。
+    /// </summary>
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
 
     /// <summary>生产用构造：走真实 <see cref="ProcessRunner"/> 执行 netsh。</summary>
     public WindowsAdapterPriorityService(ILogService log, AdapterPrioritySnapshotStore store)
@@ -270,6 +279,26 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
         string preferredName,
         CancellationToken cancellationToken = default)
     {
+        if (!_writeGate.Wait(0))
+        {
+            return AdapterPriorityOutcome.Failure(WriteBusyMessage);
+        }
+
+        try
+        {
+            return await ApplyPreferredCoreAsync(preferredName, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    /// <summary>设置系统首选网卡的实际实现；调用方需已取得写闸。</summary>
+    private async Task<AdapterPriorityOutcome> ApplyPreferredCoreAsync(
+        string preferredName,
+        CancellationToken cancellationToken = default)
+    {
         if (string.IsNullOrWhiteSpace(preferredName))
         {
             return FailApply("没有指定上网网卡");
@@ -402,6 +431,24 @@ public sealed partial class WindowsAdapterPriorityService : IAdapterPriorityServ
 
     /// <inheritdoc />
     public async Task<AdapterPriorityOutcome> RestoreAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_writeGate.Wait(0))
+        {
+            return AdapterPriorityOutcome.Failure(WriteBusyMessage);
+        }
+
+        try
+        {
+            return await RestoreCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    /// <summary>恢复原跃点的实际实现；调用方需已取得写闸。</summary>
+    private async Task<AdapterPriorityOutcome> RestoreCoreAsync(CancellationToken cancellationToken = default)
     {
         AdapterPrioritySnapshot? snapshot = _store.Load();
         if (snapshot is null)
