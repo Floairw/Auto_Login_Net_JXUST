@@ -132,15 +132,17 @@ public sealed class JsonCredentialStore : ICredentialStore
     {
         try
         {
+            // 删文件与清缓存必须在同一把锁里：否则并发的 Save 会先写入并记下「已保存」，
+            // 随后这里把文件删掉，之后相同内容再 Save 会被判重跳过，凭据文件永久丢失。
             lock (_sync)
             {
                 _lastSaved = null;
-            }
 
-            if (File.Exists(FilePath))
-            {
-                File.Delete(FilePath);
-                _log.Info("已清除保存的凭据", "凭据");
+                if (File.Exists(FilePath))
+                {
+                    File.Delete(FilePath);
+                    _log.Info("已清除保存的凭据", "凭据");
+                }
             }
         }
         catch (Exception ex)

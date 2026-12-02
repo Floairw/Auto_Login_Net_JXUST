@@ -118,6 +118,33 @@ public sealed class JsonCredentialStoreTests
     }
 
     [TestMethod]
+    public void Clear_ConcurrentWithSave_KeepsStoreConsistent()
+    {
+        using var dir = new TempDirectory();
+        string path = dir.File("credentials.json");
+        var store = new JsonCredentialStore(path, new FakeCredentialProtector(), new RecordingLogService());
+        store.Save("u", "p", OperatorKind.Campus);
+
+        Parallel.For(0, 400, i =>
+        {
+            if (i % 2 == 0)
+            {
+                store.Save("u", "p", OperatorKind.Campus);
+            }
+            else
+            {
+                store.Clear();
+            }
+        });
+
+        // 并发的 Clear 可能在 Save 之后删除文件，却留下「已保存」的内存记录：
+        // 此时再存同一份凭据会被判重跳过，文件永久缺失。
+        store.Save("u", "p", OperatorKind.Campus);
+
+        Assert.IsTrue(File.Exists(path), "Clear 与 Save 并发后，再保存同一份凭据必须真正落盘");
+    }
+
+    [TestMethod]
     public void Save_LeavesNoTemporaryFileBehind()
     {
         using var dir = new TempDirectory();

@@ -5,6 +5,7 @@ using AutoLoginNet.Network;
 using AutoLoginNet.SniFix;
 using AutoLoginNet.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Collections.Concurrent;
 
 namespace AutoLoginNet.Tests;
 
@@ -174,6 +175,56 @@ public sealed class AppOptionsTests
             options.SniFix.GetDomains(SniFixGroup.UuAccelerator).Any(d => d.Host == "baike.uu.163.com"),
             "版本升级后新增的内置域名应补进已有配置");
     }
+
+    [TestMethod]
+    public void Normalize_ConcurrentWithHostsEnumeration_DoesNotThrow()
+    {
+        var options = new AppOptions();
+        options.Hosts.Entries = CreateCustomHostsEntries();
+
+        var errors = new ConcurrentQueue<Exception>();
+        using var stop = new CancellationTokenSource();
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    foreach (HostsEntry entry in options.Hosts.Entries)
+                    {
+                        _ = entry.HostName;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                errors.Enqueue(ex);
+            }
+        });
+
+        reader.Start();
+
+        for (int i = 0; i < 200; i++)
+        {
+            // 每轮都换成「缺少内置规则」的列表，逼 Normalize 走补齐内置规则的分支
+            options.Hosts.Entries = CreateCustomHostsEntries();
+            options.Normalize();
+        }
+
+        stop.Cancel();
+        reader.Join();
+
+        Assert.AreEqual(
+            0,
+            errors.Count,
+            $"后台枚举 hosts 列表时 Normalize 抛异常：{errors.FirstOrDefault()?.GetType().Name}");
+    }
+
+    /// <summary>不含内置规则的 hosts 列表（触发 Normalize 的补齐逻辑）。</summary>
+    private static List<HostsEntry> CreateCustomHostsEntries()
+        => Enumerable.Range(0, 256)
+            .Select(i => new HostsEntry("10.0.0.1", $"h{i}.jxust.edu.cn", string.Empty))
+            .ToList();
 
     [TestMethod]
     public void SniFix_UuAndUdpDns_DefaultsMatchLegacyHardcodedValues()
@@ -509,6 +560,133 @@ public sealed class YamlSettingsServiceTests
 
         Assert.AreEqual("10.17.8.18", options.Auth.Host);
         Assert.IsTrue(log.Entries.Count > 0, "损坏配置应留下日志");
+    }
+
+    [TestMethod]
+    public void Save_ConcurrentWithLoad_KeepsConfigConsistent()
+    {
+        using var dir = new TempDirectory();
+        var log = new RecordingLogService();
+        var service = Create(dir.Path, log);
+
+        var first = new AppOptions();
+        first.Auth.Host = "10.1.1.1";
+        first.Auth.LoginPath = "/eportal/first";
+        service.Save(first);
+
+        var second = new AppOptions();
+        second.Auth.Host = "10.2.2.2";
+        second.Auth.LoginPath = "/eportal/second";
+        service.Save(second);
+
+        var writer = new Thread(() =>
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                service.Save(i % 2 == 0 ? first : second);
+            }
+        });
+
+        writer.Start();
+
+        var errors = new List<string>();
+        for (int i = 0; i < 100; i++)
+        {
+            AppOptions loaded = service.Load();
+            bool consistent =
+                (loaded.Auth.Host == "10.1.1.1" && loaded.Auth.LoginPath == "/eportal/first")
+                || (loaded.Auth.Host == "10.2.2.2" && loaded.Auth.LoginPath == "/eportal/second");
+            if (!consistent)
+            {
+                errors.Add($"{loaded.Auth.Host} / {loaded.Auth.LoginPath}");
+            }
+        }
+
+        writer.Join();
+
+        Assert.AreEqual(0, errors.Count, $"Load 读到了半写状态：{string.Join(" | ", errors)}");
+        Assert.IsFalse(log.Contains("读取配置文件失败"), "并发保存时不应出现读取失败");
+        Assert.IsFalse(log.Contains("写入配置文件失败"), "并发保存时不应出现写入失败");
+    }
+
+    [TestMethod]
+    public void Load_CorruptFile_SetsLoadFailed()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("auth.yaml"), "auth: [ 未闭合");
+
+        var service = Create(dir.Path);
+        service.Load();
+
+        Assert.IsTrue(service.LoadFailed, "文件损坏时必须记录加载失败，供上层阻止覆盖");
+        StringAssert.Contains(service.LoadErrorDetail ?? string.Empty, "auth.yaml");
+    }
+
+    [TestMethod]
+    public void Load_UnreadableFile_SetsLoadFailed()
+    {
+        using var dir = new TempDirectory();
+        string path = dir.File("auth.yaml");
+        File.WriteAllText(path, "auth:\n  host: 10.1.1.1\n");
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var service = Create(dir.Path);
+            service.Load();
+
+            Assert.IsTrue(service.LoadFailed, "文件被占用读不到时同样算加载失败");
+        }
+    }
+
+    [TestMethod]
+    public void Load_MissingFiles_DoesNotSetLoadFailed()
+    {
+        using var dir = new TempDirectory();
+        var service = Create(dir.Path);
+
+        service.Load();
+
+        Assert.IsFalse(service.LoadFailed, "首次启动（文件缺失）不算加载失败");
+        Assert.IsNull(service.LoadErrorDetail);
+        Assert.IsTrue(service.Save(new AppOptions()).Succeeded, "没有加载失败时保存应正常");
+    }
+
+    [TestMethod]
+    public void Save_AfterFailedLoad_RefusesToOverwrite()
+    {
+        using var dir = new TempDirectory();
+        const string corrupt = "auth: [ 未闭合";
+        File.WriteAllText(dir.File("auth.yaml"), corrupt);
+
+        var log = new RecordingLogService();
+        var service = Create(dir.Path, log);
+        service.Load();
+
+        SettingsSaveResult result = service.Save(new AppOptions());
+
+        Assert.IsFalse(result.Succeeded, "读取失败后不得用默认值覆盖用户配置");
+        Assert.AreEqual(corrupt, File.ReadAllText(dir.File("auth.yaml")), "被保护的文件必须原样保留");
+        Assert.IsTrue(result.FailedFileNames.Contains("auth.yaml"), "结果里应列出被保护的文件");
+        Assert.IsFalse(File.Exists(dir.File("app.yaml")), "拒绝覆盖时不应写入任何文件");
+        Assert.IsTrue(log.Contains("阻止"), "拒绝覆盖应留下日志");
+    }
+
+    [TestMethod]
+    public void ResetToDefaults_AfterFailedLoad_OverwritesAndClearsFlag()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("auth.yaml"), "auth: [ 未闭合");
+
+        var service = Create(dir.Path);
+        service.Load();
+        Assert.IsTrue(service.LoadFailed);
+
+        SettingsSaveResult result = service.ResetToDefaults(new AppOptions());
+
+        Assert.IsTrue(result.Succeeded, "用户主动恢复默认时应允许覆盖");
+        Assert.IsFalse(service.LoadFailed, "恢复默认后应解除保护");
+        Assert.IsTrue(File.Exists(dir.File("app.yaml")), "恢复默认应写出全部配置文件");
+        Assert.AreEqual("10.17.8.18", service.Load().Auth.Host, "覆盖后应能正常读回默认值");
     }
 
     [TestMethod]

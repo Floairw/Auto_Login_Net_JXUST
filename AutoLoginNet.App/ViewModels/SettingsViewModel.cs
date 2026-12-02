@@ -427,7 +427,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>恢复默认配置（不含已保存的凭据）。</summary>
     public void ResetToDefaults()
     {
-        SettingsSaveResult result = _services.Settings.Save(new AppOptions());
+        SettingsSaveResult result = _services.Settings.ResetToDefaults(new AppOptions());
         AppOptions defaults = new();
         defaults.Normalize();
 

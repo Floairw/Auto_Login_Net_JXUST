@@ -172,7 +172,11 @@ public sealed class AppOptions
 
         if (missing.Count > 0)
         {
-            Hosts.Entries.AddRange(missing);
+            // 复制后整体替换，不原地 AddRange：后台（hosts 托管块）可能正在枚举
+            // 同一份列表，原地增删会让那次枚举抛「集合已修改」。
+            var merged = new List<Hosts.HostsEntry>(Hosts.Entries);
+            merged.AddRange(missing);
+            Hosts.Entries = merged;
         }
 
         // SNI 修复：补齐缺失分组、过滤非法域名、补进版本升级后新增的内置域名

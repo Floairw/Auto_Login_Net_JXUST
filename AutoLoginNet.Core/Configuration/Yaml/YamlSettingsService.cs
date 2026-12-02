@@ -14,11 +14,20 @@ public interface ISettingsService
     /// <summary>全部配置文件的完整路径（界面展示用）。</summary>
     IReadOnlyList<string> FilePaths { get; }
 
+    /// <summary>上一次读取是否因文件损坏或不可读而回退默认值（文件缺失不算）。</summary>
+    bool LoadFailed { get; }
+
+    /// <summary>上一次读取失败的文件与原因；没有失败时为 null。</summary>
+    string? LoadErrorDetail { get; }
+
     /// <summary>读取配置；文件缺失或损坏时返回默认配置。</summary>
     AppOptions Load();
 
     /// <summary>写回配置（六个文件一起写）；返回写入结果，单个文件失败不影响其他文件。</summary>
     SettingsSaveResult Save(AppOptions options);
+
+    /// <summary>用户主动恢复默认配置：只在这里允许覆盖上次读取失败的文件。</summary>
+    SettingsSaveResult ResetToDefaults(AppOptions options);
 }
 
 /// <summary>配置保存结果。部分文件写入失败时，其余已写入的文件仍然保留。</summary>
@@ -76,6 +85,15 @@ public sealed class YamlSettingsService : ISettingsService
 
     private readonly ILogService _log;
 
+    /// <summary>保护六个配置文件的读写：否则 Load 可能读到 Save 只写了一部分的配置。</summary>
+    private readonly object _sync = new();
+
+    /// <summary>上一次 Load 是否因文件损坏/不可读而回退默认值。</summary>
+    private volatile bool _loadFailed;
+
+    /// <summary>上一次 Load 的失败说明；成功时为 null。</summary>
+    private volatile string? _loadError;
+
     /// <summary>旧配置备份（appsettings.json.bak）所在目录；未指定时与数据目录相同。</summary>
     private readonly string _backupDirectory;
 
@@ -91,6 +109,10 @@ public sealed class YamlSettingsService : ISettingsService
     public string DirectoryPath { get; }
 
     public IReadOnlyList<string> FilePaths { get; }
+
+    public bool LoadFailed => _loadFailed;
+
+    public string? LoadErrorDetail => _loadError;
 
     private string AuthConfigPath => FilePaths[0];
 
@@ -113,6 +135,18 @@ public sealed class YamlSettingsService : ISettingsService
 
     public AppOptions Load()
     {
+        lock (_sync)
+        {
+            return LoadCore();
+        }
+    }
+
+    /// <summary>读取六个文件并聚合；调用方需已持有锁。</summary>
+    private AppOptions LoadCore()
+    {
+        _loadFailed = false;
+        _loadError = null;
+
         try
         {
             Directory.CreateDirectory(DirectoryPath);
@@ -143,6 +177,8 @@ public sealed class YamlSettingsService : ISettingsService
         }
         catch (Exception ex)
         {
+            _loadFailed = true;
+            _loadError = ex.Message;
             _log.Warn($"读取配置文件失败，已回退默认配置：{ex.Message}", "配置");
             var defaults = new AppOptions();
             defaults.Normalize();
@@ -153,6 +189,41 @@ public sealed class YamlSettingsService : ISettingsService
     public SettingsSaveResult Save(AppOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+
+        lock (_sync)
+        {
+            return SaveCore(options);
+        }
+    }
+
+    /// <summary>用户主动恢复默认：解除「读取失败」保护后照常写盘。</summary>
+    public SettingsSaveResult ResetToDefaults(AppOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        lock (_sync)
+        {
+            _loadFailed = false;
+            _loadError = null;
+            return SaveCore(options);
+        }
+    }
+
+    /// <summary>写六个文件；调用方需已持有锁。</summary>
+    private SettingsSaveResult SaveCore(AppOptions options)
+    {
+        // 上一次没读出用户配置就写盘，会把损坏/被占用的文件直接覆盖成默认值
+        if (_loadFailed)
+        {
+            List<string> protectedFiles = FilePaths
+                .Where(File.Exists)
+                .Select(path => Path.GetFileName(path)!)
+                .ToList();
+
+            string refused = $"上次读取配置失败（{_loadError}），已阻止用默认值覆盖原配置：{string.Join("、", protectedFiles)}";
+            _log.Error($"保存配置被阻止：{refused}", "配置");
+            return SettingsSaveResult.Fail(protectedFiles, refused);
+        }
 
         try
         {
@@ -423,6 +494,8 @@ public sealed class YamlSettingsService : ISettingsService
         }
         catch (Exception ex)
         {
+            _loadFailed = true;
+            _loadError = $"{Path.GetFileName(path)}：{ex.Message}";
             _log.Warn($"读取配置文件失败（{Path.GetFileName(path)}），该项使用默认值：{ex.Message}", "配置");
             return null;
         }
