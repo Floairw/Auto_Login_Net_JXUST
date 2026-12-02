@@ -1,5 +1,7 @@
 using AutoLoginNet.Network;
 
+using AutoLoginNet.Presentation.Services;
+
 namespace AutoLoginNet.App.Infrastructure;
 
 /// <summary>

@@ -1,13 +1,12 @@
-using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
 
-using AutoLoginNet.Presentation.ViewModels;
+using AutoLoginNet.Presentation.Services;
 
-namespace AutoLoginNet.App.ViewModels;
+namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>登录按钮的当前状态。</summary>
 public enum LoginStage
@@ -228,7 +227,7 @@ public sealed class DashboardViewModel : ObservableObject
             return;
         }
 
-        var command = new AutoStartCommand(ShellHelper.ExecutablePath, StartupRouter.AutoStartArgument);
+        var command = new AutoStartCommand(_services.ExecutablePath, _services.AutoStartArgument);
 
         // 应用清单为 requireAdministrator，进程始终以管理员身份运行，直接注册/删除计划任务即可
         bool ok = await _services.AutoStart.SetEnabledAsync(enabled, command);

@@ -4,6 +4,8 @@ using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.SniFix;
 
+using AutoLoginNet.Presentation.Services;
+
 namespace AutoLoginNet.App.ViewModels;
 
 /// <summary>

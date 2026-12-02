@@ -1,5 +1,7 @@
 using AutoLoginNet.Network;
 
+using AutoLoginNet.Presentation.Services;
+
 namespace AutoLoginNet.App.Infrastructure;
 
 /// <summary>一次「切换上网网卡」的结果：网络工具页与托盘右键菜单共用的统一返回值。</summary>

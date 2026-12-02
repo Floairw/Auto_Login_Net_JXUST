@@ -2,6 +2,7 @@ using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.App.ViewModels;
+using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
@@ -43,6 +44,8 @@ public sealed class AppServices : IAppServices, IDisposable
     /// </param>
     public AppServices(bool enableHotReload = true, string logFileName = "autologin.log")
     {
+        _dispatcher = new DispatcherQueueUiAdapter(() => App.MainWindow?.DispatcherQueue);
+
         // 数据/日志/备份都放在与安装位置一致的目录下：先建目录，再把旧版 %AppData% 数据搬过来
         AppPaths.EnsureDirectories();
         LegacyMigrationReport legacyMigration = LegacyDataMigration.MigrateIfNeeded();
@@ -271,11 +274,18 @@ public sealed class AppServices : IAppServices, IDisposable
     public bool? StartupLoginSucceeded { get; private set; }
 
     /// <summary>
-    /// 界面线程队列。视图模型用它把自己的更新合并为一次界面刷新，
+    /// 界面线程队列（包装主窗口的 DispatcherQueue）。视图模型用它把更新合并为一次界面刷新，
     /// 避免后台高频事件（例如日志写入）直接冲击 UI 线程。
     /// </summary>
-    public DispatcherQueue Dispatcher
-        => App.MainWindow?.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
+    public IUiDispatcher Dispatcher => _dispatcher;
+
+    /// <summary>当前可执行文件路径，供视图模型组装开机自启命令。</summary>
+    public string ExecutablePath => ShellHelper.ExecutablePath;
+
+    /// <summary>开机自启参数（计划任务把它传给本程序）。</summary>
+    public string AutoStartArgument => StartupRouter.AutoStartArgument;
+
+    private readonly IUiDispatcher _dispatcher;
 
     /// <summary>
     /// 认领「本次运行的启动时自动登录」机会。

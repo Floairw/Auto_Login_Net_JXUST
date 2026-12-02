@@ -4,6 +4,8 @@ using AutoLoginNet.Diagnostics;
 using Microsoft.UI.Dispatching;
 using System.Collections.ObjectModel;
 
+using AutoLoginNet.Presentation.Services;
+
 namespace AutoLoginNet.App.ViewModels;
 
 /// <summary>日志页过滤器。</summary>
@@ -88,7 +90,7 @@ public sealed class LogsViewModel : ObservableObject
     public event EventHandler? Flushed;
 
     /// <summary>界面线程队列，用于合并刷新。</summary>
-    public DispatcherQueue Dispatcher { get; }
+    public IUiDispatcher Dispatcher { get; }
 
     /// <summary>
     /// 供界面绑定的日志集合。只在刷新时整体替换引用，因此不需要

@@ -3,7 +3,7 @@ using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.SniFix;
 
-namespace AutoLoginNet.App.Infrastructure;
+namespace AutoLoginNet.Presentation.Services;
 
 /// <summary>
 /// 游戏平台 SNI 修复的本机服务：按开关维护「TLS 分片代理 + UU 协议伪装」的生命周期。

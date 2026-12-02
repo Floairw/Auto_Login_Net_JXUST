@@ -6,6 +6,8 @@ using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Updates;
 using System.Windows.Input;
 
+using AutoLoginNet.Presentation.Services;
+
 namespace AutoLoginNet.App.ViewModels;
 
 /// <summary>设置页视图模型：界面偏好、开机自启、认证服务器与工具配置。</summary>
