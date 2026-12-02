@@ -45,11 +45,6 @@ public sealed class AppServices : IAppServices, IDisposable
     {
         _dispatcher = new DispatcherQueueUiAdapter(() => App.MainWindow?.DispatcherQueue);
 
-        // 界面桥接：全部延迟取主窗口，组合根构造时窗口还不存在
-        Dialog = new ContentDialogService(() => App.MainWindow?.Content?.XamlRoot, Log);
-        Theme = new ThemeApplier(() => App.MainWindow?.Theme);
-        Busy = new BusyIndicator(busy => App.MainWindow?.SetBusy(busy));
-
         // 数据/日志/备份都放在与安装位置一致的目录下：先建目录，再把旧版 %AppData% 数据搬过来
         AppPaths.EnsureDirectories();
         LegacyMigrationReport legacyMigration = LegacyDataMigration.MigrateIfNeeded();
@@ -65,6 +60,11 @@ public sealed class AppServices : IAppServices, IDisposable
             bootstrapOptions.Logging.MaxFileSizeMb,
             bootstrapOptions.Logging.RetainedFileCount,
             bootstrapOptions.Logging.InMemoryCapacity);
+
+        // 界面桥接：日志就绪后再建（对话框失败要记日志），窗口仍然延迟取
+        Dialog = new ContentDialogService(() => App.MainWindow?.Content?.XamlRoot, Log);
+        Theme = new ThemeApplier(() => App.MainWindow?.Theme);
+        Busy = new BusyIndicator(busy => App.MainWindow?.SetBusy(busy));
 
         if (legacyMigration.HasChanges || movedBackups > 0)
         {
