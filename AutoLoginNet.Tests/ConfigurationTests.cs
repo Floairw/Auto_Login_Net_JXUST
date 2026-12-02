@@ -4,6 +4,7 @@ using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using AutoLoginNet.SniFix;
 using AutoLoginNet.Services;
+using AutoLoginNet.Updates;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Collections.Concurrent;
 
@@ -27,6 +28,10 @@ public sealed class AppOptionsTests
         Assert.IsTrue(options.SniFix.Enabled, "默认启用 SNI 修复");
         Assert.AreEqual(5, options.Dns.Providers.Count, "默认 5 个公共 DNS 提供商");
     }
+
+    [TestMethod]
+    public void UpdateChannel_DefaultsToStable()
+        => Assert.AreEqual(UpdateChannel.Stable, new AppOptions().Update.Channel);
 
     [TestMethod]
     public void BuildLoginUri_IncludesHostPortAndPath()
@@ -417,6 +422,43 @@ public sealed class YamlSettingsServiceTests
         Assert.IsTrue(reloaded.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
         Assert.IsFalse(reloaded.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
         Assert.IsTrue(reloaded.Logging.DeveloperLog, "开发者日志开关应随 app.yaml 持久化");
+    }
+
+    [TestMethod]
+    public void SaveThenLoad_UpdateChannel_RoundTrips()
+    {
+        using var dir = new TempDirectory();
+        var service = Create(dir.Path);
+
+        AppOptions options = service.Load();
+        options.Update.Channel = UpdateChannel.Beta;
+        service.Save(options);
+
+        StringAssert.Contains(File.ReadAllText(dir.File("app.yaml")), "channel: beta");
+        Assert.AreEqual(UpdateChannel.Beta, service.Load().Update.Channel);
+    }
+
+    [TestMethod]
+    public void Load_InvalidUpdateChannel_FallsBackToStable()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("app.yaml"), "update:\n  channel: nightly\n");
+
+        AppOptions options = Create(dir.Path).Load();
+
+        Assert.AreEqual(UpdateChannel.Stable, options.Update.Channel, "非法通道值应回退 stable");
+    }
+
+    [TestMethod]
+    public void Load_LegacyAppYamlWithoutUpdate_DefaultsToStable()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("app.yaml"), "logging:\n  maxFileSizeMb: 3\n");
+
+        AppOptions options = Create(dir.Path).Load();
+
+        Assert.AreEqual(UpdateChannel.Stable, options.Update.Channel, "旧配置没有 update 段时默认 stable");
+        Assert.AreEqual(3, options.Logging.MaxFileSizeMb, "旧配置的其他字段应照常读取");
     }
 
     [TestMethod]

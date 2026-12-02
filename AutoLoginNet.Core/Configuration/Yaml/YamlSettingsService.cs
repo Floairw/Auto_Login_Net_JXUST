@@ -2,6 +2,7 @@ using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using AutoLoginNet.SniFix;
+using AutoLoginNet.Updates;
 
 namespace AutoLoginNet.Configuration.Yaml;
 
@@ -360,6 +361,11 @@ public sealed class YamlSettingsService : ISettingsService
         AppFileModel? app = ReadYaml<AppFileModel>(AppConfigPath);
         options.Logging = app?.Logging ?? options.Logging;
         options.Startup = app?.Startup ?? options.Startup;
+        if (app?.Update is { } update)
+        {
+            // 旧配置没有 update 段时保持默认（stable）；非法值由 Parse 回退 stable
+            options.Update.Channel = UpdateChannelParser.Parse(update.Channel);
+        }
 
         DnsFileModel? dns = ReadYaml<DnsFileModel>(DnsConfigPath);
         if (dns?.Providers is { Count: > 0 } providers)
@@ -529,7 +535,12 @@ public sealed class YamlSettingsService : ISettingsService
 
         if (path == AppConfigPath)
         {
-            return Serializer.Serialize(new AppFileModel { Logging = options.Logging, Startup = options.Startup });
+            return Serializer.Serialize(new AppFileModel
+            {
+                Logging = options.Logging,
+                Startup = options.Startup,
+                Update = new UpdateFileModel { Channel = UpdateChannelParser.ToValue(options.Update.Channel) },
+            });
         }
 
         if (path == DnsConfigPath)

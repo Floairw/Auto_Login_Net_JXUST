@@ -44,6 +44,9 @@ public static class VersionComparer
         return 0;
     }
 
+    /// <summary>版本号能否解析（用于从发布列表里跳过无法识别的标签）。</summary>
+    public static bool IsValid(string? version) => Parse(version) is not null;
+
     /// <summary>把版本字符串解析成数字段；无法解析时返回 <c>null</c>。</summary>
     private static int[]? Parse(string? version)
     {

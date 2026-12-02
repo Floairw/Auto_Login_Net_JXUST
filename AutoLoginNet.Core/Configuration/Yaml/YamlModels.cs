@@ -17,6 +17,14 @@ internal sealed class AppFileModel
     public LoggingOptions? Logging { get; set; }
 
     public StartupOptions? Startup { get; set; }
+
+    public UpdateFileModel? Update { get; set; }
+}
+
+/// <summary>app.yaml 的 update 段；通道以字符串保存，便于非法值回退 stable。</summary>
+internal sealed class UpdateFileModel
+{
+    public string? Channel { get; set; }
 }
 
 /// <summary>dns.yaml 的根结构。</summary>

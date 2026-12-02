@@ -1,3 +1,5 @@
+using AutoLoginNet.Updates;
+
 namespace AutoLoginNet.Configuration;
 
 /// <summary>
@@ -14,6 +16,9 @@ public sealed class AppOptions
     public LoggingOptions Logging { get; set; } = new();
 
     public StartupOptions Startup { get; set; } = new();
+
+    /// <summary>更新检查（app.yaml 的 update 段）。</summary>
+    public UpdateOptions Update { get; set; } = new();
 
     public ToolsOptions Tools { get; set; } = new();
 
@@ -82,6 +87,7 @@ public sealed class AppOptions
         Probes ??= new ProbeOptions();
         Logging ??= new LoggingOptions();
         Startup ??= new StartupOptions();
+        Update ??= new UpdateOptions();
         Tools ??= new ToolsOptions();
         Dns ??= new DnsOptions();
         Hosts ??= new HostsOptions();
@@ -113,6 +119,11 @@ public sealed class AppOptions
         Startup.HealthCheckIntervalMinutes = Math.Clamp(Startup.HealthCheckIntervalMinutes, 0, 240);
         Startup.LoginRetryCount = Math.Clamp(Startup.LoginRetryCount, 0, 10);
         Startup.LoginRetryDelaySeconds = Math.Clamp(Startup.LoginRetryDelaySeconds, 1, 300);
+
+        if (Update.Channel is not (UpdateChannel.Stable or UpdateChannel.Beta))
+        {
+            Update.Channel = UpdateChannel.Stable;
+        }
 
         Tools.InternetSpeedTestUrl = string.IsNullOrWhiteSpace(Tools.InternetSpeedTestUrl)
             ? "http://wangsuceshi.bmcx.com"
@@ -182,4 +193,11 @@ public sealed class AppOptions
         // SNI 修复：补齐缺失分组、过滤非法域名、补进版本升级后新增的内置域名
         SniFix.Normalize();
     }
+}
+
+/// <summary>更新检查选项（app.yaml 的 update 段）。</summary>
+public sealed class UpdateOptions
+{
+    /// <summary>更新通道：stable 只检查正式版，beta 包含预发布。</summary>
+    public UpdateChannel Channel { get; set; } = UpdateChannel.Stable;
 }

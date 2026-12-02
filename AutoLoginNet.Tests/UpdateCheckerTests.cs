@@ -1,4 +1,5 @@
 using System.Net;
+using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Updates;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -129,14 +130,149 @@ public sealed class UpdateCheckerTests
         Assert.IsTrue(userAgent.Contains("AutoLoginNet", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    public async Task CheckAsync_StableChannel_UsesLatestEndpoint()
+    {
+        Uri? requested = null;
+        var handler = new StubHttpHandler(request =>
+        {
+            requested = request.RequestUri;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(Json("v2.2.0.4"), System.Text.Encoding.UTF8, "application/json"),
+            });
+        });
+        using var http = new HttpClient(handler);
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion);
+
+        await checker.CheckAsync();
+
+        Assert.AreEqual(GitHubUpdateChecker.LatestReleaseApiUrl, requested?.ToString(), "Stable 通道应请求 releases/latest");
+    }
+
+    [TestMethod]
+    public async Task CheckAsync_BetaChannel_PicksHighestReleaseIncludingPrerelease()
+    {
+        Uri? requested = null;
+        string json =
+            $"[{Json("v2.3.0.0", prerelease: true)},{Json("v2.2.9.0")},{Json("v2.4.0.0", draft: true)},{Json("v2.3.0.2", prerelease: true)}]";
+        var handler = new StubHttpHandler(request =>
+        {
+            requested = request.RequestUri;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+            });
+        });
+        using var http = new HttpClient(handler);
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion, UpdateChannel.Beta);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.AreEqual(GitHubUpdateChecker.ReleasesApiUrl, requested?.ToString(), "Beta 通道应请求发布列表");
+        Assert.IsTrue(result.Succeeded, result.Message);
+        Assert.IsTrue(result.HasUpdate);
+        Assert.AreEqual("v2.3.0.2", result.LatestVersion, "应跳过草稿并选中最高版本（允许 prerelease）");
+    }
+
+    [TestMethod]
+    public async Task CheckAsync_BetaChannel_EmptyList_ReturnsFailure()
+    {
+        using var http = CreateHttp("[]");
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion, UpdateChannel.Beta);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsTrue(result.Message.Contains("未返回任何可用的发布版本", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task CheckAsync_BetaChannel_OnlyDrafts_ReturnsFailure()
+    {
+        using var http = CreateHttp($"[{Json("v2.3.0.0", prerelease: true, draft: true)}]");
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion, UpdateChannel.Beta);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsTrue(result.Message.Contains("未返回任何可用的发布版本", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task CheckAsync_ServerError_RetriesTwiceThenFails()
+    {
+        int calls = 0;
+        var log = new RecordingLogService();
+        var handler = new StubHttpHandler(_ =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        });
+        using var http = new HttpClient(handler);
+        var checker = new GitHubUpdateChecker(http, log, CurrentVersion);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(3, calls, "5xx 最多重试 2 次（共 3 次请求）");
+        Assert.IsTrue(log.Contains("重试", LogLevel.Warning), "重试应记录到「更新」日志");
+    }
+
+    [TestMethod]
+    public async Task CheckAsync_ClientError_DoesNotRetry()
+    {
+        int calls = 0;
+        var handler = new StubHttpHandler(_ =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        using var http = new HttpClient(handler);
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(1, calls, "4xx（非 408/429）不应重试");
+    }
+
+    [TestMethod]
+    public async Task CheckAsync_Cancelled_PropagatesOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        int calls = 0;
+        var handler = new StubHttpHandler(_ =>
+        {
+            calls++;
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+        using var http = new HttpClient(handler);
+        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion);
+
+        bool canceled = false;
+        try
+        {
+            await checker.CheckAsync(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            canceled = true;
+        }
+
+        Assert.IsTrue(canceled, "取消必须向上抛出，不能被当成检查失败");
+        Assert.AreEqual(1, calls, "取消后不应重试");
+    }
+
     private static HttpClient CreateHttp(string json, HttpStatusCode status = HttpStatusCode.OK)
         => new(new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(status)
         {
             Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
         })));
 
-    private static string Json(string tag)
-        => $"{{\"tag_name\":\"{tag}\",\"prerelease\":false,\"draft\":false}}";
+    private static string Json(string tag, bool prerelease = false, bool draft = false)
+        => $"{{\"tag_name\":\"{tag}\",\"prerelease\":{(prerelease ? "true" : "false")},\"draft\":{(draft ? "true" : "false")}}}";
     // ---------------- 安装包资产选择与下载 ----------------
 
     [TestMethod]

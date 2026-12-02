@@ -2,7 +2,7 @@ namespace AutoLoginNet.Updates;
 
 /// <summary>一次更新检查的结果。</summary>
 /// <param name="Succeeded">检查是否成功完成（网络、HTTP、数据解析都正常）。</param>
-/// <param name="HasUpdate">是否发现比当前版本更新的正式版本。</param>
+/// <param name="HasUpdate">是否发现比当前版本更新的发布版本。</param>
 /// <param name="LatestVersion">GitHub 上的最新版本号（检查成功时非空）。</param>
 /// <param name="Message">给界面直接显示的中文结论。</param>
 /// <param name="DownloadUrl">可下载的安装包地址；没有可用安装包时为空。</param>
