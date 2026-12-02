@@ -150,10 +150,10 @@ internal sealed class FakeDialogService : IDialogService
     public Task<bool> ConfirmAsync(string title, string message, string confirmText = "确定")
         => Task.FromResult(ConfirmResult);
 
-    public Task ShowMessageAsync(string title, string message)
+    public Task<bool> ShowMessageAsync(string title, string message)
     {
         Messages.Add(message);
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 }
 

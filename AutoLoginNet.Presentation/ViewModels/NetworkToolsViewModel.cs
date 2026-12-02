@@ -60,6 +60,11 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         _pingTarget = services.Options.Tools.PingTargets.FirstOrDefault() ?? "baidu.com";
 
         // 改系统设置的按钮走命令：执行期自锁 + 统一的确认、忙碌条与错误日志
+        MeasureCommand = new AsyncRelayCommand(
+            MeasureAsync,
+            () => CanMeasure,
+            LogCommandError("测试 DNS 延迟"));
+
         ApplyRecommendedCommand = new AsyncRelayCommand(
             () => RunWithBusyAsync(ApplyRecommendedAsync),
             () => _recommended is not null,
@@ -85,6 +90,9 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             null,
             LogCommandError("还原 hosts 备份"));
     }
+
+    /// <summary>测试全部候选 DNS 并给出推荐。</summary>
+    public AsyncRelayCommand MeasureCommand { get; }
 
     /// <summary>应用推荐 DNS。</summary>
     public AsyncRelayCommand ApplyRecommendedCommand { get; }
@@ -518,6 +526,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>命令可用性变了要主动通知：否则测完 DNS 或设置跃点后按钮仍不可点。</summary>
     private void RaiseNetworkCommandsCanExecute()
     {
+        MeasureCommand.RaiseCanExecuteChanged();
         ApplyRecommendedCommand.RaiseCanExecuteChanged();
         SetSystemPreferredCommand.RaiseCanExecuteChanged();
         RestoreAdapterPriorityCommand.RaiseCanExecuteChanged();
@@ -565,6 +574,8 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         string? backup = DescribeLatestHostsBackup();
         if (backup is null)
         {
+            // 状态文本先写：对话框不可用（窗口未就绪/已有对话框）时用户仍能看到原因
+            HostsStatus = "没有可用的 hosts 备份：备份只在写入托管块且内容发生变化时自动生成。";
             await _services.Dialog.ShowMessageAsync(
                 "没有可用的 hosts 备份",
                 "备份只在写入托管块且内容发生变化时自动生成；如果从未开启过「校内域名解析」，就没有可还原的内容。");

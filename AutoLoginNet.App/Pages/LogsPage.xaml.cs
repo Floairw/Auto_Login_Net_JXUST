@@ -76,13 +76,31 @@ public sealed partial class LogsPage : Page
 
     private void OnLogListLayoutUpdated(object? sender, object e)
     {
-        if (_listScrollViewer is not null)
+        // 不再拿到就退订：切主题或模板重建会换掉内部 ScrollViewer，
+        // 旧实例随即脱离视觉树，必须重新查找并挂上新的
+        if (_listScrollViewer is not null && IsInside(LogList, _listScrollViewer))
         {
-            LogList.LayoutUpdated -= OnLogListLayoutUpdated;
             return;
         }
 
+        ResetListScrollViewer();
         HookListScrollViewer();
+    }
+
+    /// <summary>判断节点是否仍在指定根节点之下（父链遍历，深度很小）。</summary>
+    private static bool IsInside(DependencyObject root, DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (ReferenceEquals(node, root))
+            {
+                return true;
+            }
+
+            node = VisualTreeHelper.GetParent(node);
+        }
+
+        return false;
     }
 
     private void HookListScrollViewer()

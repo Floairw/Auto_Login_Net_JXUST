@@ -58,12 +58,12 @@ public sealed class ContentDialogService : IDialogService
         }
     }
 
-    public async Task ShowMessageAsync(string title, string message)
+    public async Task<bool> ShowMessageAsync(string title, string message)
     {
         XamlRoot? root = _xamlRootProvider();
         if (root is null || !Gate.Wait(0))
         {
-            return;
+            return false;
         }
 
         try
@@ -77,10 +77,12 @@ public sealed class ContentDialogService : IDialogService
             };
 
             await dialog.ShowAsync();
+            return true;
         }
         catch (Exception ex)
         {
             LogFailure(ex);
+            return false;
         }
         finally
         {

@@ -101,24 +101,6 @@ public sealed partial class NetworkPage : Page
         }
     }
 
-    private async void Measure_Click(object sender, RoutedEventArgs e)
-    {
-        App.MainWindow?.SetBusy(true);
-        try
-        {
-            await ViewModel.MeasureAsync();
-        }
-        catch (Exception ex)
-        {
-            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
-            App.Services?.Log.Error($"测速时出错：{ex}", "测速");
-        }
-        finally
-        {
-            App.MainWindow?.SetBusy(false);
-        }
-    }
-
     private async void Ping_Click(object sender, RoutedEventArgs e)
     {
         try

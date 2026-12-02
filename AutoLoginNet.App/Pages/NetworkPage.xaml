@@ -205,8 +205,7 @@
                         <Button
                             Content="测试全部"
                             Style="{StaticResource AccentButtonStyle}"
-                            Click="Measure_Click"
-                                IsEnabled="{x:Bind ViewModel.CanMeasure, Mode=OneWay}" />
+                            Command="{x:Bind ViewModel.MeasureCommand}" />
                         <Button
                             Content="应用推荐 DNS"
                             Command="{x:Bind ViewModel.ApplyRecommendedCommand}" />

@@ -13,11 +13,17 @@ public enum ThemeMode
 /// </summary>
 public interface IDialogService
 {
-    /// <summary>确认对话框；无法显示或被取消时返回 false。</summary>
+    /// <summary>
+    /// 确认对话框；返回是否确认。
+    /// <para>
+    /// 窗口尚未就绪、已有对话框打开或对话框自身失败时同样返回 false：
+    /// 调用方必须把它当作用户没确认，并保证状态文本里另有说明，不能只依赖弹窗。
+    /// </para>
+    /// </summary>
     Task<bool> ConfirmAsync(string title, string message, string confirmText = "确定");
 
-    /// <summary>提示对话框；显示失败时静默忽略。</summary>
-    Task ShowMessageAsync(string title, string message);
+    /// <summary>提示对话框；返回是否真的显示出来（对话框不可用时为 false）。</summary>
+    Task<bool> ShowMessageAsync(string title, string message);
 }
 
 /// <summary>打开目录、网址与文件。抽成接口后视图模型不必调用静态辅助类。</summary>
