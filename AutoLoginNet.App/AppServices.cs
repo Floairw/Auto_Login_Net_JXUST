@@ -1,7 +1,6 @@
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.ViewModels;
-using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;

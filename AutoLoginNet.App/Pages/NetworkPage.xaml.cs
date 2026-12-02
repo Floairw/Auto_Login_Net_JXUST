@@ -173,6 +173,13 @@ public sealed partial class NetworkPage : Page
             return;
         }
 
+        // 视图模型主动刷新状态时，OneWay 绑定会回写 IsOn 并触发本事件。
+        // 此时开关与视图模型已经一致，再执行一次等于把刚还原的内容按当前规则又写回去
+        if (toggle.IsOn == ViewModel.HostsIsOn)
+        {
+            return;
+        }
+
         App.MainWindow?.SetBusy(true);
         _suppressHostsToggle = true;
         try

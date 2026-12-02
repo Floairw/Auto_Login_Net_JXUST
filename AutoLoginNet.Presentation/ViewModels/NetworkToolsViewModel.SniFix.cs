@@ -98,7 +98,12 @@ public sealed partial class NetworkToolsViewModel
     /// 因此代理启动失败时不再写 hosts，并把失败原因显示在界面上。
     /// </para>
     /// </summary>
-    public async Task SetSniFixGroupAsync(SniFixGroup group, bool enabled)
+    public Task SetSniFixGroupAsync(SniFixGroup group, bool enabled)
+        => RunExclusiveAsync(
+            () => SetSniFixGroupCoreAsync(group, enabled),
+            message => SniFixStatus = message);
+
+    private async Task SetSniFixGroupCoreAsync(SniFixGroup group, bool enabled)
     {
         if (!SniFixFeatureEnabled)
         {
@@ -125,7 +130,12 @@ public sealed partial class NetworkToolsViewModel
     }
 
     /// <summary>UU 合并开关（加速器 + 远程一起开关）。</summary>
-    public async Task SetSniFixUuAsync(bool enabled)
+    public Task SetSniFixUuAsync(bool enabled)
+        => RunExclusiveAsync(
+            () => SetSniFixUuCoreAsync(enabled),
+            message => SniFixStatus = message);
+
+    private async Task SetSniFixUuCoreAsync(bool enabled)
     {
         if (!SniFixFeatureEnabled)
         {

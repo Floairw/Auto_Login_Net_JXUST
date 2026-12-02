@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.Pages;
 using AutoLoginNet.Presentation.ViewModels;
-using AutoLoginNet.Presentation.ViewModels;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;

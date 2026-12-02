@@ -30,9 +30,6 @@ public sealed record AdapterSwitchResult(bool Success, string Message, bool Busy
 /// </summary>
 public sealed class AdapterSwitchService
 {
-    /// <summary>切换是否正在进行（1 表示进行中）。</summary>
-    private static int _running;
-
     private readonly IAppServices _services;
     private readonly AdapterSwitcher _adapterSwitcher;
     private readonly AdapterPriorityLauncher _priorityLauncher;
@@ -59,7 +56,7 @@ public sealed class AdapterSwitchService
     /// </summary>
     public async Task<AdapterSwitchResult> SwitchAsync(string? name)
     {
-        if (Interlocked.Exchange(ref _running, 1) == 1)
+        if (!AdapterPriorityLauncher.TryEnterOperation())
         {
             return AdapterSwitchResult.AlreadyRunning;
         }
@@ -73,7 +70,7 @@ public sealed class AdapterSwitchService
 
             if (normalized.Length > 0)
             {
-                AdapterPriorityRunResult applied = await _priorityLauncher.ApplyAsync(normalized);
+                AdapterPriorityRunResult applied = await _priorityLauncher.ApplyCoreAsync(normalized);
                 return new AdapterSwitchResult(applied.Success, applied.Message);
             }
 
@@ -85,7 +82,7 @@ public sealed class AdapterSwitchService
                     "已设为自动选择：没有可恢复的跃点记录，系统按默认跃点自动选路。");
             }
 
-            AdapterPriorityRunResult restored = await _priorityLauncher.RestoreAsync();
+            AdapterPriorityRunResult restored = await _priorityLauncher.RestoreCoreAsync();
             return new AdapterSwitchResult(restored.Success, restored.Message);
         }
         catch (Exception ex)
@@ -95,7 +92,7 @@ public sealed class AdapterSwitchService
         }
         finally
         {
-            Interlocked.Exchange(ref _running, 0);
+            AdapterPriorityLauncher.ExitOperation();
         }
     }
 }

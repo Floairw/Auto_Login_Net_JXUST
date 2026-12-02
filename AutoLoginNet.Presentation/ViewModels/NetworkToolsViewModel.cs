@@ -253,6 +253,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         // 成功与失败都写到「系统首选网卡」状态里，与托盘弹窗用的是同一句结论
         AdapterPriorityStatus = result.Message;
         OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
+        RaiseNetworkCommandsCanExecute();
 
         if (!result.Busy)
         {
@@ -349,6 +350,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             DnsStatus = $"（经由「{target.Name}」）{BuildMeasureSummary(recommended)}";
 
             OnPropertyChanged(nameof(CanApply));
+            RaiseNetworkCommandsCanExecute();
         }
         catch (Exception ex)
         {
@@ -474,6 +476,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         AdapterPriorityRunResult result = await _priorityLauncher.ApplyAsync(adapter.Name, adapter.Display);
         AdapterPriorityStatus = result.Message;
         OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
+        RaiseNetworkCommandsCanExecute();
     }
 
     /// <summary>按应用前快照恢复原跃点；没有快照时说明原因而不是静默返回。</summary>
@@ -486,6 +489,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         {
             AdapterPriorityStatus = "没有可恢复的跃点记录（接口跃点与默认路由跃点），系统当前按默认跃点选路。";
             OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
+        RaiseNetworkCommandsCanExecute();
             return;
         }
 
@@ -494,6 +498,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         AdapterPriorityRunResult result = await _priorityLauncher.RestoreAsync();
         AdapterPriorityStatus = result.Message;
         OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
+        RaiseNetworkCommandsCanExecute();
     }
 
     /// <summary>带全局忙碌条地执行一次操作。</summary>
@@ -508,6 +513,14 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         {
             _services.Busy.SetBusy(false);
         }
+    }
+
+    /// <summary>命令可用性变了要主动通知：否则测完 DNS 或设置跃点后按钮仍不可点。</summary>
+    private void RaiseNetworkCommandsCanExecute()
+    {
+        ApplyRecommendedCommand.RaiseCanExecuteChanged();
+        SetSystemPreferredCommand.RaiseCanExecuteChanged();
+        RestoreAdapterPriorityCommand.RaiseCanExecuteChanged();
     }
 
     private Action<Exception> LogCommandError(string operation)
@@ -710,8 +723,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             ? await _services.HostsFile.ApplyAsync()
             : await _services.HostsFile.RestoreAsync();
 
-        HostsStatus = result.Message;
+        // 先刷新状态再写结论：RefreshHostsAsync 会重写 HostsStatus，
+        // 反过来会把刚写入失败的原因覆盖掉
         await RefreshHostsAsync();
+        HostsStatus = result.Message;
     }
 
     /// <summary>最近一次 hosts 备份的说明（用于确认对话框）；没有备份时返回 null。</summary>

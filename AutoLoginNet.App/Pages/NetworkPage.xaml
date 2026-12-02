@@ -5,7 +5,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:Microsoft.UI.Xaml.Controls"
     xmlns:ui="using:AutoLoginNet.App.UiSupport"
-    xmlns:vm="using:AutoLoginNet.App.ViewModels"
     xmlns:net="using:AutoLoginNet.Network"
     xmlns:hosts="using:AutoLoginNet.Hosts"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -68,8 +67,7 @@
                                 Command="{x:Bind ViewModel.SetSystemPreferredCommand}" />
                             <Button
                                 Content="恢复系统自动跃点"
-                                Command="{x:Bind ViewModel.RestoreAdapterPriorityCommand}"
-                                IsEnabled="{x:Bind ViewModel.CanRestoreAdapterPriority, Mode=OneWay}" />
+                                Command="{x:Bind ViewModel.RestoreAdapterPriorityCommand}" />
                         </StackPanel>
                         <TextBlock
                             Text="{x:Bind ViewModel.AdapterPriorityStatus, Mode=OneWay}"
@@ -211,12 +209,10 @@
                                 IsEnabled="{x:Bind ViewModel.CanMeasure, Mode=OneWay}" />
                         <Button
                             Content="应用推荐 DNS"
-                            Command="{x:Bind ViewModel.ApplyRecommendedCommand}"
-                                IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" />
+                            Command="{x:Bind ViewModel.ApplyRecommendedCommand}" />
                         <Button
                             Content="改为自动获取"
-                            Command="{x:Bind ViewModel.SetAutomaticCommand}"
-                                IsEnabled="{x:Bind ViewModel.CanResetDns, Mode=OneWay}" />
+                            Command="{x:Bind ViewModel.SetAutomaticCommand}" />
                     </StackPanel>
 
                     <InfoBar

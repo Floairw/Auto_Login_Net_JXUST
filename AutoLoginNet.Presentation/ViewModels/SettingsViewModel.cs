@@ -74,17 +74,20 @@ public sealed class SettingsViewModel : ObservableObject
         // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
         OpenDataFolderCommand = new RelayCommand(() => _services.Shell.OpenFolder(AppPaths.RootDirectory));
 
-        SaveCommand = new RelayCommand(() =>
-        {
-            try
+        SaveCommand = new AsyncRelayCommand(
+            () =>
             {
-                RunWithBusy(Save);
-            }
-            catch (Exception ex)
-            {
-                _services.Log.Error($"保存设置失败：{ex}", "设置");
-            }
-        });
+                try
+                {
+                    RunWithBusy(Save);
+                }
+                catch (Exception ex)
+                {
+                    _services.Log.Error($"保存设置失败：{ex}", "设置");
+                }
+
+                return Task.CompletedTask;
+            });
 
         ResetCommand = new AsyncRelayCommand(
             ResetWithConfirmAsync,

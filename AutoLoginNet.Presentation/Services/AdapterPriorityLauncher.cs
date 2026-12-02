@@ -29,8 +29,37 @@ public sealed class AdapterPriorityLauncher
     /// <summary>磁盘上是否有可恢复的跃点快照。</summary>
     public bool HasSnapshot => _services.AdapterPriority.HasSnapshot;
 
+    /// <summary>跃点操作是否正在进行（1 表示进行中）。两个入口共用同一把闸。</summary>
+    private static int _operationRunning;
+
+    /// <summary>
+    /// 尝试进入跃点操作。<see cref="AdapterSwitchService"/> 也用它：
+    /// 网络页按钮与托盘切换改的是同一套系统跃点，不能并发。
+    /// </summary>
+    internal static bool TryEnterOperation() => Interlocked.Exchange(ref _operationRunning, 1) == 0;
+
+    internal static void ExitOperation() => Interlocked.Exchange(ref _operationRunning, 0);
+
     /// <summary>把指定网卡设为系统首选（接口跃点 + 默认路由跃点）。</summary>
     public async Task<AdapterPriorityRunResult> ApplyAsync(string adapterName, string? adapterDisplay = null)
+    {
+        if (!TryEnterOperation())
+        {
+            return new AdapterPriorityRunResult(false, "上一次网卡设置操作尚未完成，请稍候再试。");
+        }
+
+        try
+        {
+            return await ApplyCoreAsync(adapterName, adapterDisplay);
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
+    /// <summary>不带闸的实现；调用方必须已经持有闸。</summary>
+    internal async Task<AdapterPriorityRunResult> ApplyCoreAsync(string adapterName, string? adapterDisplay = null)
     {
         if (string.IsNullOrWhiteSpace(adapterName))
         {
@@ -45,6 +74,24 @@ public sealed class AdapterPriorityLauncher
 
     /// <summary>恢复到应用之前的系统跃点。</summary>
     public async Task<AdapterPriorityRunResult> RestoreAsync()
+    {
+        if (!TryEnterOperation())
+        {
+            return new AdapterPriorityRunResult(false, "上一次网卡设置操作尚未完成，请稍候再试。");
+        }
+
+        try
+        {
+            return await RestoreCoreAsync();
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
+    /// <summary>不带闸的实现；调用方必须已经持有闸。</summary>
+    internal async Task<AdapterPriorityRunResult> RestoreCoreAsync()
     {
         AdapterPriorityOutcome outcome = await _services.AdapterPriority.RestoreAsync();
         Log(AdapterPriorityPlanner.RestoreAction, null, outcome.Success, outcome.Message);
