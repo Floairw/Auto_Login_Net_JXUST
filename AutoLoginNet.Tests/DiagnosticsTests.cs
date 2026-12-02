@@ -1,5 +1,4 @@
 using AutoLoginNet.Diagnostics;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 
@@ -47,6 +46,37 @@ public sealed class LogRedactorTests
         Assert.IsFalse(LogRedactor.Redact("{\"password\":\"hunter2\"}").Contains("hunter2", StringComparison.Ordinal));
         Assert.IsFalse(LogRedactor.Redact("token=abc123").Contains("abc123", StringComparison.Ordinal));
         Assert.IsFalse(LogRedactor.Redact("Secret = topsecret").Contains("topsecret", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Redact_QuotedJson_StaysValidJson()
+    {
+        // 旧实现把右引号一起替换掉：{"password":"abc"} 会变成 {"password":***，JSON 直接损坏
+        string result = LogRedactor.Redact("{\"password\":\"abc\",\"user_account\":\"alice\"}");
+
+        using var document = System.Text.Json.JsonDocument.Parse(result);
+        Assert.AreEqual("***", document.RootElement.GetProperty("password").GetString());
+        Assert.AreEqual("alice", document.RootElement.GetProperty("user_account").GetString(), "账号不在脱敏范围");
+    }
+
+    [TestMethod]
+    public void Redact_QuotedValue_KeepsSameQuotePair()
+    {
+        Assert.AreEqual("password: \"***\"", LogRedactor.Redact("password: \"hunter2\""));
+        Assert.AreEqual("password='***'", LogRedactor.Redact("password='hunter2'"));
+    }
+
+    [TestMethod]
+    public void Redact_MasksUpass()
+        => Assert.IsFalse(
+            LogRedactor.Redact("upass=abc123&user_account=alice").Contains("abc123", StringComparison.Ordinal),
+            "upass 同样是密码字段");
+
+    [TestMethod]
+    public void Redact_KeepsUserAccountAndUsername()
+    {
+        const string text = "user_account=alice&username=bob";
+        Assert.AreEqual(text, LogRedactor.Redact(text), "账号属于展示信息，保留原样");
     }
 
     [TestMethod]

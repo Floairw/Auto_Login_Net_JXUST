@@ -4,7 +4,6 @@ using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 
@@ -65,6 +64,23 @@ public sealed class DiagnosticsBundleTests
         Assert.IsFalse(content.Contains("AnotherSecret", StringComparison.Ordinal), "user_password 同样应脱敏");
         StringAssert.Contains(content, "password: ***");
         StringAssert.Contains(content, "10.17.8.18", "非敏感配置应保留原文");
+    }
+
+    [TestMethod]
+    public async Task CreateAsync_RedactsTextThatSkipsLogRedactor()
+    {
+        using var dir = new TempDirectory();
+        BundleSettings settings = NewSettings(dir, "auth.yaml");
+        settings.LoadFailed = true;
+        settings.LoadErrorDetail = "auth.yaml：user_password=LeakedOnDisk 解析失败";
+
+        var service = CreateService(dir, settings, new BundleDetector(), new BundleAdapterResolver());
+        DiagnosticsBundleResult result = await service.CreateAsync(dir.Path);
+
+        Assert.IsTrue(result.Succeeded, result.Message);
+        string summary = ReadEntry(result.FilePath!, "summary.txt");
+        Assert.IsFalse(summary.Contains("LeakedOnDisk", StringComparison.Ordinal), "汇总文本同样要过脱敏");
+        StringAssert.Contains(summary, "配置读取：失败");
     }
 
     [TestMethod]

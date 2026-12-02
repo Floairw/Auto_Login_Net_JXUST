@@ -144,19 +144,29 @@ internal static partial class NetshOutputParser
     /// </summary>
     internal static DnsPair? ParseDnsConfiguration(string output)
     {
+        (List<string> addresses, bool isStatic) = ParseDnsSections(output);
+        return addresses.Count == 0
+            ? null
+            : new DnsPair(addresses[0], addresses.Count > 1 ? addresses[1] : string.Empty, isStatic);
+    }
+
+    /// <summary>
+    /// 解析 DNS 配置输出里的<b>完整</b>服务器列表（静态小节优先，其次 DHCP）。
+    /// 写入前会清空全部静态配置，只记前两条会让第 3 条及以后在回滚时永久丢失。
+    /// </summary>
+    internal static IReadOnlyList<string> ParseDnsServerAddresses(string output)
+        => ParseDnsSections(output).Addresses;
+
+    /// <summary>取出 DNS 两个小节：静态有地址就用静态，否则用 DHCP；<c>IsStatic</c> 标明用的是哪一个。</summary>
+    private static (List<string> Addresses, bool IsStatic) ParseDnsSections(string output)
+    {
         List<string> staticAddresses = ExtractSection(output, IsStaticDnsHeader);
         if (staticAddresses.Count > 0)
         {
-            return new DnsPair(staticAddresses[0], staticAddresses.Count > 1 ? staticAddresses[1] : string.Empty, IsStatic: true);
+            return (staticAddresses, true);
         }
 
-        List<string> dhcpAddresses = ExtractSection(output, IsDhcpDnsHeader);
-        if (dhcpAddresses.Count > 0)
-        {
-            return new DnsPair(dhcpAddresses[0], dhcpAddresses.Count > 1 ? dhcpAddresses[1] : string.Empty, IsStatic: false);
-        }
-
-        return null;
+        return (ExtractSection(output, IsDhcpDnsHeader), false);
     }
 
     /// <summary>

@@ -1,6 +1,5 @@
 using AutoLoginNet.Network;
 using AutoLoginNet.Presentation.ViewModels;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 
@@ -70,6 +69,47 @@ public sealed class ConnectivityViewModelTests
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => viewModel.RefreshAsync());
 
         Assert.IsFalse(viewModel.IsBusy, "探测失败后忙碌状态必须复位，否则界面会一直转圈");
+    }
+
+    [TestMethod]
+    public async Task RefreshAsync_ConcurrentCalls_ShareOneDetection()
+    {
+        // 两次探测交错会把较早的结果写到较新的状态上：并发调用必须复用同一次探测
+        var detector = new BlockingDetector();
+        var viewModel = new ConnectivityViewModel(detector);
+
+        Task<NetworkSnapshot> first = viewModel.RefreshAsync();
+        Task<NetworkSnapshot> second = viewModel.RefreshAsync();
+
+        Assert.AreEqual(1, detector.CallCount, "第二次调用不应再发起探测");
+        Assert.AreSame(first, second);
+
+        detector.Complete();
+
+        NetworkSnapshot[] snapshots = await Task.WhenAll(first, second);
+        Assert.AreSame(snapshots[0], snapshots[1], "两个调用应拿到同一份快照");
+        Assert.IsFalse(viewModel.IsBusy);
+    }
+
+    /// <summary>探测挂起直到测试放行：用于复现并发调用。</summary>
+    private sealed class BlockingDetector : INetworkDetector
+    {
+        private readonly TaskCompletionSource<bool> _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int CallCount { get; private set; }
+
+        public Task<bool> WaitForReadyAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        public async Task<NetworkSnapshot> DetectAsync(CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            await _gate.Task;
+
+            var probe = new ProbeResult("campus", true, TimeSpan.Zero, string.Empty, "HTTP");
+            return new NetworkSnapshot(probe, probe, AuthRequirement.Required, DateTimeOffset.Now);
+        }
+
+        public void Complete() => _gate.TrySetResult(true);
     }
 
     private sealed class StubDetector : INetworkDetector

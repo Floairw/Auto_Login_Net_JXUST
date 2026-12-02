@@ -3,9 +3,7 @@ using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using AutoLoginNet.SniFix;
-using AutoLoginNet.Services;
 using AutoLoginNet.Updates;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Collections.Concurrent;
 
 namespace AutoLoginNet.Tests;
@@ -373,6 +371,35 @@ public sealed class YamlSettingsServiceTests
         {
             Assert.IsTrue(File.Exists(dir.File(name)), $"单个文件失败不应影响 {name} 写入");
         }
+    }
+
+    [TestMethod]
+    public void Save_WhenReplaceFailsMidway_RollsBackAlreadyReplacedFiles()
+    {
+        using var dir = new TempDirectory();
+        var service = Create(dir.Path);
+
+        AppOptions first = service.Load();
+        first.Auth.Host = "10.0.0.1";
+        Assert.IsTrue(service.Save(first).Succeeded, "首次保存应成功");
+
+        string authBefore = File.ReadAllText(dir.File("auth.yaml"));
+        string toolsBefore = File.ReadAllText(dir.File("tools.yaml"));
+
+        // 让 dns.yaml 在替换阶段失败：auth 排在它前面、tools 排在它后面，都已经换成新内容
+        string dnsPath = dir.File("dns.yaml");
+        File.Delete(dnsPath);
+        Directory.CreateDirectory(dnsPath);
+
+        AppOptions second = service.Load();
+        second.Auth.Host = "10.0.0.2";
+        second.Tools.CampusSpeedTestUrl = "http://rolled.example";
+        SettingsSaveResult result = service.Save(second);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsTrue(result.FailedFileNames.Contains("dns.yaml"), "失败结果应包含替换失败的 dns.yaml");
+        Assert.AreEqual(authBefore, File.ReadAllText(dir.File("auth.yaml")), "已替换的 auth.yaml 应回滚到写入前的内容");
+        Assert.AreEqual(toolsBefore, File.ReadAllText(dir.File("tools.yaml")), "已替换的 tools.yaml 同样应回滚");
     }
 
     [TestMethod]

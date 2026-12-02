@@ -10,7 +10,7 @@ namespace AutoLoginNet.Network;
 /// </summary>
 public sealed class NetworkProbe : INetworkProbe
 {
-    private readonly HttpClient _http;
+    private volatile HttpClient _http;
     private readonly ILogService _log;
 
     public NetworkProbe(HttpClient http, ILogService log)
@@ -18,6 +18,13 @@ public sealed class NetworkProbe : INetworkProbe
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _log = log ?? throw new ArgumentNullException(nameof(log));
     }
+
+    /// <summary>
+    /// 替换底层 HttpClient（超时配置变化时会重建实例）。
+    /// 复用同一个探测器，避免 Connectivity/Diagnostics 构造时捕获的探测链持有已释放的旧实例。
+    /// </summary>
+    public void UpdateHttpClient(HttpClient http)
+        => _http = http ?? throw new ArgumentNullException(nameof(http));
 
     public async Task<ProbeResult> PingAsync(
         string host,
@@ -100,7 +107,8 @@ public sealed class NetworkProbe : INetworkProbe
             using var timeout = new CancellationTokenSource(timeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            using var response = await _http
+            HttpClient http = _http; // 取一次，避免请求期间被替换
+            using var response = await http
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token)
                 .ConfigureAwait(false);
 

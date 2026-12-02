@@ -1,7 +1,6 @@
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
 using AutoLoginNet.Windows;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Globalization;
 
 namespace AutoLoginNet.Tests;

@@ -88,6 +88,7 @@ internal sealed class FakeLoginService : ILoginService
         string password,
         OperatorKind @operator,
         bool skipNetworkCheck = false,
+        bool persistCredential = true,
         CancellationToken cancellationToken = default)
     {
         CallCount++;

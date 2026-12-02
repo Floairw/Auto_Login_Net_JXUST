@@ -28,7 +28,7 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         // 非打包（unpackaged）应用不会把命令行写进 args.Arguments，必须自行读取真实命令行
         string[] commandLine = StartupRouter.GetCommandLineArguments();
@@ -64,7 +64,7 @@ public partial class App : Application
         // 登录结果也会随之显示在首页，而不是登录完就悄悄退出。
         if (silentLogin)
         {
-            RunAutoStartWithInterface();
+            await RunAutoStartWithInterfaceAsync();
             return;
         }
 
@@ -155,7 +155,7 @@ public partial class App : Application
     /// 不必再重新检测网络环境。
     /// </para>
     /// </summary>
-    private void RunAutoStartWithInterface()
+    private async Task RunAutoStartWithInterfaceAsync()
     {
         Services = new AppServices();
         HookSniFixExitCleanup();
@@ -165,7 +165,8 @@ public partial class App : Application
         int exitCode;
         try
         {
-            exitCode = StartupRouter.RunSilentLogin();
+            // await 会回到 UI 线程（WinUI 的同步上下文），下面的窗口仍在界面线程创建
+            exitCode = await StartupRouter.RunSilentLoginAsync();
         }
         catch (Exception ex)
         {

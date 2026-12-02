@@ -3,7 +3,6 @@ using AutoLoginNet.Configuration;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 
@@ -206,6 +205,7 @@ public sealed class SilentLoginRunnerTests
             string password,
             OperatorKind @operator,
             bool skipNetworkCheck = false,
+            bool persistCredential = true,
             CancellationToken cancellationToken = default)
         {
             CallCount++;

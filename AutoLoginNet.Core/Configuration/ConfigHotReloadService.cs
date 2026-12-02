@@ -37,6 +37,9 @@ public sealed class ConfigHotReloadService : IDisposable
     private readonly object _gate = new();
     private readonly HashSet<string> _pendingFileNames = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>是否正在进行一次重载；同一时刻只允许一次，避免并发重入与事件乱序。</summary>
+    private bool _reloading;
+
     private FileSystemWatcher? _watcher;
     private Timer? _timer;
     private bool _disposed;
@@ -266,13 +269,20 @@ public sealed class ConfigHotReloadService : IDisposable
         return name.Length > 0 && _fileNames.Contains(name);
     }
 
-    /// <summary>去抖到期：读取一次配置并通知订阅方。</summary>
+    /// <summary>去抖到期：读取一次配置并通知订阅方；同一时刻只允许一次重载。</summary>
     private void OnDebounceElapsed(object? state)
     {
         string[] changedFiles;
         lock (_gate)
         {
             if (_disposed || _watcher is null)
+            {
+                return;
+            }
+
+            // 上一次读取还没结束：待处理集合原样保留，等它结束后补一次。
+            // 读取慢于去抖间隔时定时器会再次触发，不拦住就会并发重入、事件乱序。
+            if (_reloading)
             {
                 return;
             }
@@ -292,36 +302,54 @@ public sealed class ConfigHotReloadService : IDisposable
             {
                 return;
             }
+
+            _reloading = true;
         }
 
-        AppOptions options;
         try
         {
-            options = _load();
-        }
-        catch (Exception ex)
-        {
-            // 异常不能从线程池回调里逃出去：那会终止进程，热重载从此彻底失效
-            _log.Error($"配置文件变化后重新读取失败：{ex.Message}", "配置");
-            return;
-        }
-
-        // 读取期间可能已被 Dispose 或 Stop：不再通知，避免调用方释放后收到回调
-        lock (_gate)
-        {
-            if (_disposed || _watcher is null)
+            AppOptions options;
+            try
             {
+                options = _load();
+            }
+            catch (Exception ex)
+            {
+                // 异常不能从线程池回调里逃出去：那会终止进程，热重载从此彻底失效
+                _log.Error($"配置文件变化后重新读取失败：{ex.Message}", "配置");
                 return;
             }
-        }
 
-        try
-        {
-            Reloaded?.Invoke(this, new ConfigReloadedEventArgs(options, changedFiles));
+            // 读取期间可能已被 Dispose 或 Stop：不再通知，避免调用方释放后收到回调
+            lock (_gate)
+            {
+                if (_disposed || _watcher is null)
+                {
+                    return;
+                }
+            }
+
+            try
+            {
+                Reloaded?.Invoke(this, new ConfigReloadedEventArgs(options, changedFiles));
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"配置重载通知处理失败：{ex.Message}", "配置");
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            _log.Error($"配置重载通知处理失败：{ex.Message}", "配置");
+            lock (_gate)
+            {
+                _reloading = false;
+
+                // 读取期间又有变化：补一次，保证一次变化只触发一次 Reloaded
+                if (!_disposed && _watcher is not null && _pendingFileNames.Count > 0)
+                {
+                    _timer?.Change(_debounceInterval, Timeout.InfiniteTimeSpan);
+                }
+            }
         }
     }
 }

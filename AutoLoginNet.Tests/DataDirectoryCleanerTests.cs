@@ -1,5 +1,4 @@
 using AutoLoginNet.Diagnostics;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 

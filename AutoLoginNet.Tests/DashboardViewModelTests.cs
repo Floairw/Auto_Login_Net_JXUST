@@ -6,7 +6,6 @@ using AutoLoginNet.Network;
 using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Presentation.ViewModels;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 
@@ -141,6 +140,30 @@ public sealed class DashboardViewModelTests
         Assert.IsTrue(first, "首次应发起自动登录");
         Assert.IsFalse(second, "同一次运行内不应再次自动登录");
         Assert.AreEqual(1, login.CallCount);
+    }
+
+    [TestMethod]
+    public void LoginCommand_CanExecute_FollowsCredentialInput()
+    {
+        // 登录按钮只绑了 Command：输入框变化后命令必须重新求值，否则填好账号按钮仍是灰的
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        var viewModel = CreateViewModel(services);
+
+        viewModel.UserName = string.Empty;
+        viewModel.Password = string.Empty;
+        Assert.IsFalse(viewModel.LoginCommand.CanExecute(null), "账号密码都为空时不能登录");
+
+        int raised = 0;
+        viewModel.LoginCommand.CanExecuteChanged += (_, _) => raised++;
+
+        viewModel.UserName = "2024001";
+        Assert.IsFalse(viewModel.LoginCommand.CanExecute(null), "只有账号时仍不能登录");
+
+        viewModel.Password = "pw";
+
+        Assert.IsTrue(viewModel.LoginCommand.CanExecute(null));
+        Assert.IsTrue(raised > 0, "输入变化后必须通知命令重新求值");
     }
 
     /// <summary>只准备首页视图模型会用到的依赖，其余成员访问即抛「测试未准备」。</summary>

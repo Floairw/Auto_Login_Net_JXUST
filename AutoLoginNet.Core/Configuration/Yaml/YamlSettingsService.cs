@@ -257,7 +257,7 @@ public sealed class YamlSettingsService : ISettingsService
         }
 
         var failedFiles = new List<string>();
-        WriteFiles(options, FilePaths, failedFiles);
+        WriteFilesAsGroup(options, failedFiles);
 
         if (failedFiles.Count == 0)
         {
@@ -540,6 +540,131 @@ public sealed class YamlSettingsService : ISettingsService
                 failedFiles.Add(fileName);
                 _log.Warn($"写入配置文件失败（{fileName}）：{ex.Message}", "配置");
             }
+        }
+    }
+
+    /// <summary>
+    /// 六个文件当成一组写：先全部写成临时文件并读回校验，再逐个替换。
+    /// 替换阶段失败时用写入前的备份回滚已替换的文件，避免留下「新 auth + 旧 sni-fix」的混合代际。
+    /// </summary>
+    private void WriteFilesAsGroup(AppOptions options, List<string> failedFiles)
+    {
+        var staged = new List<(string Path, string Temp)>(FilePaths.Count);
+        var replaced = new List<(string Path, string? Backup)>(FilePaths.Count);
+
+        try
+        {
+            // 暂存失败时一个文件都不替换：半套新配置比保留旧配置更难排查
+            foreach (string path in FilePaths)
+            {
+                string temp = $"{path}.stage.{Guid.NewGuid():N}";
+                try
+                {
+                    File.WriteAllText(temp, SerializeFor(options, path));
+
+                    // 读回校验：落到磁盘的文本必须能解析，坏 YAML 替换上去等于删掉用户配置
+                    Deserializer.Deserialize<object>(File.ReadAllText(temp));
+                    staged.Add((path, temp));
+                }
+                catch (Exception ex)
+                {
+                    TryDeleteFile(temp);
+                    string fileName = Path.GetFileName(path);
+                    failedFiles.Add(fileName);
+                    _log.Warn($"写入配置文件失败（{fileName}）：{ex.Message}", "配置");
+                }
+            }
+
+            if (failedFiles.Count > 0)
+            {
+                return;
+            }
+
+            foreach (var item in staged)
+            {
+                string? backup = null;
+                try
+                {
+                    // 先备份旧内容：替换中途失败要把已经换掉的文件恢复回去
+                    if (File.Exists(item.Path))
+                    {
+                        backup = $"{item.Path}.bak.{Guid.NewGuid():N}";
+                        File.Copy(item.Path, backup, overwrite: true);
+                    }
+
+                    File.Move(item.Temp, item.Path, overwrite: true);
+                    replaced.Add((item.Path, backup));
+                }
+                catch (Exception ex)
+                {
+                    TryDeleteFile(backup);
+                    string fileName = Path.GetFileName(item.Path);
+                    failedFiles.Add(fileName);
+                    _log.Warn($"写入配置文件失败（{fileName}）：{ex.Message}", "配置");
+                }
+            }
+
+            // 只要有一个文件没换成，就把换过的恢复原样；本次新建的文件保留，
+            // 与既有「单个文件失败不影响其他文件」的保存语义保持一致
+            if (failedFiles.Count > 0)
+            {
+                RollbackReplacedFiles(replaced);
+            }
+        }
+        finally
+        {
+            foreach (var item in staged)
+            {
+                TryDeleteFile(item.Temp);
+            }
+
+            foreach (var item in replaced)
+            {
+                TryDeleteFile(item.Backup);
+            }
+        }
+    }
+
+    /// <summary>把已替换的文件恢复成写入前的内容；本次新建的文件保留不动。</summary>
+    private void RollbackReplacedFiles(List<(string Path, string? Backup)> replaced)
+    {
+        for (int i = replaced.Count - 1; i >= 0; i--)
+        {
+            (string path, string? backup) = replaced[i];
+            if (backup is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                File.Move(backup, path, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"回滚配置文件失败（{Path.GetFileName(path)}）：{ex.Message}", "配置");
+            }
+        }
+    }
+
+    /// <summary>删除临时或备份文件；删不掉不影响保存结果。</summary>
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // 残留文件不影响配置正确性，交给下次清理
         }
     }
 

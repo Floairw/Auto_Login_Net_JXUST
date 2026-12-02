@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using AutoLoginNet.App.Infrastructure;
+using AutoLoginNet.App.UiSupport;
 using AutoLoginNet.App.Pages;
 using AutoLoginNet.Presentation.ViewModels;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -44,8 +45,11 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private static readonly TimeSpan TrayPromotionRetryInterval = TimeSpan.FromSeconds(15);
 
-    /// <summary>15 秒一轮的重试最多盯 10 分钟，之后改成 5 分钟一轮（用户可能过很久才点开「^」）。</summary>
+    /// <summary>15 秒一轮的重试最多盯 10 分钟，之后改成 30 分钟一轮（用户可能过很久才点开「^」）。</summary>
     private const int TrayPromotionQuickAttempts = 40;
+
+    /// <summary>勤快期之后的轮询间隔：每次只是读一遍注册表，但没必要每 5 分钟一次。</summary>
+    private static readonly TimeSpan TrayPromotionSlowInterval = TimeSpan.FromMinutes(30);
 
     /// <summary>「图标在哪」的提示每次运行只弹一次（进程内只有一个主窗口，实例字段即可）。</summary>
     private bool _trayHintShown;
@@ -304,10 +308,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 前 10 分钟勤快点；用户可能很久之后才第一次点开「^」，之后改成慢速轮询，不再停
+        // 前 10 分钟勤快点；用户可能很久之后才第一次点开「^」，之后降到 30 分钟一次
         if (_trayPromotionAttempts == TrayPromotionQuickAttempts)
         {
-            sender.Interval = TimeSpan.FromMinutes(5);
+            sender.Interval = TrayPromotionSlowInterval;
         }
     }
 
@@ -638,10 +642,8 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>托盘菜单「退出程序」：先摘图标，再移除 hosts 托管块，最后关窗口并结束进程。</summary>
-    private async void ExitFromTray()
-    {
-        await ExitForUpdateAsync();
-    }
+    private void ExitFromTray()
+        => AsyncEventHandler.Fire("托盘退出失败", "退出", ExitForUpdateAsync);
 
     /// <summary>
     /// 供「下载安装更新」调用的退出：与托盘退出走同一条清理路径。

@@ -1,3 +1,4 @@
+using AutoLoginNet.App.UiSupport;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Presentation.Services;
 using Microsoft.UI.Xaml;
@@ -14,8 +15,6 @@ namespace AutoLoginNet.App.Infrastructure;
 /// </summary>
 public sealed class ContentDialogService : IDialogService
 {
-    private static readonly SemaphoreSlim Gate = new(1, 1);
-
     private readonly Func<XamlRoot?> _xamlRootProvider;
     private readonly ILogService _log;
 
@@ -28,7 +27,7 @@ public sealed class ContentDialogService : IDialogService
     public async Task<bool> ConfirmAsync(string title, string message, string confirmText = "确定")
     {
         XamlRoot? root = _xamlRootProvider();
-        if (root is null || !Gate.Wait(0))
+        if (root is null || !ContentDialogGate.TryEnter())
         {
             return false;
         }
@@ -54,14 +53,14 @@ public sealed class ContentDialogService : IDialogService
         }
         finally
         {
-            Gate.Release();
+            ContentDialogGate.Release();
         }
     }
 
     public async Task<bool> ShowMessageAsync(string title, string message)
     {
         XamlRoot? root = _xamlRootProvider();
-        if (root is null || !Gate.Wait(0))
+        if (root is null || !ContentDialogGate.TryEnter())
         {
             return false;
         }
@@ -86,7 +85,7 @@ public sealed class ContentDialogService : IDialogService
         }
         finally
         {
-            Gate.Release();
+            ContentDialogGate.Release();
         }
     }
 

@@ -4,7 +4,6 @@ using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.Updates;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 

@@ -160,14 +160,13 @@ public sealed class DiagnosticsBundleService
         var builder = new StringBuilder();
         for (int i = start; i < merged.Count; i++)
         {
-            // 日志实现本应已脱敏，这里再脱一次：防止第三方实现或历史文件漏脱
-            builder.Append(LogRedactor.Redact(merged[i].ToDisplayString())).Append('\n');
+            builder.Append(merged[i].ToDisplayString()).Append('\n');
         }
 
         return builder.Length == 0 ? "（暂无日志记录）\n" : builder.ToString();
     }
 
-    /// <summary>六个配置文件的原文，逐个脱敏后放入 config 目录。</summary>
+    /// <summary>六个配置文件的原文，放进 config 目录（统一在 WriteEntry 里脱敏）。</summary>
     private void WriteConfigEntries(ZipArchive archive, DateTimeOffset generatedAt)
     {
         foreach (string path in _settings.FilePaths)
@@ -190,7 +189,7 @@ public sealed class DiagnosticsBundleService
                 text = $"（读取失败：{ex.GetType().Name}: {ex.Message}）\n";
             }
 
-            WriteEntry(archive, "config/" + fileName, generatedAt, LogRedactor.Redact(text));
+            WriteEntry(archive, "config/" + fileName, generatedAt, text);
         }
     }
 
@@ -275,20 +274,24 @@ public sealed class DiagnosticsBundleService
         return string.Join("\n", lines) + "\n";
     }
 
-    /// <summary>写入一个文本条目：UTF-8 无 BOM、LF 行尾、首部带生成时间。</summary>
+    /// <summary>写入一个文本条目：UTF-8 无 BOM、LF 行尾、首部带生成时间；正文统一脱敏。</summary>
     private static void WriteEntry(
         ZipArchive archive,
         string entryName,
         DateTimeOffset generatedAt,
         string content)
     {
+        // 只在这里脱敏：日志、配置、网络快照、环境与汇总都走同一入口，
+        // 新增条目不会因为忘了调用 Redact 而把凭据带进诊断包
+        string redacted = LogRedactor.Redact(content);
+
         ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
         using Stream stream = entry.Open();
         using var writer = new StreamWriter(stream, Utf8NoBom);
         writer.Write(BuildHeader(entryName, generatedAt));
-        writer.Write(content);
+        writer.Write(redacted);
 
-        if (!content.EndsWith('\n'))
+        if (!redacted.EndsWith('\n'))
         {
             writer.Write('\n');
         }

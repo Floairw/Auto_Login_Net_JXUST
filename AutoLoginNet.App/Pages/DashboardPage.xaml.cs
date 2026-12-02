@@ -67,7 +67,7 @@ public sealed partial class DashboardPage : Page
     /// </summary>
     private bool _suppressAutoStartToggle;
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
         // 会话时长定时器在页面卸载时停过，重新进入可视树时要恢复
         _sessionTimer.Start();
@@ -81,7 +81,7 @@ public sealed partial class DashboardPage : Page
 
         _initialized = true;
 
-        try
+        AsyncEventHandler.Fire("首页加载失败", "首页", async () =>
         {
             UpdateResultBar();
             await RefreshAutoStartStateAsync();
@@ -98,12 +98,7 @@ public sealed partial class DashboardPage : Page
                 await ViewModel.DetectAsync();
                 UpdateResultBar();
             }
-        }
-        catch (Exception ex)
-        {
-            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
-            App.Services?.Log.Error($"首页加载失败：{ex}", "首页");
-        }
+        });
     }
 
     /// <summary>OnLoaded 是否已执行过（页面被缓存后 Loaded 可能再次触发）。</summary>
@@ -127,7 +122,7 @@ public sealed partial class DashboardPage : Page
         }
     }
 
-    private async void AutoStartToggle_Toggled(object sender, RoutedEventArgs e)
+    private void AutoStartToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_suppressAutoStartToggle || sender is not ToggleSwitch toggle)
         {
@@ -136,23 +131,21 @@ public sealed partial class DashboardPage : Page
 
         App.Services?.Busy.SetBusy(true);
         _suppressAutoStartToggle = true;
-        try
+        AsyncEventHandler.Fire("切换开机自启时出错", "开机自启", async () =>
         {
-            await ViewModel.SetAutoStartAsync(toggle.IsOn);
-            UpdateResultBar();
-        }
-        catch (Exception ex)
-        {
-            // async void 漏出的异常会变成未处理异常，这里兜底并记日志
-            App.Services?.Log.Error($"切换开机自启时出错：{ex}", "开机自启");
-        }
-        finally
-        {
-            // 用真实状态回写开关，避免界面与实际情况不一致
-            toggle.IsOn = ViewModel.AutoStartEnabled;
-            _suppressAutoStartToggle = false;
-            App.Services?.Busy.SetBusy(false);
-        }
+            try
+            {
+                await ViewModel.SetAutoStartAsync(toggle.IsOn);
+                UpdateResultBar();
+            }
+            finally
+            {
+                // 用真实状态回写开关，避免界面与实际情况不一致
+                toggle.IsOn = ViewModel.AutoStartEnabled;
+                _suppressAutoStartToggle = false;
+                App.Services?.Busy.SetBusy(false);
+            }
+        });
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -187,9 +180,8 @@ public sealed partial class DashboardPage : Page
         }
     }
 
-    private async void Logout_Click(object sender, RoutedEventArgs e)
-    {
-        try
+    private void Logout_Click(object sender, RoutedEventArgs e)
+        => AsyncEventHandler.Fire("注销时出错", "注销", async () =>
         {
             bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
                 XamlRoot,
@@ -204,16 +196,10 @@ public sealed partial class DashboardPage : Page
 
             await ViewModel.LogoutAsync();
             UpdateResultBar();
-        }
-        catch (Exception ex)
-        {
-            App.Services?.Log.Error($"注销时出错：{ex}", "注销");
-        }
-    }
+        });
 
-    private async void ClearCredential_Click(object sender, RoutedEventArgs e)
-    {
-        try
+    private void ClearCredential_Click(object sender, RoutedEventArgs e)
+        => AsyncEventHandler.Fire("清除保存的凭据时出错", "凭据", async () =>
         {
             bool confirmed = await Infrastructure.ShellHelper.ConfirmAsync(
                 XamlRoot,
@@ -229,12 +215,7 @@ public sealed partial class DashboardPage : Page
             ViewModel.ClearCredential();
             PasswordInput.Password = string.Empty;
             UpdateResultBar();
-        }
-        catch (Exception ex)
-        {
-            App.Services?.Log.Error($"清除保存的凭据时出错：{ex}", "凭据");
-        }
-    }
+        });
 
     private void ForgetPassword_Click(object sender, RoutedEventArgs e)
     {

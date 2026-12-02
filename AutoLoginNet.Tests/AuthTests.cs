@@ -1,6 +1,5 @@
 using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -155,7 +154,7 @@ public sealed class DrComResponseBodyTests
             Content = new StringContent(SuccessBody, Encoding.UTF8),
         };
 
-        (string body, bool truncated) = await DrComAuthenticator.ReadResponseBodyAsync(response, CancellationToken.None);
+        (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, CancellationToken.None);
 
         Assert.IsFalse(truncated);
         Assert.AreEqual(SuccessBody, body);
@@ -171,10 +170,10 @@ public sealed class DrComResponseBodyTests
             Content = new StringContent(oversized, Encoding.UTF8),
         };
 
-        (string body, bool truncated) = await DrComAuthenticator.ReadResponseBodyAsync(response, CancellationToken.None);
+        (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, CancellationToken.None);
 
         Assert.IsTrue(truncated, "超过上限的响应必须标记为已截断");
-        Assert.AreEqual(DrComAuthenticator.MaxResponseBytes, body.Length, "正文长度应被限制在 64 KB");
+        Assert.AreEqual(ResponseBodyReader.MaxBytes, body.Length, "正文长度应被限制在 64 KB");
 
         // 截断后的内容无法解析，但解析器必须给出 Rejected 而不是抛异常
         Assert.AreEqual(LoginStatus.Rejected, DrComResponseParser.Parse(body).Status);
@@ -189,7 +188,7 @@ public sealed class DrComResponseBodyTests
 
         using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
 
-        (string body, bool truncated) = await DrComAuthenticator.ReadResponseBodyAsync(response, CancellationToken.None);
+        (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, CancellationToken.None);
 
         Assert.IsFalse(truncated);
         Assert.AreEqual(SuccessBody, body);

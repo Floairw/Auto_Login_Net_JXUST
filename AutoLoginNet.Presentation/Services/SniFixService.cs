@@ -99,62 +99,53 @@ public sealed class SniFixService : IAsyncDisposable
     public async Task EnsureProxyAsync(IReadOnlyList<SniFixGroup> groups)
     {
         ArgumentNullException.ThrowIfNull(groups);
+        await RunExclusiveAsync(() => EnsureProxyCoreAsync(groups)).ConfigureAwait(false);
+    }
 
-        await _gate.WaitAsync().ConfigureAwait(false);
-        try
+    private async Task EnsureProxyCoreAsync(IReadOnlyList<SniFixGroup> groups)
+    {
+        if (_proxy is { IsRunning: true } && SameGroups(groups, _activeGroups))
         {
-            if (_proxy is { IsRunning: true } && SameGroups(groups, _activeGroups))
-            {
-                return;
-            }
-
-            await StopProxyCoreAsync().ConfigureAwait(false);
-
-            _activeGroups = groups.ToArray();
-            if (_options.SniFix.Enabled && groups.Count > 0)
-            {
-                IReadOnlyList<SniFixDomain> targets = _options.SniFix.GetDomains(groups);
-                if (targets.Count > 0)
-                {
-                    // 接管后 hosts 把这些域名指向本机，系统解析器会返回回环地址，只能自带 UDP DNS 查询
-                    SniFixUdpDnsOptions udpDns = _options.SniFix.UdpDns;
-                    var proxy = new SniFragmentProxy(
-                        targets,
-                        _log,
-                        dnsServers: udpDns.Servers,
-                        dnsTimeoutMs: udpDns.TimeoutMs,
-                        dnsCacheSeconds: udpDns.CacheSeconds);
-                    await proxy.StartAsync().ConfigureAwait(false);
-                    _proxy = proxy;
-                    _log.Info($"SNI 修复代理已启动（{groups.Count} 组，{targets.Count} 个域名）", "SNI修复");
-                }
-
-                // UU 的私有协议与节点探测需要内核级拦截；只有在启用 UU 分组时才需要
-                if (groups.Contains(SniFixGroup.UuAccelerator))
-                {
-                    await StartDisguiserCoreAsync().ConfigureAwait(false);
-                }
-            }
+            return;
         }
-        finally
+
+        await StopProxyCoreAsync().ConfigureAwait(false);
+
+        _activeGroups = groups.ToArray();
+        if (_options.SniFix.Enabled && groups.Count > 0)
         {
-            _gate.Release();
+            IReadOnlyList<SniFixDomain> targets = _options.SniFix.GetDomains(groups);
+            if (targets.Count > 0)
+            {
+                // 接管后 hosts 把这些域名指向本机，系统解析器会返回回环地址，只能自带 UDP DNS 查询
+                SniFixUdpDnsOptions udpDns = _options.SniFix.UdpDns;
+                var proxy = new SniFragmentProxy(
+                    targets,
+                    _log,
+                    dnsServers: udpDns.Servers,
+                    dnsTimeoutMs: udpDns.TimeoutMs,
+                    dnsCacheSeconds: udpDns.CacheSeconds);
+                await proxy.StartAsync().ConfigureAwait(false);
+                _proxy = proxy;
+                _log.Info($"SNI 修复代理已启动（{groups.Count} 组，{targets.Count} 个域名）", "SNI修复");
+            }
+
+            // UU 的私有协议与节点探测需要内核级拦截；只有在启用 UU 分组时才需要
+            if (groups.Contains(SniFixGroup.UuAccelerator))
+            {
+                await StartDisguiserCoreAsync().ConfigureAwait(false);
+            }
         }
     }
 
     /// <summary>停止代理（界面关闭全部分组或退出应用时调用）。</summary>
     public async Task StopAsync()
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
-        try
+        await RunExclusiveAsync(async () =>
         {
             _activeGroups = Array.Empty<SniFixGroup>();
             await StopProxyCoreAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -169,6 +160,12 @@ public sealed class SniFixService : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(hosts);
 
+        // 与界面开关共用一把闸：启动对齐还在写 hosts 时用户点开关，两边会各按自己的分组覆盖对方
+        await RunExclusiveAsync(() => ReconcileHostsCoreAsync(hosts)).ConfigureAwait(false);
+    }
+
+    private async Task ReconcileHostsCoreAsync(IHostsFileService hosts)
+    {
         try
         {
             IReadOnlyList<SniFixGroup> groups = EnabledGroups;
@@ -179,7 +176,7 @@ public sealed class SniFixService : IAsyncDisposable
             }
 
             // 顺序不能反：先把代理拉起来，再让域名指向它
-            await EnsureProxyAsync(groups).ConfigureAwait(false);
+            await EnsureProxyCoreAsync(groups).ConfigureAwait(false);
 
             IReadOnlyList<HostsEntry> entries = BuildEntries(groups);
             HostsApplyResult result = await hosts.ApplyBlockAsync(HostsBlocks.SniFix, entries).ConfigureAwait(false);
@@ -230,6 +227,20 @@ public sealed class SniFixService : IAsyncDisposable
     {
         await StopAsync().ConfigureAwait(false);
         _gate.Dispose();
+    }
+
+    /// <summary>代理生命周期与 hosts 对齐共用一把闸：同一时刻只允许一个改动在跑。</summary>
+    private async Task RunExclusiveAsync(Func<Task> action)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     private async Task StopProxyCoreAsync()

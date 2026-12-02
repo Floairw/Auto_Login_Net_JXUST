@@ -4,7 +4,6 @@ using System.Text;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.SniFix;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 

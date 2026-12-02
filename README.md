@@ -145,7 +145,13 @@ AutoLoginNet.Core      # 领域逻辑（net10.0，无 Windows 依赖，可跨平
 ├─ Hosts/              # hosts 托管块解析与生成
 ├─ Network/            # 网络探测、认证需求判定、DNS/跃点数据模型
 ├─ Services/           # 登录编排、开机自启、Ping、静默登录
-└─ SniFix/             # TLS 分片代理、WinDivert 协议伪装、UDP DNS 解析
+└─ SniFix/             # TLS 分片代理、WinDivert 协议伪装、UDP DNS 解析（仅 Windows 可运行）
+
+AutoLoginNet.Presentation # 与 WinUI 无关的展示层（net10.0，只引用 Core）
+├─ Mvvm/               # ObservableObject / RelayCommand（无第三方依赖）
+├─ ViewModels/         # 首页、日志、网络工具、设置等视图模型
+├─ Services/           # 展示层服务接口与 SNI 修复编排
+└─ Preferences/        # 界面偏好
 
 AutoLoginNet.Windows   # 平台实现（net10.0-windows）
 ├─ DpapiCredentialProtector      # DPAPI 加解密
@@ -158,14 +164,12 @@ AutoLoginNet.Windows   # 平台实现（net10.0-windows）
 
 AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ Pages/              # 首页 / 网络工具 / 运行日志 / 设置
-├─ ViewModels/         # MVVM 视图模型
 ├─ Infrastructure/     # 主题、界面设置、托盘图标、单实例守卫、Shell 辅助等
-├─ Mvvm/               # 轻量 MVVM 基类（无第三方依赖）
 ├─ Styles/             # 全局样式与主题资源
-├─ UiSupport/          # 值转换器
+├─ UiSupport/          # 值转换器、异步事件兜底、对话框串行闸
 └─ WinDivert/          # WinDivert.dll / WinDivert64.sys（协议伪装层依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，391 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，536 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMENT.md）
 
@@ -176,7 +180,7 @@ docs/                  # 文档与技术记录
                        #   uu-blocking-analysis-report.md / uu-blocking-bypass.md：UU 阻断修复的技术记录
 ```
 
-依赖方向严格单向：`App → Windows → Core`。Core 不引用任何 Windows API，因此认证解析、凭据格式、日志脱敏等关键逻辑都能在测试中直接验证。
+依赖方向严格单向：`App → Presentation → Core`、`App → Windows → Core`。Presentation 不引用 WinUI，认证解析、凭据格式、日志脱敏等关键逻辑都能在测试中直接验证；`Core/SniFix` 的 WinDivert 伪装只在 Windows 上运行。
 
 ---
 

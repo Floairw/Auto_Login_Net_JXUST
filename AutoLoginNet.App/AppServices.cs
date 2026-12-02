@@ -12,7 +12,6 @@ using AutoLoginNet.Network;
 using AutoLoginNet.Services;
 using AutoLoginNet.Updates;
 using AutoLoginNet.Windows;
-using Microsoft.UI.Dispatching;
 
 namespace AutoLoginNet.App;
 
@@ -25,8 +24,8 @@ namespace AutoLoginNet.App;
 /// </summary>
 public sealed class AppServices : IAppServices, IDisposable
 {
-    /// <summary>HTTP 探测用的基线实现；<see cref="HttpClient"/> 重建时必须一起重建。</summary>
-    private INetworkProbe _probe;
+    /// <summary>HTTP 探测用的基线实现；<see cref="HttpClient"/> 重建时原地替换其 HttpClient。</summary>
+    private NetworkProbe _probe;
 
     /// <summary>更新检查专用 HttpClient；切换通道时随检查器一起重建。</summary>
     private HttpClient _updateHttp;
@@ -349,17 +348,18 @@ public sealed class AppServices : IAppServices, IDisposable
     /// 重建 HttpClient 并让依赖它的服务指向新实例。
     /// 仅用于「HTTP 超时」被修改的场景——该属性无法在实例创建后调整。
     /// </summary>
-    public void RecreateHttpClient()    {
+    public void RecreateHttpClient()
+    {
         HttpClient old = HttpClient;
         HttpClient = CreateHttpClient(Options);
+
+        // 只替换探测器里的 HttpClient，不重建 NetworkDetector：
+        // Connectivity 与 Diagnostics 在组合根构造时就捕获了 detector，
+        // 重建实例会让它们一直持有已释放的旧 HttpClient（改完超时后网络检测恒定失败）。
+        _probe.UpdateHttpClient(HttpClient);
         old.Dispose();
 
-        // NetworkProbe 的 HTTP 探测直接使用 HttpClient，旧实例已 Dispose；
-        // 不重建它会让「改完 HTTP 超时」之后的网络检测恒定失败（ObjectDisposedException 被内部吞掉）。
-        _probe = new NetworkProbe(HttpClient, Log);
-
         Authenticator = new DrComAuthenticator(Options, HttpClient, Log);
-        NetworkDetector = new NetworkDetector(Options, _probe, Log);
         LoginService = new LoginService(Authenticator, NetworkDetector, CredentialStore, Log);
         LogoutService = new DrComLogoutService(Options, HttpClient, Log);
 
@@ -497,8 +497,20 @@ public sealed class AppServices : IAppServices, IDisposable
         }
     }
 
+    /// <summary>
+    /// 认证与探测专用 HttpClient：密码在查询串里，必须绕开系统代理，也不跟随重定向，
+    /// 避免带密码的 URL 被代理或 302 转发到其他主机。
+    /// </summary>
     private static HttpClient CreateHttpClient(AppOptions options)
-        => new() { Timeout = TimeSpan.FromSeconds(options.Auth.HttpTimeoutSeconds) };
+        => new(new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AllowAutoRedirect = false,
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(options.Auth.HttpTimeoutSeconds),
+        };
+
     /// <summary>更新检查专用的 HttpClient：超时固定 10 秒，与认证超时配置无关。</summary>
     private static HttpClient CreateUpdateHttpClient() => new() { Timeout = TimeSpan.FromSeconds(10) };
 

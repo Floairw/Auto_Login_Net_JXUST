@@ -97,8 +97,11 @@ public sealed class WindowsDnsService : IDnsService
     public Task<AdapterInfo?> GetActiveAdapterAsync(CancellationToken cancellationToken = default)
         => _resolver.ResolveAsync(_campusTarget, cancellationToken);
 
-    /// <summary>读取当前 DNS：命令是否成功，以及解析出的配置（<c>Value</c> 为 null 表示没有配置）。</summary>
-    internal readonly record struct DnsProbeResult(bool CommandSucceeded, DnsPair? Value);
+    /// <summary>
+    /// 读取当前 DNS：命令是否成功、解析出的配置（<c>Value</c> 为 null 表示没有配置），
+    /// 以及<b>完整</b>的地址列表（<c>Value</c> 只装得下主备两条，回滚需要全部）。
+    /// </summary>
+    internal readonly record struct DnsProbeResult(bool CommandSucceeded, DnsPair? Value, IReadOnlyList<string> Addresses);
 
     /// <summary>
     /// 读取网卡当前的 DNS 配置。
@@ -120,10 +123,14 @@ public sealed class WindowsDnsService : IDnsService
         if (!outcome.Succeeded)
         {
             _log.Warn($"读取 DNS 失败（{adapter.Display}）：{OutputText.FirstLine(outcome.StdErr)}", "DNS");
-            return new DnsProbeResult(false, null);
+            return new DnsProbeResult(false, null, Array.Empty<string>());
         }
 
-        return new DnsProbeResult(true, ParseDnsConfiguration(outcome.StdOut));
+        DnsPair? value = ParseDnsConfiguration(outcome.StdOut);
+        return new DnsProbeResult(
+            true,
+            value,
+            value is null ? Array.Empty<string>() : NetshOutputParser.ParseDnsServerAddresses(outcome.StdOut));
     }
 
     public async Task<DnsPair?> GetCurrentDnsAsync(AdapterInfo adapter, CancellationToken cancellationToken = default)
@@ -177,6 +184,9 @@ public sealed class WindowsDnsService : IDnsService
         // previous 为 null 表示写入前没有配置（无静态、DHCP 未下发），恢复动作就是改回自动获取。
         DnsPair? previous = probe.Value;
 
+        // 恢复要用完整列表：Windows 允许两条以上静态 DNS，只回写主备会丢掉第 3 条及以后
+        IReadOnlyList<string> previousAddresses = probe.Addresses;
+
         _log.Debug(
             $"应用 DNS：{adapter.Display}（{adapter.IPv4Address}）→ {dns.AddressText}，写入前 {(previous is null ? "无配置" : previous.Value.AddressText)}",
             "DNS");
@@ -202,24 +212,28 @@ public sealed class WindowsDnsService : IDnsService
                 _log.Error(
                     $"DNS 设置未生效（{adapter.Display}）：期望 {dns.AddressText}，实际 {applied?.AddressText ?? "无"}",
                     "DNS");
-                await TryRestorePreviousDnsAsync(adapter, previous, CancellationToken.None).ConfigureAwait(false);
+                await TryRestorePreviousDnsAsync(adapter, previous, previousAddresses, CancellationToken.None).ConfigureAwait(false);
                 return false;
             }
 
             _log.Error($"设置 DNS 失败（{adapter.Display}）：netsh 与 PowerShell 两条路径均未成功", "DNS");
-            await TryRestorePreviousDnsAsync(adapter, previous, CancellationToken.None).ConfigureAwait(false);
+            await TryRestorePreviousDnsAsync(adapter, previous, previousAddresses, CancellationToken.None).ConfigureAwait(false);
             return false;
         }
         catch (OperationCanceledException)
         {
             // 取消可能正好落在「已清空旧静态配置、尚未写入新地址」之间：恢复动作不能沿用已取消的 token
-            await TryRestorePreviousDnsAsync(adapter, previous, CancellationToken.None).ConfigureAwait(false);
+            await TryRestorePreviousDnsAsync(adapter, previous, previousAddresses, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
 
     /// <summary>
-    /// 写入失败后的尽力恢复：原为手动配置就重新写回原地址，原为自动获取或没有配置就改回 DHCP。
+    /// 写入失败后的尽力恢复：原为手动配置就按原列表逐条写回，原为自动获取或没有配置就改回 DHCP。
+    /// <para>
+    /// 必须按 <paramref name="previousAddresses"/> 的完整列表恢复：写入前会清空全部静态配置，
+    /// 只写回主备两条会让第 3 条及以后永久丢失。
+    /// </para>
     /// <para>
     /// 恢复本身失败只记日志，不改变调用方已得出的「设置 DNS 失败」结论（返回值仍是 false）。
     /// </para>
@@ -227,6 +241,7 @@ public sealed class WindowsDnsService : IDnsService
     private async Task TryRestorePreviousDnsAsync(
         AdapterInfo adapter,
         DnsPair? previous,
+        IReadOnlyList<string> previousAddresses,
         CancellationToken cancellationToken)
     {
         string description;
@@ -234,9 +249,18 @@ public sealed class WindowsDnsService : IDnsService
 
         if (previous is DnsPair original && original.IsStatic)
         {
-            description = original.AddressText;
-            restored = await TryApplyWithNetshAsync(adapter, original, cancellationToken).ConfigureAwait(false)
-                || await TryApplyWithPowerShellAsync(adapter, original, cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<string> targets = previousAddresses.Count > 0
+                ? previousAddresses
+                : new[] { original.Primary, original.Backup }.Where(a => !string.IsNullOrWhiteSpace(a)).ToArray();
+            description = string.Join(" / ", targets);
+
+            restored = await TryApplyDnsListWithNetshAsync(adapter, targets, cancellationToken).ConfigureAwait(false);
+            if (!restored && targets.Count is > 0 and <= 2)
+            {
+                // 兜底脚本只能表达主备两条，仅在 netsh 完全失败且原配置不超过两条时再试
+                var pair = new DnsPair(targets[0], targets.Count > 1 ? targets[1] : string.Empty, IsStatic: true);
+                restored = await TryApplyWithPowerShellAsync(adapter, pair, cancellationToken).ConfigureAwait(false);
+            }
         }
         else
         {
@@ -367,6 +391,66 @@ public sealed class WindowsDnsService : IDnsService
     }
 
     /// <summary>
+    /// 按顺序写入一组静态 DNS：首个用 <c>source=static</c> 覆盖，其余用 <c>add index=N</c> 追加。
+    /// <para>
+    /// 与 <see cref="TryApplyWithNetshAsync"/> 的区别是不假设只有主备两条，用于把写入前的完整列表恢复回去。
+    /// 先清空再逐条写：netsh 的 add 只能追加，旧列表不清会在恢复后多出未预期的地址。
+    /// 单条失败只记日志并继续，能恢复多少算多少；返回值只表示是否全部恢复成功。
+    /// </para>
+    /// </summary>
+    private async Task<bool> TryApplyDnsListWithNetshAsync(
+        AdapterInfo adapter,
+        IReadOnlyList<string> addresses,
+        CancellationToken cancellationToken)
+    {
+        if (addresses.Count == 0)
+        {
+            return false;
+        }
+
+        var clearStatic = await _runNetshAsync(
+            "netsh.exe",
+            new[] { "interface", "ipv4", "set", "dnsservers", adapter.Name, "source=dhcp" },
+            10000,
+            cancellationToken).ConfigureAwait(false);
+
+        if (!clearStatic.Succeeded)
+        {
+            _log.Warn(
+                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{OutputText.FirstLine(clearStatic.StdErr)}，继续逐条恢复",
+                "DNS");
+        }
+
+        bool allRestored = true;
+        for (int index = 0; index < addresses.Count; index++)
+        {
+            string address = addresses[index];
+            string[] arguments = index == 0
+                ? new[]
+                {
+                    "interface", "ipv4", "set", "dnsservers",
+                    adapter.Name, "source=static", $"address={address}", "register=PRIMARY", "validate=no",
+                }
+                : new[]
+                {
+                    "interface", "ipv4", "add", "dnsservers",
+                    adapter.Name, $"address={address}", $"index={index + 1}", "validate=no",
+                };
+
+            var outcome = await _runNetshAsync("netsh.exe", arguments, 10000, cancellationToken).ConfigureAwait(false);
+            if (!outcome.Succeeded)
+            {
+                allRestored = false;
+                _log.Warn(
+                    $"恢复第 {index + 1} 个 DNS 地址失败（{adapter.Display}，{address}）：{OutputText.FirstLine(outcome.StdErr)}",
+                    "DNS");
+            }
+        }
+
+        return allRestored;
+    }
+
+    /// <summary>
     /// 备用路径：DnsClient 模块的 cmdlet，按接口<b>索引</b>寻址，
     /// 与 netsh 完全独立——两者同时失效的概率极低。
     /// <para>
@@ -472,7 +556,8 @@ public sealed class WindowsDnsService : IDnsService
             && (string.IsNullOrWhiteSpace(dns.Backup) || TryNormalizeIpAddress(dns.Backup, out _));
 
     /// <summary>比较两个 DNS 地址是否指向同一台服务器（容忍 IPv6 映射前缀等写法差异）。</summary>
-    internal static bool AddressesMatch(string left, string right)    {
+    internal static bool AddressesMatch(string left, string right)
+    {
         static string Normalize(string value)
         {
             string text = value.Trim();

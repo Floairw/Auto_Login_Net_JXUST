@@ -123,7 +123,11 @@ internal sealed class FakeCoreServices : ICoreServices
 
     public bool? StartupLoginSucceeded { get; private set; }
 
-    public event EventHandler<IReadOnlyList<string>>? ConfigChangedExternally;
+    public event EventHandler<IReadOnlyList<string>>? ConfigChangedExternally
+    {
+        add { }
+        remove { }
+    }
 
     public bool TryClaimStartupAutoLogin()
         => Interlocked.CompareExchange(ref _startupAutoLoginClaimed, 1, 0) == 0;

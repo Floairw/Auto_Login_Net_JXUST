@@ -35,6 +35,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     private string _pingTarget;
     private string _pingResult = "尚未测试";
     private bool _isMeasuring;
+    private bool _isPinging;
     private HostsState _hostsState = HostsState.Unknown;
     private int _hostsAlreadyMapped;
     private string _hostsStatus = "正在读取 hosts 状态…";
@@ -179,8 +180,21 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>是否已选出可应用的推荐 DNS。</summary>
     public bool CanApply => _recommended.HasValue && !_isMeasuring;
 
+    /// <summary>Ping 是否正在执行：期间禁止再次发起，避免连点后结果被最后完成的那个覆盖。</summary>
+    public bool IsPinging
+    {
+        get => _isPinging;
+        private set
+        {
+            if (SetProperty(ref _isPinging, value))
+            {
+                OnPropertyChanged(nameof(CanPing));
+            }
+        }
+    }
+
     /// <summary>是否可以执行连通性测试。</summary>
-    public bool CanPing => !string.IsNullOrWhiteSpace(_pingTarget) && !_isMeasuring;
+    public bool CanPing => !string.IsNullOrWhiteSpace(_pingTarget) && !_isMeasuring && !_isPinging;
 
     public string PingTarget
     {
@@ -502,7 +516,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         {
             AdapterPriorityStatus = "没有可恢复的跃点记录（接口跃点与默认路由跃点），系统当前按默认跃点选路。";
             OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
-        RaiseNetworkCommandsCanExecute();
+            RaiseNetworkCommandsCanExecute();
             return;
         }
 
@@ -601,7 +615,8 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     /// <summary>互斥执行一次网络写入；已有操作在进行时只更新状态文本，不排队。</summary>
-    private async Task RunExclusiveAsync(Func<Task> action, Action<string> setStatus)    {
+    private async Task RunExclusiveAsync(Func<Task> action, Action<string> setStatus)
+    {
         if (Interlocked.Exchange(ref _networkWriteBusy, 1) == 1)
         {
             setStatus(NetworkWriteBusyText);
@@ -639,7 +654,8 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
     /// <summary>重新读取当前网卡的 DNS 状态并刷新界面。</summary>
     public async Task RefreshCurrentDnsAsync()
-    {        if (!_adapter.HasValue)
+    {
+        if (!_adapter.HasValue)
         {
             CurrentDnsText = "—";
             return;
@@ -784,6 +800,13 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>Ping 指定目标。</summary>
     public async Task PingAsync()
     {
+        // 连点会并发 ping，最后完成的那个覆盖结果：执行期间直接忽略新的请求
+        if (!CanPing)
+        {
+            return;
+        }
+
+        IsPinging = true;
         PingResult = $"正在测试 {PingTarget} …";
         try
         {
@@ -793,6 +816,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         catch (Exception ex)
         {
             PingResult = $"测试失败：{ex.Message}";
+        }
+        finally
+        {
+            IsPinging = false;
         }
     }
 

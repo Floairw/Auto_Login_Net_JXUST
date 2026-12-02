@@ -1,6 +1,5 @@
 using AutoLoginNet.Auth;
 using AutoLoginNet.Network;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 

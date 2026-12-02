@@ -1,3 +1,4 @@
+using AutoLoginNet.App.UiSupport;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Diagnostics;
@@ -94,21 +95,10 @@ public static class ShellHelper
         }
     }
 
-    /// <summary>
-    /// 同一时刻只允许一个 <see cref="ContentDialog"/>。
-    /// <para>
-    /// WinUI 3 的硬限制是「只能有一个 ContentDialog 处于打开状态」，第二个
-    /// <c>ShowAsync</c> 会抛 <c>COMException 0x80000019</c>（「某个异步操作没有正常启动」）。
-    /// 双击按钮、连按回车，或在旧对话框还没真正显示时又点一次，都会撞上它。
-    /// 用一个信号量把「打开对话框」串行化：拿不到就直接当作用户取消，绝不把异常抛给调用方。
-    /// </para>
-    /// </summary>
-    private static readonly SemaphoreSlim DialogGate = new(1, 1);
-
     /// <summary>弹出提示对话框；已有对话框打开时静默跳过（提示不是必需操作，不值得弹第二个）。</summary>
     public static async Task ShowMessageAsync(XamlRoot? xamlRoot, string title, string message)
     {
-        if (xamlRoot is null || !DialogGate.Wait(0))
+        if (xamlRoot is null || !ContentDialogGate.TryEnter())
         {
             return;
         }
@@ -131,7 +121,7 @@ public static class ShellHelper
         }
         finally
         {
-            DialogGate.Release();
+            ContentDialogGate.Release();
         }
     }
 
@@ -142,7 +132,7 @@ public static class ShellHelper
     /// </summary>
     public static async Task<bool> ConfirmAsync(XamlRoot? xamlRoot, string title, string message, string confirmText = "确定")
     {
-        if (xamlRoot is null || !DialogGate.Wait(0))
+        if (xamlRoot is null || !ContentDialogGate.TryEnter())
         {
             return false;
         }
@@ -168,7 +158,7 @@ public static class ShellHelper
         }
         finally
         {
-            DialogGate.Release();
+            ContentDialogGate.Release();
         }
     }
 

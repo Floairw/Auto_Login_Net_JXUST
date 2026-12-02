@@ -95,7 +95,8 @@ public static class DrComResponseParser
             return LoginStatus.AlreadyOnline;
         }
 
-        if (ContainsAny(text, "欠费", "停机", "余额不足", "余额", "禁用", "停用", "销户", "封停", "未开通"))
+        // 只认明确的欠费/停机文案：裸「余额」会命中「当前余额 … 元」这类正常响应
+        if (ContainsAny(text, "欠费", "停机", "余额不足", "禁用", "停用", "销户", "封停", "未开通"))
         {
             return LoginStatus.AccountSuspended;
         }
@@ -105,7 +106,13 @@ public static class DrComResponseParser
             return LoginStatus.AccountSuspended;
         }
 
-        if (ContainsAny(text, "密码", "账号", "账户", "用户名", "用户不存在", "认证失败"))
+        // 只认明确的凭据错误组合：裸「账号」会命中门户缺参数时的
+        // 「无法获取用户认证账号！」，把服务器自身的问题误导成用户改密码
+        if (ContainsAny(
+                text,
+                "密码错误", "密码不正确", "密码有误", "密码无效",
+                "账号或密码", "账户或密码", "用户名或密码", "账号密码",
+                "账号不存在", "账户不存在", "用户名不存在", "用户不存在"))
         {
             return LoginStatus.InvalidCredentials;
         }

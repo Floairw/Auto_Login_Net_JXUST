@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 
 namespace AutoLoginNet.Hosts;
 
@@ -204,11 +203,14 @@ public static class HostsFile
     }
 
     /// <summary>
-    /// 尝试生成应用后的完整文件内容：移除指定块的旧内容，再追加新的托管块。
-    /// 其它托管块与用户原有内容（包括结尾换行风格）尽量保持原样。
+    /// 尝试生成应用后的完整文件内容：只替换指定托管块占用的字符区间，其余内容逐字节保留。
+    /// <para>
+    /// 不重新拼装整份文件，是为了不改动块之外的任何细节：行尾风格、空行、文件尾是否有换行
+    /// 都按原样留下，符合界面「只写托管规则，其余内容不变」的承诺。
+    /// </para>
     /// <para>
     /// 同名托管块未闭合（起始标记在、结束标记缺失，通常是写入被外部截断）时返回 false：
-    /// 此时块的边界不可信，照常追加会形成两个起始标记、一个结束标记，
+    /// 此时块的边界不可信，照常写入会形成两个起始标记、一个结束标记，
     /// 后续移除会连带丢掉结束标记之后的用户手写条目。
     /// </para>
     /// </summary>
@@ -226,33 +228,91 @@ public static class HostsFile
         ArgumentNullException.ThrowIfNull(entries);
 
         string newline = DetectNewline(originalContent);
-        if (!TryRemoveBlock(originalContent, block, out string withoutBlock, newline))
+        string blockText = BuildBlock(block, entries, newline);
+
+        if (!TryFindBlockSpan(originalContent, block, out int start, out int end))
         {
             // 未闭合：不猜边界，原样返回并让调用方报错
             updated = originalContent;
             return false;
         }
 
-        var builder = new System.Text.StringBuilder(withoutBlock);
-
-        // 保证托管块之前有且仅有一个换行
-        if (builder.Length > 0 && !withoutBlock.EndsWith(newline, StringComparison.Ordinal))
+        if (start < 0)
         {
-            builder.Append(newline);
+            // 首次写入：块前固定补一个换行，与最后一行之间始终有分隔。
+            // 原文没有结尾换行时块自身也不带结尾换行，删除时再收回这个分隔，才能逐字节回到原文。
+            if (originalContent.Length == 0)
+            {
+                updated = blockText;
+                return true;
+            }
+
+            string blockContent = originalContent.EndsWith('\n') ? blockText : blockText[..^newline.Length];
+            updated = originalContent + newline + blockContent;
+            return true;
         }
 
-        builder.Append(block.BeginMarker).Append(newline);
+        // 块在文件尾且原文没有结尾换行时，替换后也不能凭空多出一个换行
+        string replacement = end == originalContent.Length && !originalContent.EndsWith('\n')
+            ? blockText[..^newline.Length]
+            : blockText;
 
+        updated = string.Concat(originalContent.AsSpan(0, start), replacement, originalContent.AsSpan(end));
+        return true;
+    }
+
+    /// <summary>生成托管块的完整文本，每行都以 <paramref name="newline"/> 结尾。</summary>
+    private static string BuildBlock(HostsBlock block, IReadOnlyList<HostsEntry> entries, string newline)
+    {
         int width = entries.Count == 0 ? 0 : entries.Max(e => e.HostName.Length);
+
+        var builder = new System.Text.StringBuilder();
+        builder.Append(block.BeginMarker).Append(newline);
         foreach (HostsEntry entry in entries)
         {
             builder.Append(entry.ToLine(width)).Append(newline);
         }
 
         builder.Append(block.EndMarker).Append(newline);
+        return builder.ToString();
+    }
 
-        updated = builder.ToString();
-        return true;
+    /// <summary>
+    /// 定位托管块在原文中的字符区间：起始标记行首到结束标记行尾（含行尾换行）。
+    /// 没有该块时两个下标都是 -1；起始标记在而结束标记缺失时返回 false（块边界不可信，不得猜）。
+    /// </summary>
+    private static bool TryFindBlockSpan(string content, HostsBlock block, out int start, out int end)
+    {
+        start = -1;
+        end = -1;
+
+        int lineStart = 0;
+        while (lineStart <= content.Length)
+        {
+            int lineEnd = content.IndexOf('\n', lineStart);
+            int nextStart = lineEnd < 0 ? content.Length + 1 : lineEnd + 1;
+            string line = (lineEnd < 0 ? content[lineStart..] : content[lineStart..lineEnd]).TrimEnd('\r').Trim();
+
+            if (start < 0 && block.IsBeginMarker(line))
+            {
+                start = lineStart;
+            }
+            else if (start >= 0 && block.IsEndMarker(line))
+            {
+                end = Math.Min(nextStart, content.Length);
+                return true;
+            }
+
+            if (lineEnd < 0)
+            {
+                break;
+            }
+
+            lineStart = nextStart;
+        }
+
+        // 起始标记存在但结束标记缺失
+        return start < 0;
     }
 
     /// <summary>生成应用后的完整文件内容；同名托管块未闭合时返回原内容（不做任何改动）。</summary>
@@ -272,8 +332,7 @@ public static class HostsFile
     /// <param name="content">原文件内容。</param>
     /// <param name="block">要移除的托管块。</param>
     /// <param name="updated">移除后的内容；返回 false 时等于原内容。</param>
-    /// <param name="newline">输出使用的换行符。</param>
-    public static bool TryRemoveBlock(string content, HostsBlock block, out string updated, string newline = "\r\n")
+    public static bool TryRemoveBlock(string content, HostsBlock block, out string updated)
     {
         ArgumentNullException.ThrowIfNull(block);
 
@@ -283,54 +342,33 @@ public static class HostsFile
             return true;
         }
 
-        var kept = new List<string>();
-        bool insideBlock = false;
-        bool foundBegin = false;
-
-        foreach (string line in content.Split('\n'))
-        {
-            string trimmed = line.TrimEnd('\r');
-
-            if (!insideBlock && block.IsBeginMarker(trimmed.Trim()))
-            {
-                insideBlock = true;
-                foundBegin = true;
-                continue;
-            }
-
-            if (insideBlock)
-            {
-                if (block.IsEndMarker(trimmed.Trim()))
-                {
-                    insideBlock = false;
-                }
-
-                continue;
-            }
-
-            kept.Add(trimmed);
-        }
-
-        if (foundBegin && insideBlock)
+        if (!TryFindBlockSpan(content, block, out int start, out int end))
         {
             // 未闭合：不猜边界，原样返回并让调用方报错
             updated = content;
             return false;
         }
 
-        while (kept.Count > 0 && string.IsNullOrWhiteSpace(kept[^1]))
+        // 只删块占用的字符区间；块在文件尾时连同写入时补的分隔换行一起收回，
+        // 这样「写入 → 移除」对原文是无损往返（旧版本写入的块没有分隔行，会少一个空行，可接受）。
+        int removeStart = start;
+        if (start > 0 && end == content.Length && content[start - 1] == '\n')
         {
-            kept.RemoveAt(kept.Count - 1);
+            removeStart = start - 1;
+            if (removeStart > 0 && content[removeStart - 1] == '\r')
+            {
+                removeStart--;
+            }
         }
 
-        updated = kept.Count == 0 ? string.Empty : string.Join(newline, kept) + newline;
+        updated = start < 0 ? content : string.Concat(content.AsSpan(0, removeStart), content.AsSpan(end));
         return true;
     }
 
     /// <summary>移除指定托管块，返回剩余内容；块未闭合时原样返回（不改动任何行）。</summary>
-    public static string RemoveBlock(string content, HostsBlock block, string newline = "\r\n")
+    public static string RemoveBlock(string content, HostsBlock block)
     {
-        TryRemoveBlock(content, block, out string updated, newline);
+        TryRemoveBlock(content, block, out string updated);
         return updated;
     }
 

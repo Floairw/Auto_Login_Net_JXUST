@@ -1,8 +1,6 @@
 using System.Text.Json;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
-using AutoLoginNet.Network;
-using AutoLoginNet.SniFix;
 
 namespace AutoLoginNet.Configuration.Yaml;
 

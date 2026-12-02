@@ -1,7 +1,5 @@
 using System.Buffers.Binary;
-using System.Net;
 using System.Runtime.InteropServices;
-using System.Text;
 using AutoLoginNet.Diagnostics;
 
 namespace AutoLoginNet.SniFix;
@@ -65,8 +63,17 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
     /// <summary>UDP payload 末字节的翻转掩码。</summary>
     private const byte UdpFlipMask = 0xFF;
 
-    /// <summary>允许拆分的首包上限；超过则原样转发，避免超长包把出站队列阻塞数秒。</summary>
-    private const int MaxFragmentedPayloadBytes = 2048;
+    /// <summary>
+    /// 允许拆分的首包上限；超过则原样转发。实测 UU 私有协议首包约 110 字节，
+    /// 超长首包不可能是需要拆分的握手，而按 10B/段拆 256B 已要阻塞约 375ms。
+    /// </summary>
+    private const int MaxFragmentedPayloadBytes = 256;
+
+    /// <summary>
+    /// 单个首包允许的分段阻塞上限（毫秒）。分段只能同步睡眠：出站循环是唯一的拦截线程，
+    /// 睡眠期间整机报文停止转发，所以总等待必须卡在数百毫秒内，超出就原样转发。
+    /// </summary>
+    private const int MaxFragmentDelayMs = 400;
 
     /// <summary>连接表清理间隔：只用于判断「是否首包」，陈旧项可以安全丢弃。</summary>
     private static readonly TimeSpan SeenConnectionRetention = TimeSpan.FromMinutes(2);
@@ -383,6 +390,14 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
     /// <summary>UDP 探测包：只翻末字节，长度不变。</summary>
     private void HandleOutboundUdp(byte[] packet, int total, int ipHeaderLength, IntPtr address)
     {
+        // 分片报文的 UDP 头只存在于首个分片，按整包偏移会翻到错误字节，还原时也对不上：
+        // 原样转发，且不计入伪装统计。
+        if (IsIpv4Fragment(packet))
+        {
+            Send(_outHandle, packet, (uint)total, address);
+            return;
+        }
+
         int udpOffset = ipHeaderLength;
         int payloadOffset = udpOffset + 8;
         int payloadLength = total - payloadOffset;
@@ -399,6 +414,13 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         Send(_outHandle, disguised, (uint)disguised.Length, address);
         Interlocked.Increment(ref _udpOut);
     }
+
+    /// <summary>
+    /// 判定 IPv4 分片：MF 置位或分片偏移非零。掩码必须排除 DF 位，否则未分片的常规报文会被误判。
+    /// </summary>
+    internal static bool IsIpv4Fragment(ReadOnlySpan<byte> packet)
+        => packet.Length >= 8
+            && (BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(6, 2)) & 0x3FFF) != 0;
 
     /// <summary>清掉超过保留时长的连接键：它们只用于首包判断，丢掉不影响协议伪装。</summary>
     private static void PruneSeenConnections(Dictionary<string, DateTimeOffset> seen, DateTimeOffset cutoff)
@@ -457,9 +479,13 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
             return;
         }
 
-        // 首包拆分要按协议节奏 sleep，单个超长首包会把整条出站队列阻塞数秒；
-        // 实测 UU 私有协议首包约 110 字节，超长首包不可能是需要拆分的握手，原样转发。
-        if (payloadLength > MaxFragmentedPayloadBytes)
+        int chunkSize = Math.Max(1, _options.TcpChunkSize);
+        int delayMs = Math.Max(0, _options.TcpChunkDelayMs);
+        int segments = (payloadLength + chunkSize - 1) / chunkSize;
+
+        // 分段之间要按协议节奏 sleep，而这条出站循环必须持续转发报文：单个首包最多阻塞 MaxFragmentDelayMs。
+        // 超长首包、或分段配得过细导致总等待过长时，原样转发，宁可放弃伪装也不丢转发。
+        if (payloadLength > MaxFragmentedPayloadBytes || (segments - 1L) * delayMs > MaxFragmentDelayMs)
         {
             seenConnections[key] = now;
             Send(_outHandle, packet, (uint)total, address);
@@ -470,7 +496,6 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
         uint sequence = BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(tcpOffset + 4));
         int payloadOffset = total - payloadLength;
-        int chunkSize = Math.Max(1, _options.TcpChunkSize);
 
         try
         {
@@ -488,9 +513,9 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
                 Send(_outHandle, fragment, (uint)fragment.Length, address);
 
-                if (_options.TcpChunkDelayMs > 0 && offset + chunkLength < payloadLength)
+                if (delayMs > 0 && offset + chunkLength < payloadLength)
                 {
-                    Thread.Sleep(_options.TcpChunkDelayMs);
+                    Thread.Sleep(delayMs);
                 }
             }
 
@@ -527,6 +552,13 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
                 // 非 IPv4：原样放行，不做末字节还原（避免按 IPv4 偏移写坏 IPv6 包）
                 if (total > 0 && (buffer[0] >> 4) != 4)
+                {
+                    Send(_inHandle, buffer, (uint)total, address);
+                    continue;
+                }
+
+                // 分片回包没有完整 UDP 头，偏移不可信：原样放行，不计入统计
+                if (IsIpv4Fragment(buffer))
                 {
                     Send(_inHandle, buffer, (uint)total, address);
                     continue;

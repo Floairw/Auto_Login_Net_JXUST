@@ -1,8 +1,8 @@
 using AutoLoginNet.Configuration;
+using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Tests.Infrastructure;
 using AutoLoginNet.Windows;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Text;
 
 namespace AutoLoginNet.Tests;
@@ -198,6 +198,47 @@ public sealed class HostsFileManagedBlockTests
     [TestMethod]
     public void DetectNewline_PrefersCrlfOnWindowsFiles()
         => Assert.AreEqual("\r\n", HostsFile.DetectNewline("a\r\nb"));
+
+    /// <summary>原文末尾没有换行时，写入不能凭空补一个；删除后必须逐字节回到原文。</summary>
+    [TestMethod]
+    public void ApplyAndRemoveManagedBlock_PreserveFileWithoutTrailingNewline()
+    {
+        const string original = "127.0.0.1 localhost";
+        string newline = HostsFile.DetectNewline(original);
+
+        string applied = HostsFile.ApplyBlock(original, HostsBlocks.Campus, Defaults());
+
+        Assert.IsTrue(
+            applied.StartsWith(original + newline, StringComparison.Ordinal),
+            "块必须另起一行，不能粘在最后一行后面");
+        Assert.IsFalse(applied.EndsWith(newline, StringComparison.Ordinal), "原文没有结尾换行，写入后也不应有");
+        Assert.AreEqual(original, HostsFile.RemoveBlock(applied, HostsBlocks.Campus), "删除后应逐字节回到原文");
+    }
+
+    /// <summary>块之外的空白与空行必须原样保留，不能被重排或裁掉。</summary>
+    [TestMethod]
+    public void ApplyAndRemoveManagedBlock_KeepSurroundingWhitespaceExactly()
+    {
+        const string original = "127.0.0.1 localhost\r\n\r\n192.168.1.10 nas.local\r\n\r\n\r\n";
+
+        string applied = HostsFile.ApplyBlock(original, HostsBlocks.Campus, Defaults());
+
+        Assert.IsTrue(applied.StartsWith(original, StringComparison.Ordinal), "块应追加在原文之后，原文不能被裁剪或重排");
+        Assert.AreEqual(original, HostsFile.RemoveBlock(applied, HostsBlocks.Campus), "删除托管块后必须与原内容逐字节一致");
+    }
+
+    /// <summary>LF 风格的 hosts 不能被整份改写成 CRLF：块内用文件自身换行，块外一个字节都不动。</summary>
+    [TestMethod]
+    public void ApplyManagedBlock_LfFileKeepsLfNewlines()
+    {
+        const string original = "127.0.0.1 localhost\n\n192.168.1.10 nas.local\n";
+
+        string applied = HostsFile.ApplyBlock(original, HostsBlocks.Campus, Defaults());
+
+        Assert.IsFalse(applied.Contains("\r\n", StringComparison.Ordinal), "LF 文件里不应出现 CRLF");
+        Assert.IsTrue(applied.StartsWith(original, StringComparison.Ordinal));
+        Assert.AreEqual(original, HostsFile.RemoveBlock(applied, HostsBlocks.Campus));
+    }
 
     [TestMethod]
     public void ParseUserEntries_SkipsManagedBlock()
@@ -536,7 +577,7 @@ public sealed class WindowsHostsFileServiceTests
     [TestMethod]
     public async Task Restore_OnLfHosts_KeepsLfLineEndings()
     {
-        // RemoveBlock 默认按 CRLF 重排全文，会把 LF 风格的 hosts 整份改写成 CRLF
+        // 删除托管块不能重排全文：否则 LF 风格的 hosts 会被整份改写成 CRLF
         using var dir = new TempDirectory();
         string hostsPath = dir.File("hosts");
         await File.WriteAllTextAsync(hostsPath, "# 用户条目\n127.0.0.1 localhost\n");
@@ -551,6 +592,27 @@ public sealed class WindowsHostsFileServiceTests
         string content = await File.ReadAllTextAsync(hostsPath);
         Assert.IsFalse(content.Contains("\r\n", StringComparison.Ordinal), "LF 风格的 hosts 不应被改写成 CRLF");
         Assert.IsTrue(content.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "用户条目必须保留");
+    }
+
+    /// <summary>
+    /// 托管块缺少结束标记且存在备份时只记 Warning：自动恢复会改写用户文件，风险高于收益。
+    /// </summary>
+    [TestMethod]
+    public async Task GetStatusInfo_TruncatedHostsWithBackup_LogsWarningWithoutRewriting()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        string truncated = HostsBlocks.CampusBeginMarker + "\r\n10.16.17.37 jw.jxust.edu.cn\r\n";
+        await File.WriteAllTextAsync(hostsPath, truncated);
+        await File.WriteAllTextAsync(dir.File("hosts.backup.20260101-000000.txt"), "127.0.0.1 localhost\r\n");
+
+        var log = new RecordingLogService();
+        var service = new WindowsHostsFileService(new AppOptions(), log, hostsPath, dir.Path);
+
+        await service.GetStatusInfoAsync();
+
+        Assert.IsTrue(log.Contains("疑似被外部截断", LogLevel.Warning), "半截 hosts 且存在备份时必须记 Warning 供诊断");
+        Assert.AreEqual(truncated, await File.ReadAllTextAsync(hostsPath), "只记日志，不得自动改写用户文件");
     }
 
 

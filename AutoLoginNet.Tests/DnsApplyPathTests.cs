@@ -1,9 +1,7 @@
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
 using AutoLoginNet.Windows;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Net;
-using System.Text.RegularExpressions;
 
 namespace AutoLoginNet.Tests;
 
@@ -417,6 +415,26 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsTrue(log.Contains("自动获取", LogLevel.Warning), "原状态是没有配置，恢复动作即改回自动获取");
         Assert.IsNull(fake.StaticPrimary, "恢复后不应留下静态配置");
     }
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenThreeStaticDnsConfigured_RestoresAllOnFailure()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115", "114.114.116.116");
+        // 只让「写入新首选」失败，回滚写回原列表必须成功
+        fake.StaticSetFails = address => address == "223.5.5.5";
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
+
+        Assert.IsFalse(ok);
+        Assert.IsTrue(
+            fake.Commands.Any(command => command.Contains("address=114.114.116.116", StringComparison.Ordinal)
+                && command.Contains("index=3", StringComparison.Ordinal)),
+            "写入前会清空全部静态 DNS，第 3 条必须按 index=3 逐条写回，否则永久丢失");
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
+    }
 }
 
 /// <summary>
@@ -425,6 +443,7 @@ public sealed class WindowsDnsServiceRollbackTests
 /// </summary>
 internal sealed class FakeDnsCommandRunner
 {
+    private readonly List<string> _staticExtras = new();
     private string? _staticBackup;
     private string? _dhcpPrimary;
     private string? _dhcpBackup;
@@ -467,10 +486,12 @@ internal sealed class FakeDnsCommandRunner
 
     public bool HasStaticDns => StaticPrimary is not null;
 
-    public FakeDnsCommandRunner WithStatic(string primary, string? backup = null)
+    public FakeDnsCommandRunner WithStatic(string primary, string? backup = null, params string[] extra)
     {
         StaticPrimary = primary;
         _staticBackup = backup;
+        _staticExtras.Clear();
+        _staticExtras.AddRange(extra);
         return this;
     }
 
@@ -522,6 +543,7 @@ internal sealed class FakeDnsCommandRunner
 
             StaticPrimary = address;
             _staticBackup = null;
+            _staticExtras.Clear();
             return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
         }
 
@@ -536,7 +558,16 @@ internal sealed class FakeDnsCommandRunner
                 return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
             }
 
-            _staticBackup = address;
+            // index=2 是备选地址，其余是第 3 条及以后（Windows 允许两条以上静态 DNS）
+            if (args[6] == "index=2")
+            {
+                _staticBackup = address;
+            }
+            else
+            {
+                _staticExtras.Add(address);
+            }
+
             return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
         }
 
@@ -550,6 +581,7 @@ internal sealed class FakeDnsCommandRunner
 
             StaticPrimary = null;
             _staticBackup = null;
+            _staticExtras.Clear();
             return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
         }
 
@@ -578,6 +610,11 @@ internal sealed class FakeDnsCommandRunner
             if (!string.IsNullOrEmpty(_staticBackup))
             {
                 builder.AppendLine($"                              {_staticBackup}");
+            }
+
+            foreach (string extra in _staticExtras)
+            {
+                builder.AppendLine($"                              {extra}");
             }
         }
         else

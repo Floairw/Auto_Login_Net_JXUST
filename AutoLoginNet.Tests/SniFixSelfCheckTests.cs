@@ -1,7 +1,6 @@
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.SniFix;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 

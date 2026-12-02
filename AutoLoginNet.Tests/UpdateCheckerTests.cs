@@ -1,7 +1,6 @@
 using System.Net;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Updates;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 

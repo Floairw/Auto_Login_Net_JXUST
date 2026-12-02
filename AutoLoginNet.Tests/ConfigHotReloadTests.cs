@@ -1,6 +1,5 @@
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Diagnostics;
 
 namespace AutoLoginNet.Tests;
@@ -257,6 +256,55 @@ public sealed class ConfigHotReloadTests
 
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.6.6.6\n");
         Assert.IsTrue(recovered.Wait(WaitTimeout), "读取失败后应继续监听后续变化");
+    }
+
+    [TestMethod]
+    public void Start_WhenLoadIsSlowerThanDebounce_DoesNotReenter()
+    {
+        // 读取慢于去抖间隔时定时器会再次触发：不拦住就会两次 Load 并发、Reloaded 乱序
+        using var dir = new TempDirectory();
+        var log = new RecordingLogService();
+        int concurrent = 0;
+        int maxConcurrent = 0;
+
+        using var hotReload = new ConfigHotReloadService(
+            dir.Path,
+            new[] { "auth.yaml" },
+            () =>
+            {
+                int now = Interlocked.Increment(ref concurrent);
+                int observed;
+                while (now > (observed = Volatile.Read(ref maxConcurrent)))
+                {
+                    Interlocked.CompareExchange(ref maxConcurrent, now, observed);
+                }
+
+                Thread.Sleep(300);
+                Interlocked.Decrement(ref concurrent);
+
+                var options = new AppOptions();
+                options.Auth.Host = "10.7.7.7";
+                return options;
+            },
+            log,
+            TimeSpan.FromMilliseconds(100));
+
+        using var signal = new ManualResetEventSlim(false);
+        hotReload.Reloaded += (_, _) => signal.Set();
+
+        hotReload.Start();
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.1.1.1\n");
+        Thread.Sleep(60);
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.2.2.2\n");
+        Thread.Sleep(60);
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.3.3.3\n");
+
+        // 读取进行中再改一次：定时器会在读取期间触发，旧实现会在这里并发重入
+        Thread.Sleep(130);
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.4.4.4\n");
+
+        Assert.IsTrue(signal.Wait(WaitTimeout), "写入后应收到 Reloaded 事件");
+        Assert.AreEqual(1, Volatile.Read(ref maxConcurrent), "同一时刻只允许一次读取");
     }
 
     private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)

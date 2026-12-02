@@ -15,6 +15,10 @@ public sealed class ConnectivityViewModel : ObservableObject
     private NetworkSnapshot? _snapshot;
     private bool _isBusy;
 
+    /// <summary>并发检测的复用点：后到的调用直接等这一次，避免两次探测先后完成把快照写乱。</summary>
+    private readonly object _refreshLock = new();
+    private Task<NetworkSnapshot>? _refreshTask;
+
     public ConnectivityViewModel(INetworkDetector networkDetector)
     {
         _detector = networkDetector ?? throw new ArgumentNullException(nameof(networkDetector));
@@ -76,19 +80,53 @@ public sealed class ConnectivityViewModel : ObservableObject
         _ => "正在检测网络…",
     };
 
-    /// <summary>执行一次检测，并广播忙碌状态。</summary>
-    public async Task<NetworkSnapshot> RefreshAsync(CancellationToken cancellationToken = default)
+    /// <summary>执行一次检测，并广播忙碌状态；已有检测在跑时直接复用那一次。</summary>
+    public Task<NetworkSnapshot> RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        TaskCompletionSource<NetworkSnapshot> pending;
+        Task<NetworkSnapshot> task;
+
+        lock (_refreshLock)
+        {
+            if (_refreshTask is { } running)
+            {
+                return running;
+            }
+
+            // 用 RunContinuationsAsynchronously 避免等待者（可能含 UI 线程）在探测线程上同步续跑
+            pending = new TaskCompletionSource<NetworkSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _refreshTask = task = pending.Task;
+        }
+
+        _ = RefreshCoreAsync(pending, cancellationToken);
+        return task;
+    }
+
+    private async Task RefreshCoreAsync(TaskCompletionSource<NetworkSnapshot> pending, CancellationToken cancellationToken)
     {
         IsBusy = true;
         try
         {
             NetworkSnapshot snapshot = await _detector.DetectAsync(cancellationToken);
             Snapshot = snapshot;
-            return snapshot;
+
+            Finish();
+            pending.TrySetResult(snapshot);
         }
-        finally
+        catch (Exception ex)
         {
-            IsBusy = false;
+            Finish();
+            pending.TrySetException(ex);
+        }
+    }
+
+    /// <summary>探测收尾：先复位忙碌态并让出坑位，再唤醒等待者，否则下一个调用会拿到已完成的旧任务。</summary>
+    private void Finish()
+    {
+        IsBusy = false;
+        lock (_refreshLock)
+        {
+            _refreshTask = null;
         }
     }
 

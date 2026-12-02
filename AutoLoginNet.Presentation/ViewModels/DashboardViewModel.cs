@@ -255,6 +255,9 @@ public sealed class DashboardViewModel : ObservableObject
             if (SetProperty(ref _userName, value))
             {
                 OnPropertyChanged(nameof(CanLogin));
+
+                // 登录按钮只绑了 Command、没绑 IsEnabled：CanExecute 变化必须通知命令，否则填好账号按钮仍是灰的
+                LoginCommand?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -267,6 +270,7 @@ public sealed class DashboardViewModel : ObservableObject
             if (SetProperty(ref _password, value))
             {
                 OnPropertyChanged(nameof(CanLogin));
+                LoginCommand?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -423,7 +427,7 @@ public sealed class DashboardViewModel : ObservableObject
 
     public bool IsBusy => _stage is LoginStage.Detecting or LoginStage.Authenticating or LoginStage.LoggingOut;
 
-    /// <summary>是否可以发起登录（直接绑定到登录按钮的 IsEnabled）。</summary>
+    /// <summary>是否可以发起登录；按钮可用性由命令的 CanExecute 驱动。</summary>
     public bool CanLogin => !IsBusy
         && !string.IsNullOrWhiteSpace(_userName)
         && !string.IsNullOrEmpty(_password);
@@ -664,9 +668,15 @@ public sealed class DashboardViewModel : ObservableObject
                 UserName,
                 Password,
                 Operator,
-                SkipNetworkCheck);
+                SkipNetworkCheck,
+                persistCredential: RememberCredential);
 
             return attempt.Result;
+        }
+        catch (OperationCanceledException)
+        {
+            // 取消不是网络故障：交给上层收尾，不能落到下面的 NetworkFailure 再触发重试
+            throw;
         }
         catch (Exception ex)
         {

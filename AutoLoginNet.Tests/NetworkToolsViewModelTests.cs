@@ -1,8 +1,9 @@
 using AutoLoginNet.Configuration;
+using AutoLoginNet.Network;
 using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Presentation.ViewModels;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+using AutoLoginNet.Services;
 
 namespace AutoLoginNet.Tests;
 
@@ -80,6 +81,53 @@ public sealed class NetworkToolsViewModelTests
 
         Assert.AreEqual(0, hosts.ApplyCount, "hosts 功能关闭时不应写入托管块");
         Assert.AreEqual(0, hosts.RestoreCount);
+    }
+
+    [TestMethod]
+    public async Task PingAsync_WhileRunning_IgnoresSecondRequest()
+    {
+        // 连点会让多次 ping 并发，最后完成的那个覆盖结果：执行期间必须拒绝新的请求
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir, hostsEnabled: true);
+        var ping = new BlockingPingService();
+        services.PingService = ping;
+
+        var viewModel = new NetworkToolsViewModel(services, services, services)
+        {
+            PingTarget = "baidu.com",
+        };
+
+        Task first = viewModel.PingAsync();
+        Assert.IsTrue(viewModel.IsPinging, "Ping 执行期间应处于忙碌态");
+        Assert.IsFalse(viewModel.CanPing, "执行期间不允许再次点 Ping");
+
+        await viewModel.PingAsync();
+        Assert.AreEqual(1, ping.CallCount, "第二次点击不应再发一次 ping");
+
+        ping.Complete(new ProbeResult("baidu.com", true, TimeSpan.FromMilliseconds(5), string.Empty, "ICMP"));
+        await first;
+
+        Assert.IsFalse(viewModel.IsPinging);
+        Assert.IsTrue(viewModel.CanPing);
+    }
+
+    /// <summary>Ping 挂起直到测试放行：用于验证执行期间的互斥。</summary>
+    private sealed class BlockingPingService : IPingService
+    {
+        private readonly TaskCompletionSource<ProbeResult> _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int CallCount { get; private set; }
+
+        public async Task<ProbeResult> PingAsync(
+            string host,
+            int timeoutMs = 2000,
+            CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            return await _gate.Task;
+        }
+
+        public void Complete(ProbeResult result) => _gate.TrySetResult(result);
     }
 
     /// <summary>准备网络工具页会用到的全部依赖；只有真正用到的成员才会被访问。</summary>

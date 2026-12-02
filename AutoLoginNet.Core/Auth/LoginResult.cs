@@ -46,8 +46,12 @@ public sealed record LoginResult
     /// <summary>是否视为登录成功（成功或已在线）。</summary>
     public bool IsSuccess => Status is LoginStatus.Success or LoginStatus.AlreadyOnline;
 
-    /// <summary>是否为可重试的瞬时故障。</summary>
-    public bool IsTransient => Status is LoginStatus.NetworkError;
+    /// <summary>
+    /// 是否为可重试的瞬时故障。
+    /// Rejected 也计入：开机瞬间网关常返回 HTML 拦截页或空响应，只试一次会直接放弃；
+    /// 界面上的结果分类不受影响，仍显示「登录失败」。
+    /// </summary>
+    public bool IsTransient => Status is LoginStatus.NetworkError or LoginStatus.Rejected;
 
     /// <summary>界面标题。</summary>
     public string Title => Status switch

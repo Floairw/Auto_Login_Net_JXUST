@@ -1,6 +1,5 @@
 using AutoLoginNet.Network;
 using AutoLoginNet.Windows;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
 
@@ -177,6 +176,46 @@ public sealed class NetshOutputParserTests
 
         Assert.IsNull(NetshOutputParser.ParseDnsConfiguration(output), "两个小节都没有地址时必须是「无配置」");
     }
+
+    [TestMethod]
+    public void ParseDnsServerAddresses_StaticServers_ReturnAll()
+    {
+        // 写入前会清空全部静态配置：只记前两条会让第 3 条在回滚时永久丢失
+        const string output = """
+        Configuration for interface "Ethernet"
+            Statically Configured DNS Servers:    114.114.114.114
+                                                  223.5.5.5
+                                                  119.29.29.29
+            Register with which suffix:           Primary only
+        """;
+
+        IReadOnlyList<string> addresses = NetshOutputParser.ParseDnsServerAddresses(output);
+
+        CollectionAssert.AreEqual(
+            new[] { "114.114.114.114", "223.5.5.5", "119.29.29.29" },
+            addresses.ToArray());
+    }
+
+    [TestMethod]
+    public void ParseDnsServerAddresses_DhcpServers_ReturnAll()
+    {
+        const string output = """
+        Configuration for interface "Ethernet"
+            Statically Configured DNS Servers:    None
+            DNS servers configured through DHCP:  10.16.1.3
+                                                  10.16.1.2
+                                                  10.16.1.4
+            Register with which suffix:           Primary only
+        """;
+
+        CollectionAssert.AreEqual(
+            new[] { "10.16.1.3", "10.16.1.2", "10.16.1.4" },
+            NetshOutputParser.ParseDnsServerAddresses(output).ToArray());
+    }
+
+    [TestMethod]
+    public void ParseDnsServerAddresses_NoServers_ReturnsEmpty()
+        => Assert.AreEqual(0, NetshOutputParser.ParseDnsServerAddresses(string.Empty).Count);
 
     [TestMethod]
     public void ParseAll_EmptyOrGarbageInput_ReturnsEmpty()

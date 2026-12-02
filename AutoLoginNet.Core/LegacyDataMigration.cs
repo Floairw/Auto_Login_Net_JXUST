@@ -1,5 +1,3 @@
-using AutoLoginNet.Diagnostics;
-
 namespace AutoLoginNet;
 
 /// <summary>一次旧数据迁移的结果。</summary>

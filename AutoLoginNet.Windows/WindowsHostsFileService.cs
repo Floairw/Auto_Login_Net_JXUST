@@ -38,6 +38,9 @@ public sealed class WindowsHostsFileService : IHostsFileService
     private readonly ILogService _log;
     private readonly string _backupDirectory;
 
+    /// <summary>「hosts 疑似被外部截断」是否已告警：状态是轮询的，同一问题只提示一次。</summary>
+    private int _truncationWarned;
+
     /// <param name="backupDirectory">
     /// 备份目录，默认 <see cref="AppPaths.BackupDirectory"/>（安装目录下的 Backup）；
     /// 测试与便携部署可指向别处，避免污染真实数据。
@@ -217,6 +220,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
             var (content, _, _) = await ReadContentAsync(cancellationToken).ConfigureAwait(false);
             List<HostsEntry> entries = HostsFile.ParseEntries(content);
+            WarnIfFileTruncated(content, block);
 
             if (!HostsFile.ContainsBlock(content, block))
             {
@@ -236,6 +240,40 @@ public sealed class WindowsHostsFileService : IHostsFileService
             _log.Error($"读取 hosts 文件失败：{ex.Message}", "HOSTS");
             return (HostsState.Unknown, Array.Empty<HostsEntry>());
         }
+    }
+
+    /// <summary>
+    /// 检测 hosts 是否疑似被外部截断（文件被清空，或托管块有起始标记却缺结束标记）且备份目录里有备份。
+    /// <para>
+    /// 只记 Warning 供诊断与日志：自动恢复的收益抵不上误改用户文件的风险，恢复动作留给用户确认。
+    /// </para>
+    /// </summary>
+    private void WarnIfFileTruncated(string content, HostsBlock block)
+    {
+        if (Volatile.Read(ref _truncationWarned) != 0)
+        {
+            return;
+        }
+
+        bool empty = content.Trim().Length == 0;
+        bool unclosed = !empty
+            && HostsFile.ContainsBlock(content, block)
+            && !HostsFile.TryRemoveBlock(content, block, out _);
+
+        if ((!empty && !unclosed) || ListBackups().Count == 0)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _truncationWarned, 1) != 0)
+        {
+            return;
+        }
+
+        _log.Warn(
+            $"检测到 hosts 疑似被外部截断（{(empty ? "文件为空" : "托管块缺少结束标记")}），备份目录中有可用备份；"
+                + "为避免误改用户文件，程序未自动恢复，请用「从备份还原」或手动处理",
+            "HOSTS");
     }
 
     public Task<HostsStatusInfo> GetStatusInfoAsync(CancellationToken cancellationToken = default)
@@ -312,8 +350,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
         return await WriteAsync(
             // 用 lambda 包一层：RemoveBlock 带可选参数，方法组无法直接转成 Func<string,string>。
-            // 换行符沿用文件自身的风格，否则 LF 的 hosts 会被整份改写成 CRLF。
-            original => HostsFile.RemoveBlock(original, block, HostsFile.DetectNewline(original)),
+            original => HostsFile.RemoveBlock(original, block),
             action: "移除",
             successMessage: $"已移除程序写入的{DescribeBlock(block)}规则，其余内容保持不变",
             block,

@@ -104,7 +104,7 @@ public sealed class SilentLoginRunner
                     credential.Password,
                     credential.Operator,
                     skipNetworkCheck: true,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 result = loginAttempt.Result;
             }

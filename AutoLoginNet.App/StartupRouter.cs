@@ -8,7 +8,7 @@ namespace AutoLoginNet.App;
 /// <para>
 /// 自启登录先于界面创建完成：静默认证期间不创建窗口、不做任何交互，
 /// 结束后进程常驻，按界面设置决定「只留托盘」还是「正常显示主窗口」
-/// （见 <see cref="App.RunAutoStartWithInterface"/>）。
+/// （见 <see cref="App.RunAutoStartWithInterfaceAsync"/>）。
 /// </para>
 /// <para>
 /// 注意：非打包（unpackaged）WinUI 应用中 <c>LaunchActivatedEventArgs.Arguments</c> 恒为空字符串，
@@ -43,25 +43,26 @@ public static class StartupRouter
     /// <summary>
     /// 执行静默自启登录，返回进程退出码。
     /// <para>
-    /// 刻意做成同步阻塞：认证必须在界面显示之前完成，
-    /// 这样窗口一出现就能看到最终结果，而不是先亮一个「正在登录」再跳变。
+    /// 用 async 而不是同步阻塞：认证带重试，阻塞 UI 线程会让窗口迟迟不出现，
+    /// 正确性还会依赖下游每一层都记得 ConfigureAwait(false)。
+    /// 登录仍在界面创建之前完成，窗口一出现就是最终结果。
     /// </para>
     /// <para>
     /// 这里不调用 <see cref="Environment.Exit(int)"/>：登录结果交回调用方，
-    /// 由 <see cref="App.RunAutoStartWithInterface"/> 决定后续的界面形态并让进程常驻。
+    /// 由 <see cref="App.RunAutoStartWithInterfaceAsync"/> 决定后续的界面形态并让进程常驻。
     /// </para>
     /// </summary>
     /// <returns>进程退出码。</returns>
-    public static int RunSilentLogin()
+    public static async Task<int> RunSilentLoginAsync()
     {
-        // 兜底：即使后续逻辑抛错也不会卡住登录流程
+        // 兜底：即使登录流程卡死，也不会让进程永远停在「没有窗口」的状态
         using var watchdog = new Timer(
             _ => Environment.Exit(4),
             null,
             TimeSpan.FromMinutes(3),
             Timeout.InfiniteTimeSpan);
 
-        return RunSilentLoginCoreAsync().GetAwaiter().GetResult();
+        return await RunSilentLoginCoreAsync().ConfigureAwait(true);
     }
 
     private static async Task<int> RunSilentLoginCoreAsync()

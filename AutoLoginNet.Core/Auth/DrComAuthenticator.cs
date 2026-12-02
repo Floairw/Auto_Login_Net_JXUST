@@ -1,7 +1,6 @@
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Diagnostics;
 using System.Diagnostics;
-using System.Text;
 
 namespace AutoLoginNet.Auth;
 
@@ -62,11 +61,11 @@ public sealed class DrComAuthenticator : IAuthenticator
             // 用 POST + 空 body：凭据全部在查询串中，这是门户唯一读取的位置
             using var content = new FormUrlEncodedContent(Array.Empty<KeyValuePair<string, string>>());
             using var response = await _http.PostAsync(uri, content, cancellationToken).ConfigureAwait(false);
-            (string body, bool truncated) = await ReadResponseBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, cancellationToken).ConfigureAwait(false);
             if (truncated)
             {
                 // 被劫持或异常的门户可能返回超大响应，截断后仍需留下明确线索
-                _log.Warn($"认证响应超过 {MaxResponseBytes / 1024} KB，已截断", "登录");
+                _log.Warn($"认证响应超过 {ResponseBodyReader.MaxBytes / 1024} KB，已截断", "登录");
             }
 
             stopwatch.Stop();
@@ -88,7 +87,8 @@ public sealed class DrComAuthenticator : IAuthenticator
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             stopwatch.Stop();
-            return LoginResult.NetworkFailure("操作已取消", stopwatch.Elapsed);
+            _log.Info("认证请求已取消", "登录");
+            throw;
         }
         catch (TaskCanceledException)
         {
@@ -114,70 +114,5 @@ public sealed class DrComAuthenticator : IAuthenticator
         }
     }
 
-    /// <summary>认证响应读取上限（64 KB）：异常或被劫持的门户可能返回超大响应，必须截断以保护内存。</summary>
-    internal const int MaxResponseBytes = 64 * 1024;
 
-    /// <summary>
-    /// 读取认证响应正文。
-    /// <para>
-    /// 编码优先取响应头 <c>Content-Type</c> 的 charset；charset 缺失、未知或本进程不支持时回退 UTF-8，
-    /// 不能因为响应头异常让登录流程失败。最多读取 <see cref="MaxResponseBytes"/> 字节。
-    /// </para>
-    /// </summary>
-    /// <param name="response">HTTP 响应。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>正文内容，以及是否因超过上限被截断。</returns>
-    internal static async Task<(string Body, bool Truncated)> ReadResponseBodyAsync(
-        HttpResponseMessage response,
-        CancellationToken cancellationToken)
-    {
-        HttpContent? httpContent = response.Content;
-        if (httpContent is null)
-        {
-            return (string.Empty, false);
-        }
-
-        Encoding encoding = ResolveEncoding(httpContent.Headers.ContentType?.CharSet);
-
-        // 多读 1 字节只为判断是否超限，无需把剩余响应全部读入内存
-        byte[] buffer = new byte[MaxResponseBytes + 1];
-        int total = 0;
-
-        using Stream stream = await httpContent.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        while (total < buffer.Length)
-        {
-            int read = await stream.ReadAsync(buffer.AsMemory(total), cancellationToken).ConfigureAwait(false);
-            if (read <= 0)
-            {
-                break;
-            }
-
-            total += read;
-        }
-
-        bool truncated = total > MaxResponseBytes;
-        int length = truncated ? MaxResponseBytes : total;
-        return (encoding.GetString(buffer, 0, length), truncated);
-    }
-
-    /// <summary>
-    /// 解析响应 charset。未知或本进程未注册的编码（如未安装 CodePages 提供程序时的 gbk）回退 UTF-8，
-    /// 避免异常响应头把登录流程带崩。
-    /// </summary>
-    private static Encoding ResolveEncoding(string? charset)
-    {
-        if (string.IsNullOrWhiteSpace(charset))
-        {
-            return Encoding.UTF8;
-        }
-
-        try
-        {
-            return Encoding.GetEncoding(charset.Trim());
-        }
-        catch (ArgumentException)
-        {
-            return Encoding.UTF8;
-        }
-    }
 }

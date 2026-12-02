@@ -1,6 +1,3 @@
-using AutoLoginNet;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
-
 namespace AutoLoginNet.Tests;
 
 [TestClass]

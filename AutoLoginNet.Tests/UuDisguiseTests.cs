@@ -1,6 +1,6 @@
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.SniFix;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Buffers.Binary;
 
 namespace AutoLoginNet.Tests;
 
@@ -116,6 +116,29 @@ public sealed class UuDisguiseTests
         Assert.AreEqual(0L, disguiser.UdpProbesOut);
         Assert.AreEqual(0L, disguiser.UdpRepliesIn);
         Assert.IsNull(disguiser.LastError);
+    }
+
+    /// <summary>
+    /// 分片识别必须只命中真正的分片：漏判 MF 或分片偏移会按错误位置翻转字节，
+    /// 把 DF 当成「分片」又会跳过所有正常报文。
+    /// </summary>
+    [TestMethod]
+    public void IsIpv4Fragment_OnlyMatchesActuallyFragmentedPackets()
+    {
+        static bool Detect(ushort flagsAndOffset)
+        {
+            byte[] header = new byte[20];
+            header[0] = 0x45;
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(6), flagsAndOffset);
+            return UuProtocolDisguiser.IsIpv4Fragment(header);
+        }
+
+        Assert.IsFalse(Detect(0x0000), "普通报文不是分片");
+        Assert.IsFalse(Detect(0x4000), "DF 置位、无偏移时不是分片");
+        Assert.IsTrue(Detect(0x2000), "MF 置位说明后面还有分片");
+        Assert.IsTrue(Detect(0x0001), "分片偏移非零说明是后续分片");
+        Assert.IsTrue(Detect(0x2001), "MF + 偏移同样是分片");
+        Assert.IsFalse(UuProtocolDisguiser.IsIpv4Fragment(new byte[4]), "报文短于 IP 头时按非分片处理，不能越界读取");
     }
 
     /// <summary>最小日志实现，测试里不需要落盘。</summary>

@@ -83,7 +83,7 @@ public sealed class JsonCredentialStore : ICredentialStore
         return new LoginCredential(record.UserName, password, record.Operator, record.SavedAt);
     }
 
-    public void Save(string userName, string password, OperatorKind @operator)
+    public bool Save(string userName, string password, OperatorKind @operator)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userName);
         ArgumentNullException.ThrowIfNull(password);
@@ -101,7 +101,7 @@ public sealed class JsonCredentialStore : ICredentialStore
                 && string.Equals(last.Password, password, StringComparison.Ordinal)
                 && last.Operator == @operator)
             {
-                return;
+                return true;
             }
 
             try
@@ -120,10 +120,12 @@ public sealed class JsonCredentialStore : ICredentialStore
                 _lastSaved = (trimmedUserName, password, @operator);
 
                 _log.Info($"凭据已保存（账号 {LogRedactor.RedactAccount(record.UserName)}，运营商 {@operator.ToDisplayName()}）", "凭据");
+                return true;
             }
             catch (Exception ex)
             {
                 _log.Error($"保存凭据失败：{ex.Message}", "凭据");
+                return false;
             }
         }
     }

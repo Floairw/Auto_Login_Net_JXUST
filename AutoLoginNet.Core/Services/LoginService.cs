@@ -27,6 +27,7 @@ public interface ILoginService
         string password,
         OperatorKind @operator,
         bool skipNetworkCheck = false,
+        bool persistCredential = true,
         CancellationToken cancellationToken = default);
 }
 
@@ -55,6 +56,7 @@ public sealed class LoginService : ILoginService
         string password,
         OperatorKind @operator,
         bool skipNetworkCheck = false,
+        bool persistCredential = true,
         CancellationToken cancellationToken = default)
     {
         var startedAt = DateTimeOffset.Now;
@@ -74,11 +76,12 @@ public sealed class LoginService : ILoginService
         // 但若此处不保存，已在线状态下的登录永远不会落盘，重启后读不到凭据。
         // 例外：磁盘上已有同账号同运营商的凭据时不覆盖——已在线不校验密码，
         // 此时用户在界面上输错了密码也会被判为「已在线」，覆盖会把原本可用的凭据改坏。
-        if (result.Status is LoginStatus.Success)
+        // 界面明确选择「不记住密码」时传 persistCredential=false，密码不会先落盘再删。
+        if (persistCredential && result.Status is LoginStatus.Success)
         {
-            _credentialStore.Save(userName, password, @operator);
+            SaveCredential(userName, password, @operator);
         }
-        else if (result.Status is LoginStatus.AlreadyOnline)
+        else if (persistCredential && result.Status is LoginStatus.AlreadyOnline)
         {
             LoginCredential? existing = _credentialStore.Load();
             bool sameAccount = existing is not null
@@ -86,10 +89,19 @@ public sealed class LoginService : ILoginService
                 && existing.Operator == @operator;
             if (!sameAccount)
             {
-                _credentialStore.Save(userName, password, @operator);
+                SaveCredential(userName, password, @operator);
             }
         }
 
         return new LoginAttempt(result, snapshot, startedAt);
+    }
+
+    /// <summary>保存凭据；写盘失败只记日志，不改变本次登录结果。</summary>
+    private void SaveCredential(string userName, string password, OperatorKind @operator)
+    {
+        if (!_credentialStore.Save(userName, password, @operator))
+        {
+            _log.Error("登录成功，但凭据未能写入磁盘；下次启动将无法自动登录", "凭据");
+        }
     }
 }

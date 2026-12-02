@@ -49,7 +49,11 @@ public sealed class DrComLogoutService : ILogoutService
             _log.Info($"向 {uri.Host}:{uri.Port} 提交注销请求", "注销");
 
             using var response = await _http.GetAsync(uri, cancellationToken).ConfigureAwait(false);
-            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, cancellationToken).ConfigureAwait(false);
+            if (truncated)
+            {
+                _log.Warn($"注销响应超过 {ResponseBodyReader.MaxBytes / 1024} KB，已截断", "注销");
+            }
 
             stopwatch.Stop();
 
@@ -67,7 +71,8 @@ public sealed class DrComLogoutService : ILogoutService
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             stopwatch.Stop();
-            return LogoutResult.NetworkFailure("操作已取消", stopwatch.Elapsed);
+            _log.Info("注销请求已取消", "注销");
+            throw;
         }
         catch (TaskCanceledException)
         {
