@@ -27,8 +27,20 @@ public sealed partial class NetworkPage : Page
     /// <summary>抑制标记：程序性回写下拉选中项时不要触发「切换网卡」。</summary>
     private bool _suppressAdapterSelection;
 
+    /// <summary>OnLoaded 是否已执行过：页面被缓存，切走再切回会再次触发 Loaded。</summary>
+    private bool _initialized;
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        // 初始化只做一次，否则每次回到本页都会重新枚举网卡、重读 hosts 与 SNI 状态；
+        // 需要重新读取时由页面上的各个「刷新」按钮主动触发
+        if (_initialized)
+        {
+            return;
+        }
+
+        _initialized = true;
+
         try
         {
             await ViewModel.InitializeAsync();
@@ -162,7 +174,7 @@ public sealed partial class NetworkPage : Page
             return;
         }
 
-        App.MainWindow?.SetBusy(true);
+        App.Services?.Busy.SetBusy(true);
         _suppressHostsToggle = true;
         try
         {
@@ -178,7 +190,7 @@ public sealed partial class NetworkPage : Page
             // 用真实状态回写开关，避免界面与实际情况不一致
             toggle.IsOn = ViewModel.HostsIsOn;
             _suppressHostsToggle = false;
-            App.MainWindow?.SetBusy(false);
+            App.Services?.Busy.SetBusy(false);
         }
     }
 
@@ -260,7 +272,7 @@ public sealed partial class NetworkPage : Page
             return;
         }
 
-        App.MainWindow?.SetBusy(true);
+        App.Services?.Busy.SetBusy(true);
         _suppressSniFixToggle = true;
         try
         {
@@ -282,7 +294,7 @@ public sealed partial class NetworkPage : Page
         {
             WriteSniFixToggles();
             _suppressSniFixToggle = false;
-            App.MainWindow?.SetBusy(false);
+            App.Services?.Busy.SetBusy(false);
         }
     }
 

@@ -134,7 +134,7 @@ public sealed partial class DashboardPage : Page
             return;
         }
 
-        App.MainWindow?.SetBusy(true);
+        App.Services?.Busy.SetBusy(true);
         _suppressAutoStartToggle = true;
         try
         {
@@ -151,7 +151,7 @@ public sealed partial class DashboardPage : Page
             // 用真实状态回写开关，避免界面与实际情况不一致
             toggle.IsOn = ViewModel.AutoStartEnabled;
             _suppressAutoStartToggle = false;
-            App.MainWindow?.SetBusy(false);
+            App.Services?.Busy.SetBusy(false);
         }
     }
 

@@ -3,7 +3,6 @@ using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
-using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.Services;
 
 namespace AutoLoginNet.Presentation.Services;
@@ -23,8 +22,6 @@ public interface ICoreServices
     HttpClient HttpClient { get; }
 
     SessionStatusTracker Session { get; }
-
-    ConnectivityViewModel Connectivity { get; }
 
     SniFixService SniFix { get; }
 

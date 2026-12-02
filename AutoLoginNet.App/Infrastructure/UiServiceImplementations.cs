@@ -130,15 +130,50 @@ public sealed class ThemeApplier : IThemeApplier
     public void Apply(ThemeMode mode) => _themeProvider()?.Apply(mode);
 }
 
-/// <summary>把主窗口的忙碌条包装成可注入接口；窗口尚未创建时是空操作。</summary>
+/// <summary>
+/// 把主窗口的忙碌条包装成可注入接口；窗口尚未创建时是空操作。
+/// <para>
+/// 内部用引用计数，而不是把每次调用直接转发给窗口：视图模型与页面都会打开忙碌条，
+/// 二者存在嵌套（页面先打开，视图模型内部再打开一次）。若每次都直通窗口，
+/// 内层先结束就会关掉外层仍在使用的忙碌条，外层剩下的操作期间界面看起来毫无反应。
+/// 因此计数从 0 变 1 才真正显示，减到 0 才真正隐藏。
+/// </para>
+/// </summary>
 public sealed class BusyIndicator : IBusyIndicator
 {
     private readonly Action<bool> _setter;
+
+    /// <summary>尚未结束的忙碌请求数；递减到 0 表示全部结束。</summary>
+    private int _count;
 
     public BusyIndicator(Action<bool> setter)
     {
         _setter = setter ?? throw new ArgumentNullException(nameof(setter));
     }
 
-    public void SetBusy(bool busy) => _setter(busy);
+    public void SetBusy(bool busy)
+    {
+        if (busy)
+        {
+            // 只有从 0 变 1 才真正显示，嵌套调用不重复刷新界面
+            if (Interlocked.Increment(ref _count) == 1)
+            {
+                _setter(true);
+            }
+
+            return;
+        }
+
+        int remaining = Interlocked.Decrement(ref _count);
+        if (remaining > 0)
+        {
+            // 外层还有未结束的请求，保持忙碌条可见
+            return;
+        }
+
+        // 多出来的 false（比对应 true 多调一次）会把计数减成负数，
+        // 直接归零防止欠账，否则后续 SetBusy(true) 永远到不了 1，忙碌条再也显示不出来
+        Interlocked.Exchange(ref _count, 0);
+        _setter(false);
+    }
 }

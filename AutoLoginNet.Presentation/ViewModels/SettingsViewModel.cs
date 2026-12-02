@@ -107,6 +107,28 @@ public sealed class SettingsViewModel : ObservableObject
             DownloadInstallAsync,
             () => CanDownloadUpdate,
             ex => _core.Log.Error($"下载安装包时出错：{ex}", "更新"));
+
+        ExportDiagnosticsCommand = new AsyncRelayCommand(
+            ExportDiagnosticsAsync,
+            null,
+            ex =>
+            {
+                _core.Log.Error($"导出诊断包失败：{ex}", "诊断");
+                ShowStatus("诊断包导出失败", ex.Message, isError: true);
+            });
+
+        ReloadConfigCommand = new RelayCommand(
+            () =>
+            {
+                try
+                {
+                    ReloadConfig();
+                }
+                catch (Exception ex)
+                {
+                    _core.Log.Error($"重新加载配置失败：{ex}", "配置");
+                }
+            });
     }
 
     /// <summary>保存配置。</summary>
@@ -120,6 +142,12 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>下载安装包并在确认后启动安装。</summary>
     public ICommand DownloadInstallCommand { get; }
+
+    /// <summary>导出诊断包。</summary>
+    public ICommand ExportDiagnosticsCommand { get; }
+
+    /// <summary>重新加载配置文件。</summary>
+    public ICommand ReloadConfigCommand { get; }
 
     public ICommand OpenDataFolderCommand { get; }
 
@@ -522,14 +550,25 @@ public sealed class SettingsViewModel : ObservableObject
     public async Task ExportDiagnosticsAsync()
     {
         string outputDirectory = Path.Combine(AutoLoginNet.AppPaths.RootDirectory, "Diagnostics");
-        Directory.CreateDirectory(outputDirectory);
+        try
+        {
+            Directory.CreateDirectory(outputDirectory);
 
-        DiagnosticsBundleResult result = await _core.Diagnostics.CreateAsync(outputDirectory);
+            DiagnosticsBundleResult result = await _core.Diagnostics.CreateAsync(outputDirectory);
 
-        ShowStatus(
-            result.Succeeded ? "诊断包已导出" : "诊断包导出失败",
-            result.Succeeded ? $"{result.Message}。导出目录：{outputDirectory}" : result.Message,
-            isError: !result.Succeeded);
+            ShowStatus(
+                result.Succeeded ? "诊断包已导出" : "诊断包导出失败",
+                result.Succeeded ? $"{result.Message}。导出目录：{outputDirectory}" : result.Message,
+                isError: !result.Succeeded);
+        }
+        catch (Exception ex)
+        {
+            _core.Log.Error($"导出诊断包失败：{ex}", "诊断");
+            ShowStatus(
+                "诊断包导出失败",
+                $"{ex.Message}。导出目录：{outputDirectory}",
+                isError: true);
+        }
     }
 
     /// <summary>

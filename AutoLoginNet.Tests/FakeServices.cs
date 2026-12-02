@@ -59,7 +59,6 @@ internal sealed class FakeAuthServices : IAuthServices
 internal sealed class FakeCoreServices : ICoreServices
 {
     private ISettingsService? _settings;
-    private ConnectivityViewModel? _connectivity;
     private SniFixService? _sniFix;
     private IAutoStartService? _autoStart;
     private IHostsFileService? _hostsFile;
@@ -82,13 +81,6 @@ internal sealed class FakeCoreServices : ICoreServices
     public HttpClient HttpClient { get; } = new();
 
     public SessionStatusTracker Session { get; set; } = new();
-
-    /// <summary>全局连通性：与首页共用同一实例，测试里需要显式准备。</summary>
-    public ConnectivityViewModel Connectivity
-    {
-        get => _connectivity ?? throw NotPrepared.For(nameof(Connectivity));
-        set => _connectivity = value;
-    }
 
     public SniFixService SniFix
     {
@@ -291,6 +283,15 @@ internal sealed class FakeServices : IAppServices
 
     public FakeUiServices Ui { get; } = new();
 
+    private ConnectivityViewModel? _connectivity;
+
+    /// <summary>全局连通性：不再属于 <see cref="ICoreServices"/>，由测试按需准备后传给视图模型。</summary>
+    public ConnectivityViewModel Connectivity
+    {
+        get => _connectivity ?? throw NotPrepared.For(nameof(Connectivity));
+        set => _connectivity = value;
+    }
+
     // ---------------- ICoreServices ----------------
 
     public ISettingsService Settings
@@ -317,12 +318,6 @@ internal sealed class FakeServices : IAppServices
     {
         get => Core.Session;
         set => Core.Session = value;
-    }
-
-    public ConnectivityViewModel Connectivity
-    {
-        get => Core.Connectivity;
-        set => Core.Connectivity = value;
     }
 
     public SniFixService SniFix
