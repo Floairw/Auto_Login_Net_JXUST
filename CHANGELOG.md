@@ -37,6 +37,14 @@ v2.0 是一次彻底重构。
 - **设置页缓存实例**：补上 `NavigationCacheMode`，避免每次进入设置页都新建视图模型并累积配置变更订阅。
 - **日志页滚动重挂**：模板重建后重新查找内部 ScrollViewer，自动滚动不会悄悄失效。
 
+### 架构：展示层独立工程（进行中）
+
+- 新增 `AutoLoginNet.Presentation`（net10.0，只引用 Core），承载与 WinUI 无关的展示层，测试工程可直接引用。
+- 已迁入：`ObservableObject`/`RelayCommand`/`AsyncRelayCommand`、界面偏好 `UiSettings`、`INotificationService` 契约、`SniFixService`、`IAppServices`、`IUiDispatcher`、`ConnectivityViewModel`、`DashboardViewModel`。
+- 界面线程调度改为 `IUiDispatcher` 抽象（WinUI 侧由 `DispatcherQueueUiAdapter` 实现），视图模型不再引用 `DispatcherQueue`。
+- 新增 4 个 `ConnectivityViewModel` 测试，验证视图模型可脱离 WinUI 宿主实例化。
+- 剩余：`LogsViewModel`/`SettingsViewModel`/`NetworkToolsViewModel` 仍依赖 `XamlRoot`、`ShellHelper`、`ThemeService` 与忙碌条，需要先抽出 `IDialogService`、`IShellLauncher`、`IThemeApplier`、`IBusyIndicator` 才能迁入。
+
 ### hosts 写入
 
 - **失败路径保证可回滚**：原地截断写在异常或取消时用写入前的内容复原；备份失败改为中止写入（没有备份就不做不可回滚的修改）；从备份还原后校验失败也回滚到还原前的内容。
