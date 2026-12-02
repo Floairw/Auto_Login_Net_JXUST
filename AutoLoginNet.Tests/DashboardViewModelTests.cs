@@ -2,7 +2,6 @@ using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Credentials;
-using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
 using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.Services;
@@ -144,7 +143,8 @@ public sealed class DashboardViewModelTests
         Assert.AreEqual(1, login.CallCount);
     }
 
-    private static FakeAppServices CreateServices(TempDirectory dir)
+    /// <summary>只准备首页视图模型会用到的依赖，其余成员访问即抛「测试未准备」。</summary>
+    private static FakeServices CreateServices(TempDirectory dir)
     {
         var log = new RecordingLogService();
         var options = new AppOptions();
@@ -156,7 +156,7 @@ public sealed class DashboardViewModelTests
 
         var detector = new FakeNetworkDetector();
 
-        return new FakeAppServices
+        return new FakeServices
         {
             Options = options,
             Log = log,
@@ -171,6 +171,6 @@ public sealed class DashboardViewModelTests
         };
     }
 
-    private static DashboardViewModel CreateViewModel(FakeAppServices services)
+    private static DashboardViewModel CreateViewModel(FakeServices services)
         => new(services, services, services, services.Connectivity);
 }

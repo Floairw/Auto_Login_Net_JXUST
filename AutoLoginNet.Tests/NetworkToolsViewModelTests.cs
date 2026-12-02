@@ -1,0 +1,113 @@
+using AutoLoginNet.Configuration;
+using AutoLoginNet.Presentation.Preferences;
+using AutoLoginNet.Presentation.Services;
+using AutoLoginNet.Presentation.ViewModels;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AutoLoginNet.Tests;
+
+/// <summary>
+/// 网络工具页的守卫分支：没有前置条件时只给提示，绝不去改系统设置。
+/// 这些分支是「点错按钮会不会动到系统网络配置」的最后一道防线，必须单独钉住。
+/// </summary>
+[TestClass]
+public sealed class NetworkToolsViewModelTests
+{
+    [TestMethod]
+    public async Task ApplyRecommendedAsync_WithoutMeasure_AsksToMeasureFirst()
+    {
+        // 没测过延迟就没有推荐值，此时点「应用推荐」必须只提示
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir, hostsEnabled: true);
+        var dns = new FakeDnsService();
+        services.DnsService = dns;
+
+        var viewModel = new NetworkToolsViewModel(services, services, services);
+
+        await viewModel.ApplyRecommendedAsync();
+
+        Assert.AreEqual("请先完成 DNS 延迟测试。", viewModel.DnsStatus);
+        Assert.AreEqual(0, dns.ApplyCount, "没有推荐值时不应改动网卡的 DNS");
+    }
+
+    [TestMethod]
+    public async Task SetSystemPreferredAsync_WithoutAdapter_ReportsUnavailable()
+    {
+        // 视图模型构造后尚未解析到上网网卡（_adapter 为 null），等同于本机没有可用网卡
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir, hostsEnabled: true);
+        var priority = new FakeAdapterPriorityService();
+        services.AdapterPriority = priority;
+
+        var viewModel = new NetworkToolsViewModel(services, services, services);
+
+        await viewModel.SetSystemPreferredAsync();
+
+        StringAssert.Contains(viewModel.AdapterPriorityStatus, "无法设为系统首选");
+        Assert.AreEqual(0, priority.ApplyCount, "没有网卡时不应去改系统跃点");
+    }
+
+    [TestMethod]
+    public async Task RestoreAdapterPriorityAsync_WithoutSnapshot_ReportsNoRecord()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir, hostsEnabled: true);
+        var priority = new FakeAdapterPriorityService { HasSnapshot = false };
+        services.AdapterPriority = priority;
+
+        var viewModel = new NetworkToolsViewModel(services, services, services);
+        Assert.IsFalse(viewModel.CanRestoreAdapterPriority, "没有快照时「恢复」不应可用");
+
+        await viewModel.RestoreAdapterPriorityAsync();
+
+        StringAssert.Contains(viewModel.AdapterPriorityStatus, "没有可恢复的跃点记录");
+        Assert.AreEqual(0, priority.RestoreCount);
+    }
+
+    [TestMethod]
+    public async Task SetHostsEnabledAsync_WhenFeatureDisabled_DoesNotWriteHosts()
+    {
+        // 配置里关掉 hosts 功能后，界面开关即使被触发也不能再碰 hosts 文件
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir, hostsEnabled: false);
+        var hosts = new FakeHostsFileService();
+        services.HostsFile = hosts;
+
+        var viewModel = new NetworkToolsViewModel(services, services, services);
+        Assert.IsFalse(viewModel.HostsFeatureEnabled, "配置应关闭 hosts 功能");
+
+        await viewModel.SetHostsEnabledAsync(true);
+
+        Assert.AreEqual(0, hosts.ApplyCount, "hosts 功能关闭时不应写入托管块");
+        Assert.AreEqual(0, hosts.RestoreCount);
+    }
+
+    /// <summary>准备网络工具页会用到的全部依赖；只有真正用到的成员才会被访问。</summary>
+    private static FakeServices CreateServices(TempDirectory dir, bool hostsEnabled)
+    {
+        var log = new RecordingLogService();
+        var options = new AppOptions();
+        options.Normalize();
+        options.Hosts.Enabled = hostsEnabled;
+
+        var uiSettings = new UiSettingsStore(dir.File("ui-settings.json"), log);
+        uiSettings.Load();
+
+        return new FakeServices
+        {
+            Options = options,
+            Log = log,
+            UiSettings = uiSettings,
+
+            // SNI 修复是具体类：只构造，不启动任何代理
+            SniFix = new SniFixService(options, log),
+
+            DnsService = new FakeDnsService(),
+            HostsFile = new FakeHostsFileService(),
+            AdapterResolver = new FakeNetworkAdapterResolver(),
+            AdapterPriority = new FakeAdapterPriorityService(),
+            PingService = new FakePingService(),
+            DnsLatencyProbe = new FakeDnsLatencyProbe(),
+        };
+    }
+}
