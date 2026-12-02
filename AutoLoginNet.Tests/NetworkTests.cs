@@ -280,6 +280,45 @@ public sealed class WindowsNetworkAdapterResolverTests
         Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), "缺少 ip 字段的 JSON 不是有效选路结果");
     }
 
+    [TestMethod]
+    public async Task ResolveByRoutingAsync_IllegalDestination_DoesNotRunPowerShell()
+    {
+        // 目标地址会拼进 PowerShell 命令串，非法字符必须在执行前拦掉
+        string? executedCommand = null;
+        var log = new RecordingLogService();
+        var resolver = new WindowsNetworkAdapterResolver(
+            log,
+            (command, _) =>
+            {
+                executedCommand = command;
+                return Task.FromResult<string?>(null);
+            });
+
+        Assert.IsNull(await resolver.ResolveByRoutingAsync("1.1.1.1');calc;('"), "非法目标地址应直接判定解析失败");
+        Assert.IsNull(executedCommand, "非法目标地址不得执行 PowerShell");
+        Assert.IsTrue(log.Contains("目标地址含非法字符", LogLevel.Warning));
+    }
+
+    [TestMethod]
+    [DataRow("1.1.1.1", "1.1.1.1")]
+    [DataRow(" 10.17.8.18 ", "10.17.8.18")]
+    [DataRow("auth.jxust.edu.cn", "auth.jxust.edu.cn")]
+    [DataRow("2001:4860:4860::8888", "2001:4860:4860::8888")]
+    public void TryNormalizeDestination_AcceptsIpLiteralAndHostName(string input, string expected)
+    {
+        Assert.IsTrue(WindowsNetworkAdapterResolver.TryNormalizeDestination(input, out string normalized));
+        Assert.AreEqual(expected, normalized);
+    }
+
+    [TestMethod]
+    [DataRow("1.1.1.1');calc;('")]
+    [DataRow("a b")]
+    [DataRow("-bad.example.com")]
+    [DataRow("")]
+    [DataRow("   ")]
+    public void TryNormalizeDestination_RejectsIllegalInput(string input)
+        => Assert.IsFalse(WindowsNetworkAdapterResolver.TryNormalizeDestination(input, out _));
+
     /// <summary>用预置 JSON 构造解析器：不触发真实 Find-NetRoute，也不进入默认网关回退。</summary>
     private static WindowsNetworkAdapterResolver NewResolver(string? json)
         => new(new RecordingLogService(), (_, _) => Task.FromResult(json));

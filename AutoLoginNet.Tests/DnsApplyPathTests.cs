@@ -135,7 +135,7 @@ public sealed class WindowsDnsServiceInjectableTests
     }
 
     [TestMethod]
-    public void ApplyAsync_WhenBothCommandPathsFail_ReturnsFalseAndLogsError()
+    public void ApplyAsync_WhenCurrentDnsCannotBeRead_RefusesToWrite()
     {
         var log = new RecordingLogService();
         var service = new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", log);
@@ -144,9 +144,10 @@ public sealed class WindowsDnsServiceInjectableTests
 
         bool ok = service.ApplyAsync(missing, new DnsPair("223.5.5.5", "223.6.6.6")).GetAwaiter().GetResult();
 
-        Assert.IsFalse(ok, "两条命令路径都失败时应返回 false");
-        Assert.IsTrue(log.Contains("netsh 设置首选 DNS 失败", LogLevel.Warning), "netsh 失败应记 Warn 说明将改用 PowerShell");
-        Assert.IsTrue(log.Contains("设置 DNS 失败", LogLevel.Error), "两条路径均失败时应记 Error，供界面提示用户");
+        // 读不到写入前的配置就无法保证回滚，而「先清空旧静态配置」不可逆，因此必须拒绝写入
+        Assert.IsFalse(ok, "读不到写入前的 DNS 时应拒绝写入");
+        Assert.IsTrue(log.Contains("已取消本次写入", LogLevel.Error), "应记 Error 说明为什么没有写入");
+        Assert.IsFalse(log.Contains("netsh 设置首选 DNS 失败", LogLevel.Warning), "拒绝写入时不应继续执行 set 命令");
     }
 
     [TestMethod]
@@ -339,6 +340,58 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "应恢复原首选");
         Assert.AreEqual("114.114.115.115", fake.StaticBackup, "应恢复原备选");
     }
+
+    [TestMethod]
+    public async Task ApplyAsync_RejectsNonIpAddress()
+    {
+        // 地址会拼进 PowerShell 命令行，非 IP 字面量必须在执行前拦掉
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("1.1.1.1');calc;('", string.Empty));
+
+        Assert.IsFalse(ok, "非 IP 的 DNS 地址必须被拒绝");
+        Assert.AreEqual(0, fake.Commands.Count, "非法地址不得触发任何外部命令");
+        Assert.IsTrue(log.Contains("拒绝写入非 IP 的 DNS 地址", LogLevel.Error));
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenCanceledDuringWrite_RestoresPreviousDns()
+    {
+        // 取消通常落在「已 source=dhcp 清空、尚未写入新地址」之间：必须把原配置写回去
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
+        // 只取消「写入新地址」，恢复写回原值必须成功，否则测不到恢复分支
+        fake.CancelOnStaticSet = address => address == "223.5.5.5";
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6")));
+
+        Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "取消后必须恢复原首选");
+        Assert.AreEqual("114.114.115.115", fake.StaticBackup, "取消后必须恢复原备选");
+    }
+
+    [TestMethod]
+    public async Task ApplyAsync_WhenPreviousConfigMissing_RestoresAutomaticOnFailure()
+    {
+        // 写入前本来就没有 DNS 配置（无静态、DHCP 未下发）：失败后应改回自动获取
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner();
+        fake.StaticSetFails = _ => true;
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
+
+        Assert.IsFalse(ok, "两条路径都失败时应返回 false");
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning), "失败后应恢复写入前的状态");
+        Assert.IsTrue(log.Contains("自动获取", LogLevel.Warning), "原状态是没有配置，恢复动作即改回自动获取");
+        Assert.IsNull(fake.StaticPrimary, "恢复后不应留下静态配置");
+    }
 }
 
 /// <summary>
@@ -370,6 +423,12 @@ internal sealed class FakeDnsCommandRunner
 
     /// <summary>PowerShell 兜底路径的输出；null 表示执行失败（默认即失败）。</summary>
     public string? PowerShellOutput { get; set; }
+
+    /// <summary>true 表示 show dnsservers 返回失败（模拟网卡不存在或命令被拦截）。</summary>
+    public bool ShowFails { get; set; }
+
+    /// <summary>返回 true 表示这次写入静态 DNS 时抛出取消异常（模拟写入过程中被取消）。</summary>
+    public Func<string, bool>? CancelOnStaticSet { get; set; }
 
     public string? StaticPrimary { get; private set; }
 
@@ -404,6 +463,11 @@ internal sealed class FakeDnsCommandRunner
         // interface ipv4 show dnsservers <网卡名>
         if (args.Length == 5 && args[2] == "show" && args[3] == "dnsservers")
         {
+            if (ShowFails)
+            {
+                return Task.FromResult(new ProcessOutcome(1, string.Empty, "系统找不到指定的文件。"));
+            }
+
             return Task.FromResult(new ProcessOutcome(0, RenderShow(), string.Empty));
         }
 
@@ -411,6 +475,10 @@ internal sealed class FakeDnsCommandRunner
         if (args.Length == 9 && args[2] == "set" && args[5] == "source=static")
         {
             string address = args[6]["address=".Length..];
+            if (CancelOnStaticSet?.Invoke(address) == true)
+            {
+                throw new OperationCanceledException("写入过程中被取消");
+            }
             if (StaticSetFails?.Invoke(address) == true)
             {
                 return Task.FromResult(new ProcessOutcome(1, string.Empty, "拒绝访问。"));

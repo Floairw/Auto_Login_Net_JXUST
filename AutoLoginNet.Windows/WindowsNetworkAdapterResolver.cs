@@ -1,8 +1,10 @@
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Windows;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AutoLoginNet.Network;
 
@@ -54,17 +56,59 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
         return ResolveByGateway();
     }
 
+    /// <summary>IPv4/IPv6 字面量与主机名：主机名只允许字母、数字、连字符与点。</summary>
+    private static readonly Regex HostNamePattern = new(
+        @"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    /// <summary>
+    /// 校验并规范化路由解析的目标地址。
+    /// <para>
+    /// 目标地址会拼进 PowerShell 命令串（Find-NetRoute），而它的来源是可手工编辑的配置文件：
+    /// 这里按「IP 字面量或合法主机名」收敛字符集，是命令行注入的唯一防线。
+    /// </para>
+    /// </summary>
+    internal static bool TryNormalizeDestination(string? destination, out string normalized)
+    {
+        normalized = string.Empty;
+        string text = destination?.Trim() ?? string.Empty;
+        if (text.Length == 0 || text.Length > 253)
+        {
+            return false;
+        }
+
+        if (IPAddress.TryParse(text, out IPAddress? address))
+        {
+            normalized = address.ToString();
+            return true;
+        }
+
+        if (!HostNamePattern.IsMatch(text))
+        {
+            return false;
+        }
+
+        normalized = text;
+        return true;
+    }
+
     /// <summary>
     /// 按系统路由表为具体目标地址选网卡。抽成 internal 便于测试直接注入假输出验证解析，
     /// 而不触发 <see cref="ResolveAsync"/> 里的「按默认网关回退」（回退会读真实网卡，测试环境下结果不确定）。
     /// </summary>
     internal async Task<AdapterInfo?> ResolveByRoutingAsync(string destination, CancellationToken cancellationToken = default)
     {
+        if (!TryNormalizeDestination(destination, out string safeDestination))
+        {
+            _log.Warn($"目标地址含非法字符，已跳过路由解析并回退到默认网关：{destination}", "网络");
+            return null;
+        }
+
         // 强制以 UTF-8 输出，避免网卡中文名（如「以太网」「WLAN」）在重定向时变成乱码
         string command =
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
             "$ErrorActionPreference='SilentlyContinue'; " +
-            $"$r = Find-NetRoute -RemoteIPAddress '{destination}' | Select-Object -First 1; " +
+            $"$r = Find-NetRoute -RemoteIPAddress '{safeDestination}' | Select-Object -First 1; " +
             "if ($r) { [pscustomobject]@{ ip = $r.IPAddress; idx = $r.InterfaceIndex; alias = $r.InterfaceAlias } | ConvertTo-Json -Compress }";
 
         string? json = await _runPowerShellAsync(command, cancellationToken).ConfigureAwait(false);
@@ -73,7 +117,7 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
             return null;
         }
 
-        _log.Debug($"Find-NetRoute {destination} 输出：{json}", "网络");
+        _log.Debug($"Find-NetRoute {safeDestination} 输出：{json}", "网络");
 
         try
         {
