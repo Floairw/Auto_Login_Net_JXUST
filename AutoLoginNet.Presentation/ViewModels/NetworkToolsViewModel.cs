@@ -59,7 +59,47 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
         _pingTarget = services.Options.Tools.PingTargets.FirstOrDefault() ?? "baidu.com";
 
+        // 改系统设置的按钮走命令：执行期自锁 + 统一的确认、忙碌条与错误日志
+        ApplyRecommendedCommand = new AsyncRelayCommand(
+            () => RunWithBusyAsync(ApplyRecommendedAsync),
+            () => _recommended is not null,
+            LogCommandError("应用推荐 DNS"));
+
+        SetAutomaticCommand = new AsyncRelayCommand(
+            () => RunWithBusyAsync(SetAutomaticAsync),
+            null,
+            LogCommandError("恢复自动 DNS"));
+
+        SetSystemPreferredCommand = new AsyncRelayCommand(
+            SetSystemPreferredWithConfirmAsync,
+            () => _adapter.HasValue,
+            LogCommandError("设置系统首选网卡"));
+
+        RestoreAdapterPriorityCommand = new AsyncRelayCommand(
+            RestoreAdapterPriorityWithConfirmAsync,
+            () => _priorityLauncher.HasSnapshot,
+            LogCommandError("恢复系统自动跃点"));
+
+        RestoreHostsBackupCommand = new AsyncRelayCommand(
+            RestoreHostsBackupWithConfirmAsync,
+            null,
+            LogCommandError("还原 hosts 备份"));
     }
+
+    /// <summary>应用推荐 DNS。</summary>
+    public AsyncRelayCommand ApplyRecommendedCommand { get; }
+
+    /// <summary>把 DNS 改回自动获取。</summary>
+    public AsyncRelayCommand SetAutomaticCommand { get; }
+
+    /// <summary>把当前网卡设为系统首选（含确认）。</summary>
+    public AsyncRelayCommand SetSystemPreferredCommand { get; }
+
+    /// <summary>恢复系统自动跃点（含确认）。</summary>
+    public AsyncRelayCommand RestoreAdapterPriorityCommand { get; }
+
+    /// <summary>从最近一次 hosts 备份还原（含确认）。</summary>
+    public AsyncRelayCommand RestoreHostsBackupCommand { get; }
 
     public ObservableCollection<DnsCandidateEntry> DnsCandidates { get; } = new();
 
@@ -456,9 +496,83 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
     }
 
-    /// <summary>互斥执行一次网络写入；已有操作在进行时只更新状态文本，不排队。</summary>
-    private async Task RunExclusiveAsync(Func<Task> action, Action<string> setStatus)
+    /// <summary>带全局忙碌条地执行一次操作。</summary>
+    private async Task RunWithBusyAsync(Func<Task> action)
     {
+        _services.Busy.SetBusy(true);
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _services.Busy.SetBusy(false);
+        }
+    }
+
+    private Action<Exception> LogCommandError(string operation)
+        => ex => _services.Log.Error($"{operation}时出错：{ex}", "网络");
+
+    private async Task SetSystemPreferredWithConfirmAsync()
+    {
+        bool confirmed = await _services.Dialog.ConfirmAsync(
+            "设为系统首选网卡",
+            "将修改系统 IPv4 接口跃点：选定的上网网卡改为 10，其余已连接网卡改为 9000，"
+            + "让系统优先从这张网卡上网。\n\n"
+            + "这会改变系统选路（可能影响其它网卡上的网络），但不会禁用任何网卡。\n"
+            + "之后可随时点「恢复系统自动跃点」还原。",
+            "确定");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        await RunWithBusyAsync(SetSystemPreferredAsync);
+    }
+
+    private async Task RestoreAdapterPriorityWithConfirmAsync()
+    {
+        bool confirmed = await _services.Dialog.ConfirmAsync(
+            "恢复系统自动跃点",
+            "将按上次应用前保存的快照，把各网卡的 IPv4 接口跃点恢复成原值，系统重新按默认跃点自动选路。\n\n"
+            + "是否继续？",
+            "确定");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        await RunWithBusyAsync(RestoreAdapterPriorityAsync);
+    }
+
+    private async Task RestoreHostsBackupWithConfirmAsync()
+    {
+        string? backup = DescribeLatestHostsBackup();
+        if (backup is null)
+        {
+            await _services.Dialog.ShowMessageAsync(
+                "没有可用的 hosts 备份",
+                "备份只在写入托管块且内容发生变化时自动生成；如果从未开启过「校内域名解析」，就没有可还原的内容。");
+            return;
+        }
+
+        bool confirmed = await _services.Dialog.ConfirmAsync(
+            "从备份还原 hosts",
+            $"将把 hosts 恢复为备份 {backup} 的内容。\n\n还原前会把当前 hosts 另存为备份，操作可撤销。确定继续吗？",
+            "还原");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        await RunWithBusyAsync(async () => await RestoreLatestHostsBackupAsync());
+    }
+
+    /// <summary>互斥执行一次网络写入；已有操作在进行时只更新状态文本，不排队。</summary>
+    private async Task RunExclusiveAsync(Func<Task> action, Action<string> setStatus)    {
         if (Interlocked.Exchange(ref _networkWriteBusy, 1) == 1)
         {
             setStatus(NetworkWriteBusyText);

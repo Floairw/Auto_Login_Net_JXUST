@@ -65,10 +65,10 @@
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button
                                 Content="设为系统首选网卡"
-                                Click="SetSystemPreferred_Click" />
+                                Command="{x:Bind ViewModel.SetSystemPreferredCommand}" />
                             <Button
                                 Content="恢复系统自动跃点"
-                                Click="RestoreAdapterPriority_Click"
+                                Command="{x:Bind ViewModel.RestoreAdapterPriorityCommand}"
                                 IsEnabled="{x:Bind ViewModel.CanRestoreAdapterPriority, Mode=OneWay}" />
                         </StackPanel>
                         <TextBlock
@@ -211,11 +211,11 @@
                                 IsEnabled="{x:Bind ViewModel.CanMeasure, Mode=OneWay}" />
                         <Button
                             Content="应用推荐 DNS"
-                            Click="ApplyDns_Click"
+                            Command="{x:Bind ViewModel.ApplyRecommendedCommand}"
                                 IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" />
                         <Button
                             Content="改为自动获取"
-                            Click="Automatic_Click"
+                            Command="{x:Bind ViewModel.SetAutomaticCommand}"
                                 IsEnabled="{x:Bind ViewModel.CanResetDns, Mode=OneWay}" />
                     </StackPanel>
 
@@ -309,7 +309,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button Content="刷新状态" Click="RefreshHosts_Click" />
                         <Button Content="修改 hosts 文件" Click="EditHosts_Click" />
-                        <Button Content="从最近备份还原" Click="RestoreHosts_Click" />
+                        <Button Content="从最近备份还原" Command="{x:Bind ViewModel.RestoreHostsBackupCommand}" />
                     </StackPanel>
 
                     <TextBlock

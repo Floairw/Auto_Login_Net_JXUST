@@ -305,6 +305,21 @@ public sealed class AppServices : IAppServices, IDisposable
     /// <summary>全局忙碌指示条。</summary>
     public IBusyIndicator Busy { get; }
 
+    /// <summary>
+    /// 请求正常退出：升级安装前必须真正结束进程。
+    /// <para>
+    /// 不能直接 <c>Close()</c>：开启「关闭到托盘」时那只是把窗口收进托盘，进程仍在，
+    /// 安装向导升级时会撞文件占用。
+    /// </para>
+    /// </summary>
+    public void Shutdown()
+    {
+        if (App.MainWindow is MainWindow window)
+        {
+            _ = window.ExitForUpdateAsync();
+        }
+    }
+
     private readonly IUiDispatcher _dispatcher;
 
     /// <summary>

@@ -91,6 +91,10 @@ internal sealed class FakeAppServices : IAppServices
 
     public IBusyIndicator Busy { get; set; } = new FakeBusyIndicator();
 
+    public bool ShutdownRequested { get; private set; }
+
+    public void Shutdown() => ShutdownRequested = true;
+
     public event EventHandler<IReadOnlyList<string>>? ConfigChangedExternally;
 
     public bool TryClaimStartupAutoLogin()

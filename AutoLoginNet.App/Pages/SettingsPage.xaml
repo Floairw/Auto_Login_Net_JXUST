@@ -135,7 +135,7 @@
                         <Button
                             Content="保存设置"
                             Style="{StaticResource AccentButtonStyle}"
-                            Click="Save_Click" />
+                            Command="{x:Bind ViewModel.SaveCommand}" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -189,11 +189,11 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button
                                 Content="检查更新"
-                                Click="CheckUpdate_Click"
+                                Command="{x:Bind ViewModel.CheckUpdateCommand}"
                                 IsEnabled="{x:Bind ViewModel.CanCheckUpdate, Mode=OneWay}" />
                             <Button
                                 Content="下载安装"
-                                Click="DownloadInstall_Click"
+                                Command="{x:Bind ViewModel.DownloadInstallCommand}"
                                 IsEnabled="{x:Bind ViewModel.CanDownloadUpdate, Mode=OneWay}"
                                 Visibility="{x:Bind ViewModel.HasInstallableUpdate, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                             <HyperlinkButton
@@ -230,7 +230,7 @@
                             <Button Content="打开数据目录" Click="OpenDataFolder_Click" />
                             <Button Content="重新加载配置" Click="ReloadConfig_Click" />
                             <Button Content="导出诊断包" Click="ExportDiagnostics_Click" />
-                            <Button Content="恢复默认配置" Click="Reset_Click" />
+                            <Button Content="恢复默认配置" Command="{x:Bind ViewModel.ResetCommand}" />
                         </StackPanel>
 
                         <TextBlock

@@ -73,7 +73,46 @@ public sealed class SettingsViewModel : ObservableObject
 
         // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
         OpenDataFolderCommand = new RelayCommand(() => _services.Shell.OpenFolder(AppPaths.RootDirectory));
+
+        SaveCommand = new RelayCommand(() =>
+        {
+            try
+            {
+                RunWithBusy(Save);
+            }
+            catch (Exception ex)
+            {
+                _services.Log.Error($"保存设置失败：{ex}", "设置");
+            }
+        });
+
+        ResetCommand = new AsyncRelayCommand(
+            ResetWithConfirmAsync,
+            null,
+            ex => _services.Log.Error($"恢复默认配置失败：{ex}", "设置"));
+
+        CheckUpdateCommand = new AsyncRelayCommand(
+            CheckUpdateAsync,
+            () => CanCheckUpdate,
+            ex => _services.Log.Error($"检查更新时出错：{ex}", "更新"));
+
+        DownloadInstallCommand = new AsyncRelayCommand(
+            DownloadInstallAsync,
+            () => CanDownloadUpdate,
+            ex => _services.Log.Error($"下载安装包时出错：{ex}", "更新"));
     }
+
+    /// <summary>保存配置。</summary>
+    public ICommand SaveCommand { get; }
+
+    /// <summary>恢复默认配置（含确认）。</summary>
+    public ICommand ResetCommand { get; }
+
+    /// <summary>检查更新。</summary>
+    public ICommand CheckUpdateCommand { get; }
+
+    /// <summary>下载安装包并在确认后启动安装。</summary>
+    public ICommand DownloadInstallCommand { get; }
 
     public ICommand OpenDataFolderCommand { get; }
 
@@ -95,8 +134,10 @@ public sealed class SettingsViewModel : ObservableObject
             if (SetProperty(ref _isCheckingUpdate, value))
             {
                 OnPropertyChanged(nameof(CanCheckUpdate));
+                RaiseUpdateCommandsCanExecute();
                 // 检查结束后「下载安装」的可用性也随之变化（检查期间该按钮应保持禁用）
                 OnPropertyChanged(nameof(CanDownloadUpdate));
+                RaiseUpdateCommandsCanExecute();
             }
         }
     }
@@ -123,6 +164,7 @@ public sealed class SettingsViewModel : ObservableObject
             if (SetProperty(ref _hasInstallableUpdate, value))
             {
                 OnPropertyChanged(nameof(CanDownloadUpdate));
+                RaiseUpdateCommandsCanExecute();
             }
         }
     }
@@ -136,6 +178,7 @@ public sealed class SettingsViewModel : ObservableObject
             if (SetProperty(ref _isDownloadingUpdate, value))
             {
                 OnPropertyChanged(nameof(CanDownloadUpdate));
+                RaiseUpdateCommandsCanExecute();
             }
         }
     }
@@ -556,6 +599,74 @@ public sealed class SettingsViewModel : ObservableObject
 
     private static ThemeMode ParseTheme(string? name)
         => Enum.TryParse<ThemeMode>(name, ignoreCase: true, out ThemeMode mode) ? mode : ThemeMode.System;
+
+    /// <summary>更新相关的 CanExecute 变了要主动通知，否则按钮可用性不会跟着状态走。</summary>
+    private void RaiseUpdateCommandsCanExecute()
+    {
+        (CheckUpdateCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+        (DownloadInstallCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+    }
+
+    /// <summary>带全局忙碌条地执行一次同步操作。</summary>
+    private void RunWithBusy(Action action)
+    {
+        _services.Busy.SetBusy(true);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            _services.Busy.SetBusy(false);
+        }
+    }
+
+    private async Task ResetWithConfirmAsync()
+    {
+        bool confirmed = await _services.Dialog.ConfirmAsync(
+            "恢复默认配置",
+            "将把认证服务器、工具地址等配置恢复为默认值（不会删除已保存的凭据）。确定继续吗？",
+            "恢复默认");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        RunWithBusy(ResetToDefaults);
+    }
+
+    private async Task DownloadInstallAsync()
+    {
+        string? installerPath = await DownloadUpdateAsync();
+        if (installerPath is null)
+        {
+            return;
+        }
+
+        bool confirmed = await _services.Dialog.ConfirmAsync(
+            "下载完成",
+            "是否立即启动安装程序？\n\n安装向导启动后本程序会退出（升级安装需要先卸载旧版），请按向导提示完成安装。",
+            "立即安装");
+
+        if (!confirmed)
+        {
+            await _services.Dialog.ShowMessageAsync(
+                "安装包已下载",
+                $"安装包保存在：\n{installerPath}\n\n可随时双击运行安装。");
+            return;
+        }
+
+        if (!_services.Shell.TryRunFile(installerPath))
+        {
+            await _services.Dialog.ShowMessageAsync(
+                "无法启动安装程序",
+                $"安装包已下载到：\n{installerPath}\n\n请手动双击运行。");
+            return;
+        }
+
+        _services.Shutdown();
+    }
 
     private void UpdateConfigCheckText()
     {

@@ -104,6 +104,9 @@ public interface IAppServices
     /// <summary>全局忙碌指示条。</summary>
     IBusyIndicator Busy { get; }
 
+    /// <summary>请求正常退出（升级安装前需要先关闭本程序）。</summary>
+    void Shutdown();
+
     bool TryClaimStartupAutoLogin();
 
     void MarkStartupLoginCompleted(bool succeeded);
