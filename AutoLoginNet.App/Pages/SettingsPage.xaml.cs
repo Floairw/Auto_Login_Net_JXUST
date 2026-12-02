@@ -132,7 +132,12 @@ public sealed partial class SettingsPage : Page
                 return;
             }
 
-            App.MainWindow?.Close();
+            if (App.MainWindow is MainWindow window)
+            {
+                // 必须走显式退出：直接 Close 在「关闭到托盘」开启时只是把窗口收进托盘，
+                // 进程仍在运行，安装向导升级时会撞文件占用
+                await window.ExitForUpdateAsync();
+            }
         }
         catch (Exception ex)
         {

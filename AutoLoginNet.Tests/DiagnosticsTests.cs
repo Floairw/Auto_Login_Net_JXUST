@@ -237,3 +237,31 @@ public sealed class FileLogServiceTests
         Assert.IsTrue(File.Exists($"{path}.1"), "超过大小上限后应生成滚动文件");
     }
 }
+
+[TestClass]
+public sealed class LogEntryFormattingTests
+{
+    [TestMethod]
+    public void ToDisplayString_UsesInvariantCultureRegardlessOfCurrentCulture()
+    {
+        // 读取端按固定格式 + InvariantCulture 解析；写入若跟随系统区域（如佛历的年份），
+        // 写出来的时间戳永远读不回来。
+        var original = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("th-TH");
+
+            var entry = new LogEntry(
+                new DateTimeOffset(2026, 12, 2, 3, 4, 5, TimeSpan.FromHours(8)),
+                LogLevel.Info,
+                "网络",
+                "消息");
+
+            StringAssert.StartsWith(entry.ToDisplayString(), "2026-12-02 03:04:05");
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = original;
+        }
+    }
+}

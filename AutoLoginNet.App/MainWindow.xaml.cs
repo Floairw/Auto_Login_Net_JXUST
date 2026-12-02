@@ -635,6 +635,18 @@ public sealed partial class MainWindow : Window
     /// <summary>托盘菜单「退出程序」：先摘图标，再移除 hosts 托管块，最后关窗口并结束进程。</summary>
     private async void ExitFromTray()
     {
+        await ExitForUpdateAsync();
+    }
+
+    /// <summary>
+    /// 供「下载安装更新」调用的退出：与托盘退出走同一条清理路径。
+    /// <para>
+    /// 不能直接 <c>Close()</c>：开启「关闭主窗口时最小化到托盘」后那次关闭只会把窗口收进托盘，
+    /// 进程继续运行会占着安装目录，安装向导升级时撞文件占用。
+    /// </para>
+    /// </summary>
+    public async Task ExitForUpdateAsync()
+    {
         if (_exiting)
         {
             return;

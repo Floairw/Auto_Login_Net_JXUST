@@ -73,6 +73,10 @@ public static class ProcessRunner
             {
                 TryKill(process);
 
+                // 进程已被终止，但两个读取任务还挂在管道上：不等它们收尾会留下未观察的任务异常，
+                // 进程对象释放后读取还可能抛 ObjectDisposedException。
+                await ObserveReadingTasksAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+
                 if (cancellationToken.IsCancellationRequested)
                 {
                     throw;
@@ -109,6 +113,19 @@ public static class ProcessRunner
             outputEncoding: Encoding.UTF8).ConfigureAwait(false);
 
         return outcome.Succeeded ? outcome.StdOut : null;
+    }
+
+    /// <summary>终止进程后等读取任务收尾；被终止进程的管道读取异常没有诊断价值，直接吞掉。</summary>
+    private static async Task ObserveReadingTasksAsync(Task<string> stdout, Task<string> stderr)
+    {
+        try
+        {
+            await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 读取任务以异常结束属于终止后的预期情况
+        }
     }
 
     private static void TryKill(Process process)

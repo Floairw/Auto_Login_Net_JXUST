@@ -2,6 +2,7 @@ using AutoLoginNet.Auth;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
+using AutoLoginNet.Windows;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace AutoLoginNet.Tests;
@@ -235,4 +236,33 @@ public sealed class NetUtilsTests
     [TestMethod]
     public void Quote_EscapesInnerQuotes()
         => Assert.AreEqual("\"a\\\"b\"", NetUtils.Quote("a\"b"));
+}
+
+[TestClass]
+public sealed class ProcessRunnerTests
+{
+    [TestMethod]
+    public async Task RunAsync_Timeout_KillsProcessAndReturnsFailure()
+    {
+        // 解释器启动本身有开销，上限给足但仍远小于被测进程的休眠时长
+        ProcessOutcome outcome = await ProcessRunner.RunAsync(
+            "powershell.exe",
+            new[] { "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 20" },
+            timeoutMs: 1500);
+
+        Assert.AreEqual(-1, outcome.ExitCode, "超时应返回失败退出码");
+        StringAssert.Contains(outcome.StdErr, "执行超过");
+    }
+
+    [TestMethod]
+    public async Task RunAsync_CapturesOutputAndExitCode()
+    {
+        ProcessOutcome outcome = await ProcessRunner.RunAsync(
+            "cmd.exe",
+            new[] { "/c", "echo hello" },
+            timeoutMs: 10000);
+
+        Assert.AreEqual(0, outcome.ExitCode);
+        StringAssert.Contains(outcome.StdOut, "hello");
+    }
 }

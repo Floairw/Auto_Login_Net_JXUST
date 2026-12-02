@@ -21,6 +21,11 @@ public partial class App : Application
     {
         InitializeComponent();
         UnhandledException += OnUnhandledException;
+
+        // 后台线程与未观察任务的异常不经过 UI 线程的 UnhandledException：
+        // 不挂钩子时它们只表现为「什么都没发生」或进程直接消失，日志里没有任何线索。
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -195,6 +200,29 @@ public partial class App : Application
         try
         {
             Services?.Log.Error($"未处理异常：{e.Exception}", "应用");
+        }
+        catch
+        {
+            // 日志不可用时忽略
+        }
+    }
+
+    /// <summary>后台线程的未处理异常：进程即将终止，只能尽量留下日志。</summary>
+    private void OnDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
+        => LogFatal(e.ExceptionObject as Exception, "后台线程");
+
+    /// <summary>未被观察的任务异常：默认被静默吞掉，这里至少记录一次。</summary>
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        LogFatal(e.Exception, "后台任务");
+        e.SetObserved();
+    }
+
+    private static void LogFatal(Exception? exception, string source)
+    {
+        try
+        {
+            Services?.Log.Error($"未处理异常（{source}）：{exception}", "应用");
         }
         catch
         {
