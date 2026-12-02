@@ -327,6 +327,16 @@ public sealed class SniFragmentProxy : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 是否对这条连接做 TLS 分片：只有命中域名表、且握手数据完整时才改写首包。
+    /// <para>
+    /// 未登记域名（hosts 残留、端口被手动指向本机代理的其他程序）必须原样透传：
+    /// 对它们做分片既没有收益，又会改变不属于本功能管辖的流量。
+    /// </para>
+    /// </summary>
+    internal static bool ShouldFragment(bool isRegisteredTarget, ClientHelloReadResult hello)
+        => isRegisteredTarget && hello.IsHandshakeComplete && hello.ExtraByteCount == 0;
+
     /// <summary>处理一条客户端连接：读 ClientHello、选上游、按需分片、双向转发。</summary>
     private async Task HandleClientAsync(TcpClient client, CancellationToken cancellationToken)
     {
@@ -362,6 +372,10 @@ public sealed class SniFragmentProxy : IAsyncDisposable
 
             SniInfo? sni = hello.Sni;
             IPAddress? upstreamAddress;
+
+            // 只有命中 SNI 修复域名表的连接才分片：未登记域名原样透传，避免对正常流量做无谓改写。
+            bool shouldFragment = false;
+
             if (sni is null)
             {
                 // 客户端没带 SNI 时既无法按域名选上游、也无从分片；原样转发即可
@@ -398,6 +412,7 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                 }
 
                 _lastUpstreamAddress = upstreamAddress;
+                shouldFragment = true;
             }
 
             upstream = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true };
@@ -416,7 +431,7 @@ public sealed class SniFragmentProxy : IAsyncDisposable
             NetworkStream upstreamStream = upstream.GetStream();
 
             // 命中域名表的连接才分片；握手数据不完整或后面还跟着别的数据时原样透传
-            byte[]? fragmented = hello.IsHandshakeComplete && hello.ExtraByteCount == 0
+            byte[]? fragmented = ShouldFragment(shouldFragment, hello)
                 ? TlsRecordFragmenter.TryFragmentHandshake(hello.RecordVersionMajor, hello.RecordVersionMinor, hello.HandshakePayload)
                 : null;
             if (fragmented is not null)

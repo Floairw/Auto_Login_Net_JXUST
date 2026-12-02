@@ -452,7 +452,9 @@ public sealed class SniFixTests
     }
 
     /// <summary>起一个只回发固定字节的本地服务端，返回连上的客户端。</summary>
-    private static async Task<TcpClient> ConnectToScriptedServerAsync(byte[] responseBytes)
+    /// <param name="responseBytes">服务端写回的字节。</param>
+    /// <param name="holdMilliseconds">写完后保持连接的时间；验证读超时需要大于被测超时。</param>
+    private static async Task<TcpClient> ConnectToScriptedServerAsync(byte[] responseBytes, int holdMilliseconds = 500)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -466,7 +468,7 @@ public sealed class SniFixTests
                 NetworkStream stream = server.GetStream();
                 await stream.WriteAsync(responseBytes).ConfigureAwait(false);
                 await stream.FlushAsync().ConfigureAwait(false);
-                await Task.Delay(500).ConfigureAwait(false);
+                await Task.Delay(holdMilliseconds).ConfigureAwait(false);
             }
             catch
             {
@@ -562,5 +564,50 @@ public sealed class SniFixTests
         Assert.AreEqual(ClientHelloReadStatus.Timeout, result.Status);
         Assert.AreEqual(0, result.RecordCount);
         Assert.IsNull(result.Sni);
+    }
+
+    [TestMethod]
+    public async Task Reader_PartialSecondRecord_DoesNotHang()
+    {
+        // 第一条 record 完整、第二条只发半个包头就停住：后续 record 的读取同样必须有时间上限，
+        // 否则客户端只要发一次合法首包再停住，就能永久占住一个连接槽位。
+        byte[] record = BuildClientHello("win.uu.163.com", 9, out _);
+        int payloadLength = PayloadLength(record);
+        byte[] payload = record.AsSpan(TlsRecordFragmenter.RecordHeaderLength, payloadLength).ToArray();
+        int firstPart = payloadLength / 3;
+
+        byte[] first = BuildRecordFromPayload(payload.AsSpan(0, firstPart).ToArray());
+        byte[] wire = new byte[first.Length + 3];
+        first.CopyTo(wire, 0);
+        wire[first.Length] = 0x16;
+        wire[first.Length + 1] = 0x03;
+        wire[first.Length + 2] = 0x03;
+
+        // 服务端保持连接足够久，确保先触发的是读取超时而不是对端关闭
+        using TcpClient client = await ConnectToScriptedServerAsync(wire, holdMilliseconds: 5000);
+
+        Task<ClientHelloReadResult> read = TlsClientHelloReader.ReadAsync(client, CancellationToken.None);
+        Task finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(10)));
+
+        Assert.AreSame(read, finished, "后续 record 只发半个包头时不能无限等待");
+        ClientHelloReadResult result = await read;
+        Assert.AreEqual(ClientHelloReadStatus.Ok, result.Status, "已有完整首条 record 时按现有数据继续");
+        Assert.AreEqual(1, result.RecordCount);
+    }
+
+    [TestMethod]
+    public void ShouldFragment_OnlyForRegisteredTargetWithCompleteHandshake()
+    {
+        ClientHelloReadResult complete = new(
+            ClientHelloReadStatus.Ok, 0x16, Array.Empty<byte>(), Array.Empty<byte>(), null,
+            RecordVersionMajor: 3, RecordVersionMinor: 3, IsHandshakeComplete: true, RecordCount: 1, ExtraByteCount: 0);
+
+        ClientHelloReadResult incomplete = complete with { IsHandshakeComplete = false };
+        ClientHelloReadResult withExtra = complete with { ExtraByteCount = 4 };
+
+        Assert.IsTrue(SniFragmentProxy.ShouldFragment(isRegisteredTarget: true, complete));
+        Assert.IsFalse(SniFragmentProxy.ShouldFragment(isRegisteredTarget: false, complete), "未登记域名必须原样透传");
+        Assert.IsFalse(SniFragmentProxy.ShouldFragment(isRegisteredTarget: true, incomplete));
+        Assert.IsFalse(SniFragmentProxy.ShouldFragment(isRegisteredTarget: true, withExtra));
     }
 }

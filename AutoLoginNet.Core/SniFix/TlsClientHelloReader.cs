@@ -100,16 +100,13 @@ public static class TlsClientHelloReader
                 break;
             }
 
-            // 首条 record 单独计时：对端连上后一个字节都不发时，无限等待会一直占着连接槽位。
-            using CancellationTokenSource? firstRecordTimeout = recordCount == 0
-                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
-                : null;
-            if (firstRecordTimeout is not null)
-            {
-                firstRecordTimeout.CancelAfter(wait);
-            }
+            // 每条 record 单独计时：对端连上后只发半个包头就停住时，无限等待会一直占着连接槽位。
+            // 首条给较宽松的上限（客户端可能要等 DNS/连接建立后才发首包），
+            // 后续 record 只给短暂的等待——它们通常和首包在同一次写入里到达。
+            using CancellationTokenSource recordTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            recordTimeout.CancelAfter(recordCount == 0 ? wait : NextRecordWait);
 
-            CancellationToken readToken = firstRecordTimeout?.Token ?? cancellationToken;
+            CancellationToken readToken = recordTimeout.Token;
 
             try
             {
@@ -169,10 +166,13 @@ public static class TlsClientHelloReader
                     break;
                 }
             }
-            catch (OperationCanceledException) when (firstRecordTimeout is not null && !cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                // 首包等待超时：断开连接，避免空闲连接长期占用代理连接槽位
-                return Build(ClientHelloReadStatus.Timeout, firstByte, raw, payload, versionMajor, versionMinor, 0, 0);
+                // 等待超时：首条没读完按失败断开；后续 record 超时则用手上已有的数据继续
+                // （客户端可能把剩下的 record 稍后才发，原样转发即可）。
+                return recordCount == 0
+                    ? Build(ClientHelloReadStatus.Timeout, firstByte, raw, payload, versionMajor, versionMinor, 0, 0)
+                    : Build(ClientHelloReadStatus.Ok, firstByte, raw, payload, versionMajor, versionMinor, recordCount, declaredHandshakeLength);
             }
         }
 

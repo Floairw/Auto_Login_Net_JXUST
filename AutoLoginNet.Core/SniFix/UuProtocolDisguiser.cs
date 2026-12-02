@@ -87,6 +87,7 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
     private long _tcpFragmented;
     private long _udpOut;
     private long _udpIn;
+    private long _sendFailures;
 
     public UuProtocolDisguiser(ILogService log, UuDisguiseOptions? options = null)
     {
@@ -192,8 +193,8 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
             // 关闭句柄会让阻塞中的 WinDivertRecv 返回失败，线程随之退出。
             // 最后一个句柄关闭时驱动服务会被自动卸载。
-            CloseHandle(ref _outHandle);
-            CloseHandle(ref _inHandle);
+            CloseOutHandle();
+            CloseInHandle();
 
             Thread? outThread = _outThread;
             Thread? inThread = _inThread;
@@ -277,10 +278,15 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         throw new InvalidOperationException(message);
     }
 
-    private void CloseHandle(ref IntPtr handle)
+    private void CloseOutHandle() => CloseHandleCore(ref _outHandle);
+
+    private void CloseInHandle() => CloseHandleCore(ref _inHandle);
+
+    private void CloseHandleCore(ref IntPtr handle)
     {
-        IntPtr current = handle;
-        handle = IntPtr.Zero;
+        // 置零与关闭必须原子：循环线程与 StopAsync 可能同时走到这里，
+        // 重复 WinDivertClose 同一个句柄会破坏驱动内部引用计数。
+        IntPtr current = Interlocked.Exchange(ref handle, IntPtr.Zero);
         if (current == IntPtr.Zero)
         {
             return;
@@ -310,6 +316,11 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
             {
                 if (!WinDivertNative.WinDivertRecv(_outHandle, buffer, (uint)buffer.Length, out uint length, address))
                 {
+                    if (!cancellationToken.IsCancellationRequested)
+                    {
+                        _log.Warn($"出站报文接收失败（Win32 错误 {Marshal.GetLastWin32Error()}），出站循环退出", LogCategory);
+                    }
+
                     break;
                 }
 
@@ -365,6 +376,7 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         finally
         {
             Marshal.FreeHGlobal(address);
+            HandleLoopExit("出站");
         }
     }
 
@@ -503,6 +515,11 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
             {
                 if (!WinDivertNative.WinDivertRecv(_inHandle, buffer, (uint)buffer.Length, out uint length, address))
                 {
+                    if (!cancellationToken.IsCancellationRequested)
+                    {
+                        _log.Warn($"入站报文接收失败（Win32 错误 {Marshal.GetLastWin32Error()}），入站循环退出", LogCategory);
+                    }
+
                     break;
                 }
 
@@ -542,7 +559,41 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         finally
         {
             Marshal.FreeHGlobal(address);
+            HandleLoopExit("入站");
         }
+    }
+
+    /// <summary>
+    /// 拦截循环退出后的收尾：非用户主动停止时说明拦截已经失效，必须复位状态并关闭句柄。
+    /// <para>
+    /// 否则进程还活着、界面仍显示「运行中」，实际已经没有报文被拦截或改写，用户只会看到「网络又不行了」。
+    /// </para>
+    /// </summary>
+    private void HandleLoopExit(string direction)
+    {
+        bool cancelled;
+        try
+        {
+            cancelled = _cts?.IsCancellationRequested ?? true;
+        }
+        catch (ObjectDisposedException)
+        {
+            cancelled = true;
+        }
+
+        if (cancelled || !_running)
+        {
+            return;
+        }
+
+        _running = false;
+        _log.Error(
+            $"UU 协议伪装{direction}循环意外退出，拦截已停止；请关闭后重新开启。若反复出现，请检查安全软件是否拦截了 WinDivert 驱动",
+            LogCategory);
+
+        // 关掉两个句柄让另一个循环也退出，避免只剩半条拦截链继续跑
+        CloseOutHandle();
+        CloseInHandle();
     }
 
     /// <summary>注入报文，并按协议类型标记需要重算的校验和。</summary>
@@ -571,7 +622,17 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
         packetAddress.Write(address);
 
-        // 句柄关闭时注入必然失败，属于正常退出路径；失败不再记录日志
-        WinDivertNative.WinDivertSend(handle, packet, length, out _, address);
+        if (!WinDivertNative.WinDivertSend(handle, packet, length, out _, address))
+        {
+            // 句柄关闭时注入必然失败，属于正常退出路径；其余失败要能看见，
+            // 否则「驱动被拦、报文全部注入失败」看起来会和「没有流量」一模一样。
+            long failures = Interlocked.Increment(ref _sendFailures);
+            if (failures <= 3 || failures % 1000 == 0)
+            {
+                _log.Warn(
+                    $"注入报文失败（累计 {failures} 次，Win32 错误 {Marshal.GetLastWin32Error()}）",
+                    LogCategory);
+            }
+        }
     }
 }
