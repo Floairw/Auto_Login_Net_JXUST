@@ -37,13 +37,14 @@ v2.0 是一次彻底重构。
 - **设置页缓存实例**：补上 `NavigationCacheMode`，避免每次进入设置页都新建视图模型并累积配置变更订阅。
 - **日志页滚动重挂**：模板重建后重新查找内部 ScrollViewer，自动滚动不会悄悄失效。
 
-### 架构：展示层独立工程（进行中）
+### 架构：展示层独立工程
 
-- 新增 `AutoLoginNet.Presentation`（net10.0，只引用 Core），承载与 WinUI 无关的展示层，测试工程可直接引用。
-- 已迁入：`ObservableObject`/`RelayCommand`/`AsyncRelayCommand`、界面偏好 `UiSettings`、`INotificationService` 契约、`SniFixService`、`IAppServices`、`IUiDispatcher`、`ConnectivityViewModel`、`DashboardViewModel`。
-- 界面线程调度改为 `IUiDispatcher` 抽象（WinUI 侧由 `DispatcherQueueUiAdapter` 实现），视图模型不再引用 `DispatcherQueue`。
-- 新增 4 个 `ConnectivityViewModel` 测试，验证视图模型可脱离 WinUI 宿主实例化。
-- 剩余：`LogsViewModel`/`SettingsViewModel`/`NetworkToolsViewModel` 仍依赖 `XamlRoot`、`ShellHelper`、`ThemeService` 与忙碌条，需要先抽出 `IDialogService`、`IShellLauncher`、`IThemeApplier`、`IBusyIndicator` 才能迁入。
+- 新增 `AutoLoginNet.Presentation`（net10.0，只引用 Core），承载与 WinUI 无关的展示层；测试工程直接引用它。
+- 迁入：`ObservableObject`/`RelayCommand`/`AsyncRelayCommand`、界面偏好 `UiSettings`、`INotificationService`、`SniFixService`、`AdapterSwitcher`/`AdapterSwitchService`/`AdapterPriorityLauncher`、`IAppServices`、`ConnectivityViewModel`、`DashboardViewModel`、`LogsViewModel`、`SettingsViewModel`、`NetworkToolsViewModel`。
+- 新增界面服务抽象：`IUiDispatcher`、`IDialogService`、`IShellLauncher`、`IThemeApplier`、`IBusyIndicator`、`ThemeMode`；WinUI 侧实现集中在 `UiServiceImplementations.cs` 与 `DispatcherQueueUiAdapter.cs`。
+- 网络页与设置页的危险操作改为命令：首选网卡、恢复跃点、应用 DNS、自动获取、还原 hosts、保存、恢复默认、检查更新、下载安装。确认框、忙碌条与错误日志从 Page 移到视图模型，执行期由命令自锁 + 网络写互斥双闸保护。
+- 新增 `FakeAppServices` 与 10 个视图模型测试（连接状态 4 个、首页 6 个），验证视图模型可脱离 WinUI 宿主实例化。
+- 顺带修复：登录成功后 `MarkOnline` 未标记外网可达，导致已有检测快照时「注销」按钮仍不可用。
 
 ### hosts 写入
 
@@ -83,7 +84,7 @@ v2.0 是一次彻底重构。
 - 日志时间戳固定用不变文化格式化，与读取端的固定格式解析对齐。
 - 外部进程超时终止后等待输出读取任务收尾，不留未观察的任务异常。
 
-测试用例由 391 增至 499（健壮性修复 38 个、新增功能 70 个）。
+测试用例由 391 增至 511（健壮性修复 38 个、新增功能 70 个、视图模型与展示层 12 个）。
 
 ## 2026-11-30
 
