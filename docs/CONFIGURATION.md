@@ -42,7 +42,7 @@ probes:
 
 ---
 
-## app.yaml —— 日志与启动策略
+## app.yaml —— 日志、启动与更新策略
 
 ```yaml
 logging:
@@ -57,6 +57,10 @@ startup:
   healthCheckIntervalMinutes: 5
   loginRetryCount: 2
   loginRetryDelaySeconds: 3
+
+# 更新通道：stable 只检查正式版，beta 包含预发布；缺省或非法值按 stable 处理
+update:
+  channel: stable
 ```
 
 ---
