@@ -21,7 +21,7 @@ namespace AutoLoginNet.App;
 /// 显式构造比容器更易读，也让依赖关系一眼可见。
 /// </para>
 /// </summary>
-public sealed class AppServices
+public sealed class AppServices : IAppServices
 {
     /// <summary>HTTP 探测用的基线实现；<see cref="HttpClient"/> 重建时必须一起重建。</summary>
     private INetworkProbe _probe;

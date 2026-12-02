@@ -11,7 +11,7 @@ namespace AutoLoginNet.App.ViewModels;
 /// <summary>设置页视图模型：界面偏好、开机自启、认证服务器与工具配置。</summary>
 public sealed class SettingsViewModel : ObservableObject
 {
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
 
     private ThemeMode _theme;
     private string _authHost;
@@ -40,7 +40,7 @@ public sealed class SettingsViewModel : ObservableObject
     private long _downloadSizeBytes;
     private string? _downloadDigest;
 
-    public SettingsViewModel(AppServices services)
+    public SettingsViewModel(IAppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
 

@@ -35,7 +35,7 @@ public enum LoginStage
 /// </summary>
 public sealed class DashboardViewModel : ObservableObject
 {
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
     private readonly ConnectivityViewModel _connectivity;
 
     private string _userName = string.Empty;
@@ -54,16 +54,17 @@ public sealed class DashboardViewModel : ObservableObject
     private bool _startMinimizedToTray;
     private bool _autoLoginTriggered;
 
-    /// <summary>会话时长每 30 秒刷新一次：只在界面上走字，不触发任何网络请求。</summary>
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sessionTimer;
-
+    /// <summary>
+    /// 会话时长的刷新由页面用 DispatcherTimer 驱动：视图模型不持有 UI 计时器，
+    /// 构造时也就能脱离 WinUI 宿主（便于单元测试）。
+    /// </summary>
     private string _sessionStatusText = "未登录";
     private string _sessionAccountText = "—";
     private string _sessionServerText = "—";
     private string _sessionSinceText = "—";
     private string _sessionDurationText = "—";
 
-    public DashboardViewModel(AppServices services, ConnectivityViewModel connectivity)
+    public DashboardViewModel(IAppServices services, ConnectivityViewModel connectivity)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _connectivity = connectivity ?? throw new ArgumentNullException(nameof(connectivity));
@@ -81,12 +82,18 @@ public sealed class DashboardViewModel : ObservableObject
             OnPropertyChanged(nameof(CanLogout));
         };
 
-        LoadSavedCredential();
+        // 命令要先于 LoadSavedCredential：后者可能改变 Stage，而 Stage 的 setter 会刷新命令可用状态
+        DetectCommand = new AsyncRelayCommand(
+            DetectAsync,
+            () => CanDetect,
+            ex => _services.Log.Error($"检测网络时出错：{ex}", "网络"));
 
-        _sessionTimer = _services.Dispatcher.CreateTimer();
-        _sessionTimer.Interval = TimeSpan.FromSeconds(30);
-        _sessionTimer.Tick += (_, _) => RefreshSessionProperties();
-        _sessionTimer.Start();
+        LoginCommand = new AsyncRelayCommand(
+            () => LoginAsync(),
+            () => CanLogin,
+            ex => _services.Log.Error($"登录时出错：{ex}", "登录"));
+
+        LoadSavedCredential();
         RefreshSessionProperties();
     }
 
@@ -127,11 +134,8 @@ public sealed class DashboardViewModel : ObservableObject
         private set => SetProperty(ref _sessionDurationText, value);
     }
 
-    /// <summary>停止会话计时器；页面卸载时调用，避免页面缓存切换后留下空转的定时器。</summary>
-    public void StopSessionTimer() => _sessionTimer.Stop();
-
-    /// <summary>页面重新显示时恢复会话计时器。</summary>
-    public void StartSessionTimer() => _sessionTimer.Start();
+    /// <summary>刷新会话状态显示；由页面的计时器每 30 秒调用一次。</summary>
+    public void RefreshSessionNow() => RefreshSessionProperties();
 
     private void RefreshSessionProperties()
     {
@@ -254,8 +258,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _operator, value))
             {
-                App.Services.UiSettings.Current.Operator = value.ToString();
-                App.Services.UiSettings.Save();
+                _services.UiSettings.Current.Operator = value.ToString();
+                _services.UiSettings.Save();
             }
         }
     }
@@ -267,8 +271,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _rememberCredential, value))
             {
-                App.Services.UiSettings.Current.RememberCredential = value;
-                App.Services.UiSettings.Save();
+                _services.UiSettings.Current.RememberCredential = value;
+                _services.UiSettings.Save();
             }
         }
     }
@@ -284,8 +288,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _skipNetworkCheck, value))
             {
-                App.Services.UiSettings.Current.SkipNetworkCheck = value;
-                App.Services.UiSettings.Save();
+                _services.UiSettings.Current.SkipNetworkCheck = value;
+                _services.UiSettings.Save();
             }
         }
     }
@@ -300,8 +304,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _autoLoginOnStartup, value))
             {
-                App.Services.UiSettings.Current.AutoLoginOnStartup = value;
-                App.Services.UiSettings.Save();
+                _services.UiSettings.Current.AutoLoginOnStartup = value;
+                _services.UiSettings.Save();
             }
         }
     }
@@ -317,8 +321,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _startMinimizedToTray, value))
             {
-                App.Services.UiSettings.Current.StartMinimizedToTray = value;
-                App.Services.UiSettings.Save();
+                _services.UiSettings.Current.StartMinimizedToTray = value;
+                _services.UiSettings.Save();
             }
         }
     }
@@ -342,9 +346,18 @@ public sealed class DashboardViewModel : ObservableObject
                     nameof(CanLogin),
                     nameof(CanDetect),
                     nameof(CanLogout));
+
+                DetectCommand?.RaiseCanExecuteChanged();
+                LoginCommand?.RaiseCanExecuteChanged();
             }
         }
     }
+
+    /// <summary>检测网络环境。</summary>
+    public AsyncRelayCommand DetectCommand { get; }
+
+    /// <summary>立即登录。</summary>
+    public AsyncRelayCommand LoginCommand { get; }
 
     public LoginResult? LastResult
     {
@@ -429,7 +442,7 @@ public sealed class DashboardViewModel : ObservableObject
 
         if (saved is null)
         {
-            _operator = ParseOperator(App.Services.UiSettings.Current.Operator);
+            _operator = ParseOperator(_services.UiSettings.Current.Operator);
             OnPropertyChanged(nameof(Operator));
             return;
         }

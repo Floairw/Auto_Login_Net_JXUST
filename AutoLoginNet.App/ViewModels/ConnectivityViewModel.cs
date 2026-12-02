@@ -8,11 +8,11 @@ namespace AutoLoginNet.App.ViewModels;
 /// </summary>
 public sealed class ConnectivityViewModel : Mvvm.ObservableObject
 {
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
     private NetworkSnapshot? _snapshot;
     private bool _isBusy;
 
-    public ConnectivityViewModel(AppServices services)
+    public ConnectivityViewModel(IAppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
     }

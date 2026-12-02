@@ -59,7 +59,7 @@ public sealed class LogsViewModel : ObservableObject
     private const int MaxVisible = 2000;
     private const int StatusRefreshInterval = 25;
 
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
     private readonly List<LogEntry> _all = new();
     private readonly object _sync = new();
 
@@ -73,7 +73,7 @@ public sealed class LogsViewModel : ObservableObject
     private bool _autoScroll = true;
     private bool _isPinnedToBottom = true;
 
-    public LogsViewModel(AppServices services)
+    public LogsViewModel(IAppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         Dispatcher = services.Dispatcher;

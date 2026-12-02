@@ -15,6 +15,9 @@ public sealed partial class DashboardPage : Page
 
     private bool _initializing = true;
 
+    /// <summary>会话时长每 30 秒刷新一次：计时器留在页面，视图模型不依赖 UI 类型。</summary>
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sessionTimer;
+
     public DashboardPage()
     {
         // 与外壳侧栏共用组合根上的同一份实例：此时 App.MainWindow 尚未完成构造（静态属性还是 null），
@@ -24,6 +27,10 @@ public sealed partial class DashboardPage : Page
         ViewModel = new DashboardViewModel(App.Services, Connectivity);
 
         InitializeComponent();
+
+        _sessionTimer = DispatcherQueue.CreateTimer();
+        _sessionTimer.Interval = TimeSpan.FromSeconds(30);
+        _sessionTimer.Tick += (_, _) => ViewModel.RefreshSessionNow();
 
         // 页面缓存：切走再切回首页时复用同一个 Page 与 ViewModel 实例。
         // 否则每次返回都会重建 ViewModel，_autoLoginTriggered 归零 → 重新自动登录并再次落盘凭据。
@@ -47,7 +54,7 @@ public sealed partial class DashboardPage : Page
         _initializing = false;
 
         Loaded += OnLoaded;
-        Unloaded += (_, _) => ViewModel.StopSessionTimer();
+        Unloaded += (_, _) => _sessionTimer.Stop();
     }
 
     public DashboardViewModel ViewModel { get; }
@@ -63,7 +70,7 @@ public sealed partial class DashboardPage : Page
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         // 会话时长定时器在页面卸载时停过，重新进入可视树时要恢复
-        ViewModel.StartSessionTimer();
+        _sessionTimer.Start();
 
         // Loaded 会在页面重新进入可视树时再次触发；初始化只做一次，
         // 否则「自动登录 / 自动检测」会被重复执行。
@@ -177,33 +184,6 @@ public sealed partial class DashboardPage : Page
         if (!_initializing && OperatorCombo.SelectedItem is OperatorOption option)
         {
             ViewModel.Operator = option.Kind;
-        }
-    }
-
-    private async void Detect_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await ViewModel.DetectAsync();
-            UpdateResultBar();
-        }
-        catch (Exception ex)
-        {
-            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
-            App.Services?.Log.Error($"检测网络时出错：{ex}", "网络");
-        }
-    }
-
-    private async void Login_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await ViewModel.LoginAsync();
-            UpdateResultBar();
-        }
-        catch (Exception ex)
-        {
-            App.Services?.Log.Error($"登录时出错：{ex}", "登录");
         }
     }
 

@@ -15,9 +15,9 @@ namespace AutoLoginNet.App.Infrastructure;
 /// </summary>
 public sealed class AdapterSwitcher
 {
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
 
-    public AdapterSwitcher(AppServices services)
+    public AdapterSwitcher(IAppServices services)
         => _services = services ?? throw new ArgumentNullException(nameof(services));
 
     /// <summary>手动指定的网卡名称；空字符串表示自动（按路由表选择）。</summary>

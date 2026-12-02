@@ -57,8 +57,7 @@
                             </Border>
                             <Button
                                 Content="重新检测"
-                                Click="Detect_Click"
-                                IsEnabled="{x:Bind ViewModel.CanDetect, Mode=OneWay}" />
+                                Command="{x:Bind ViewModel.DetectCommand}" />
                         </StackPanel>
                     </Grid>
 
@@ -303,8 +302,7 @@
                         <Button
                             Content="{x:Bind ViewModel.LoginButtonText, Mode=OneWay}"
                             Style="{StaticResource HeroActionButtonStyle}"
-                            Click="Login_Click"
-                                IsEnabled="{x:Bind ViewModel.CanLogin, Mode=OneWay}" />
+                            Command="{x:Bind ViewModel.LoginCommand}" />
 
                         <Button
                             Content="{x:Bind ViewModel.LogoutButtonText, Mode=OneWay}"

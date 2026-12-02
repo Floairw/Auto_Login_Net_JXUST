@@ -19,9 +19,9 @@ public sealed record AdapterPriorityRunResult(bool Success, string Message);
 /// </summary>
 public sealed class AdapterPriorityLauncher
 {
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
 
-    public AdapterPriorityLauncher(AppServices services)
+    public AdapterPriorityLauncher(IAppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
     }

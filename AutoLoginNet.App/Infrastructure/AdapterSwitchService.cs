@@ -33,11 +33,11 @@ public sealed class AdapterSwitchService
     /// <summary>切换是否正在进行（1 表示进行中）。</summary>
     private static int _running;
 
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
     private readonly AdapterSwitcher _adapterSwitcher;
     private readonly AdapterPriorityLauncher _priorityLauncher;
 
-    public AdapterSwitchService(AppServices services)
+    public AdapterSwitchService(IAppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _adapterSwitcher = new AdapterSwitcher(services);

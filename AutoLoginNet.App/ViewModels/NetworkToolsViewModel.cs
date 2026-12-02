@@ -12,7 +12,7 @@ public sealed record AdapterChoice(string? Name, string Label);
 /// <summary>网络工具页视图模型：DNS 优选、网速测试与网络诊断。</summary>
 public sealed partial class NetworkToolsViewModel : ObservableObject
 {
-    private readonly AppServices _services;
+    private readonly IAppServices _services;
 
     /// <summary>上网网卡偏好：托盘菜单与这里共用同一份设置。</summary>
     private readonly AdapterSwitcher _adapterSwitcher;
@@ -36,7 +36,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     private int _hostsAlreadyMapped;
     private string _hostsStatus = "正在读取 hosts 状态…";
 
-    public NetworkToolsViewModel(AppServices services)
+    public NetworkToolsViewModel(IAppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _adapterSwitcher = new AdapterSwitcher(services);
