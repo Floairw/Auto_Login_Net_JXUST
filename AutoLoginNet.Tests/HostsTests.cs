@@ -482,6 +482,79 @@ public sealed class WindowsHostsFileServiceTests
     }
 
     [TestMethod]
+    public async Task Apply_WhenBackupCannotBeCreated_LeavesHostsUntouched()
+    {
+        // 原地截断写入没有备份就等于不可回滚，因此备份失败必须中止本次写入
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        const string original = "# 用户条目\r\n127.0.0.1 localhost\r\n";
+        await File.WriteAllTextAsync(hostsPath, original);
+
+        // 用普通文件占住备份目录的位置，使备份目录无法创建
+        string blocker = dir.File("blocked");
+        await File.WriteAllTextAsync(blocker, "占位");
+        string unwritableBackupDirectory = Path.Combine(blocker, "Backup");
+
+        var service = new WindowsHostsFileService(
+            new AppOptions(),
+            new RecordingLogService(),
+            hostsPath,
+            unwritableBackupDirectory);
+
+        HostsApplyResult result = await service.ApplyAsync();
+
+        Assert.IsFalse(result.Success, "备份失败时必须放弃写入");
+        Assert.AreEqual(original, await File.ReadAllTextAsync(hostsPath), "备份失败时不得改动 hosts");
+    }
+
+    [TestMethod]
+    public async Task Apply_WhenHostsIsReadOnly_ReportsFailureWithoutCorruptingFile()
+    {
+        // 写入失败（含回滚也失败）时，至少不能把文件留成半截
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        const string original = "# 用户条目\r\n127.0.0.1 localhost\r\n";
+        await File.WriteAllTextAsync(hostsPath, original);
+
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
+
+        FileAttributes attributes = File.GetAttributes(hostsPath);
+        File.SetAttributes(hostsPath, attributes | FileAttributes.ReadOnly);
+        try
+        {
+            HostsApplyResult result = await service.ApplyAsync();
+
+            Assert.IsFalse(result.Success, "只读 hosts 的写入必须失败");
+            Assert.AreEqual(original, await File.ReadAllTextAsync(hostsPath), "失败时不得留下半截内容");
+        }
+        finally
+        {
+            File.SetAttributes(hostsPath, attributes);
+        }
+    }
+
+    [TestMethod]
+    public async Task Restore_OnLfHosts_KeepsLfLineEndings()
+    {
+        // RemoveBlock 默认按 CRLF 重排全文，会把 LF 风格的 hosts 整份改写成 CRLF
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        await File.WriteAllTextAsync(hostsPath, "# 用户条目\n127.0.0.1 localhost\n");
+
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
+        HostsApplyResult applied = await service.ApplyAsync();
+        Assert.IsTrue(applied.Success, applied.Message);
+
+        HostsApplyResult restored = await service.RestoreAsync();
+        Assert.IsTrue(restored.Success, restored.Message);
+
+        string content = await File.ReadAllTextAsync(hostsPath);
+        Assert.IsFalse(content.Contains("\r\n", StringComparison.Ordinal), "LF 风格的 hosts 不应被改写成 CRLF");
+        Assert.IsTrue(content.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "用户条目必须保留");
+    }
+
+
+    [TestMethod]
     public async Task Apply_WritesInPlace_WithoutReplacingTheFile()
     {
         // 根因回归：旧实现「写 hosts.aln.tmp 再同目录改名替换」会被安全软件 HIPS 驱动

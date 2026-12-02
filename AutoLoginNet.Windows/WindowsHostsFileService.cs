@@ -115,23 +115,45 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
             byte[] backupBytes = await File.ReadAllBytesAsync(fullPath, cancellationToken).ConfigureAwait(false);
 
-            // 还原是覆盖操作：先把当前 hosts 备份一份，用户不满意还能再还原回来
+            // 还原是覆盖操作：先把当前 hosts 备份一份，用户不满意还能再还原回来。
+            // 备份失败则不还原——没有回滚手段的覆盖操作不能做。
             step = "备份当前 hosts 文件";
             string currentBackupPath = string.Empty;
+            byte[]? currentBytes = null;
             if (File.Exists(FilePath))
             {
-                byte[] currentBytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
-                currentBackupPath = Backup(currentBytes);
+                currentBytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
+                currentBackupPath = Backup(currentBytes) ?? string.Empty;
+                if (currentBackupPath.Length == 0)
+                {
+                    return HostsApplyResult.Failure(
+                        "备份当前 hosts 失败，为安全起见未执行还原；请检查备份目录的写入权限或磁盘空间");
+                }
             }
 
             step = "还原 hosts 文件";
-            await WriteContentAsync(backupBytes, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await WriteContentAsync(backupBytes, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception writeError)
+            {
+                bool restored = await TryRestoreAsync(currentBytes, $"还原写入失败：{writeError.Message}").ConfigureAwait(false);
+                string writeMessage = restored
+                    ? $"还原 hosts 失败：{writeError.Message}（已用还原前的内容回滚，文件未被破坏）"
+                    : $"还原 hosts 失败且回滚失败，请从备份 {Path.GetFileName(fullPath)} 手动恢复：{writeError.Message}";
+                _log.Error(writeMessage, "HOSTS");
+                return HostsApplyResult.Failure(writeMessage);
+            }
 
             step = "校验 hosts 文件";
             byte[] writtenBytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
             if (!writtenBytes.SequenceEqual(backupBytes))
             {
-                const string corrupt = "hosts 还原后校验失败，文件可能与备份不一致，请查看日志并手动检查";
+                bool restored = await TryRestoreAsync(currentBytes, "还原后校验失败").ConfigureAwait(false);
+                string corrupt = restored
+                    ? "hosts 还原后校验失败，已用还原前的内容回滚，文件未被破坏"
+                    : "hosts 还原后校验失败且回滚失败，请查看日志并从备份手动恢复";
                 _log.Error($"{corrupt}（{FilePath}）", "HOSTS");
                 return HostsApplyResult.Failure(corrupt);
             }
@@ -289,8 +311,9 @@ public sealed class WindowsHostsFileService : IHostsFileService
         }
 
         return await WriteAsync(
-            // 用 lambda 包一层：RemoveBlock 带可选参数，方法组无法直接转成 Func<string,string>
-            original => HostsFile.RemoveBlock(original, block),
+            // 用 lambda 包一层：RemoveBlock 带可选参数，方法组无法直接转成 Func<string,string>。
+            // 换行符沿用文件自身的风格，否则 LF 的 hosts 会被整份改写成 CRLF。
+            original => HostsFile.RemoveBlock(original, block, HostsFile.DetectNewline(original)),
             action: "移除",
             successMessage: $"已移除程序写入的{DescribeBlock(block)}规则，其余内容保持不变",
             block,
@@ -347,8 +370,17 @@ public sealed class WindowsHostsFileService : IHostsFileService
                 return new HostsApplyResult(true, current, "hosts 内容没有变化，未重复写入，也没有新增备份");
             }
 
-            // 写入前备份，便于人工回滚
-            string backupPath = Backup(originalBytes);
+            // 写入前备份，便于人工回滚。备份失败则不写：原地截断写入失败时会留下半截 hosts，
+            // 没有可用备份就等于把一个不可回滚的坏文件留给用户。
+            string? createdBackup = Backup(originalBytes);
+            if (createdBackup is null)
+            {
+                const string noBackup = "备份 hosts 失败，为安全起见未做任何修改；请检查备份目录的写入权限或磁盘空间";
+                _log.Error($"{action} hosts 托管块失败：{noBackup}", "HOSTS");
+                return HostsApplyResult.Failure(noBackup);
+            }
+
+            string backupPath = createdBackup;
 
             _log.Debug(
                 $"{action} hosts 托管块：{expectedEntries.Count} 条规则，{original.Length} 字符 → {updated.Length} 字符，编码 {encoding.WebName}，备份 {backupPath}",
@@ -356,7 +388,20 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
             step = "写入 hosts 文件";
             byte[] updatedBytes = EncodeContent(updated, encoding);
-            await WriteContentAsync(updatedBytes, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await WriteContentAsync(updatedBytes, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception writeError)
+            {
+                // 原地截断写入在异常或取消时可能已写坏文件：必须用写入前的内容复原
+                bool restored = await TryRestoreAsync(originalBytes, $"写入失败：{writeError.Message}").ConfigureAwait(false);
+                string writeMessage = restored
+                    ? $"写入 hosts 失败：{writeError.Message}（已用写入前的内容回滚，文件未被破坏）"
+                    : $"写入 hosts 失败且回滚失败，请从备份 {Path.GetFileName(backupPath)} 手动恢复：{writeError.Message}";
+                _log.Error($"{action} hosts 失败：{writeMessage}", "HOSTS");
+                return HostsApplyResult.Failure(writeMessage);
+            }
 
             // 读回校验：确认写进去的确实是期望内容，否则用写入前的原始字节回滚。
             // 这里比对字节而不是解码后的文本：非 UTF-8（Latin1 回退）时托管块的中文注释
@@ -365,8 +410,10 @@ public sealed class WindowsHostsFileService : IHostsFileService
             byte[] writtenBytes = await File.ReadAllBytesAsync(FilePath, cancellationToken).ConfigureAwait(false);
             if (!writtenBytes.SequenceEqual(updatedBytes))
             {
-                await WriteContentAsync(originalBytes, cancellationToken).ConfigureAwait(false);
-                const string corrupt = "hosts 写入后校验失败，已用写入前的内容回滚，文件未被破坏";
+                bool restored = await TryRestoreAsync(originalBytes, "写入后校验失败").ConfigureAwait(false);
+                string corrupt = restored
+                    ? "hosts 写入后校验失败，已用写入前的内容回滚，文件未被破坏"
+                    : "hosts 写入后校验失败且回滚失败，请查看日志并从备份手动恢复";
                 _log.Error($"{corrupt}（{FilePath}）", "HOSTS");
                 return HostsApplyResult.Failure(corrupt);
             }
@@ -477,6 +524,42 @@ public sealed class WindowsHostsFileService : IHostsFileService
     }
 
     /// <summary>
+    /// 把 hosts 恢复到指定内容；<paramref name="content"/> 为 null 表示写入前文件不存在，恢复即删除。
+    /// <para>
+    /// 回滚必须无视取消标记：触发回滚的路径往往正是取消或超时，
+    /// 沿用同一个 token 会让复原动作直接失败。
+    /// </para>
+    /// </summary>
+    private async Task<bool> TryRestoreAsync(byte[]? content, string reason)
+    {
+        try
+        {
+            if (content is null)
+            {
+                if (File.Exists(FilePath))
+                {
+                    File.Delete(FilePath);
+                }
+
+                _log.Info($"hosts 已恢复到写入前的状态（文件原本不存在，已删除）：{reason}", "HOSTS");
+            }
+            else
+            {
+                await WriteContentAsync(content, CancellationToken.None).ConfigureAwait(false);
+                _log.Info($"hosts 已恢复到写入前的内容：{reason}", "HOSTS");
+            }
+
+            DnsResolverCache.Flush();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"hosts 回滚失败（{reason}），请从备份手动恢复 {FilePath}：{ex.Message}", "HOSTS");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 清掉老版本遗留在 hosts 旁边的 <c>*.aln.tmp</c>。
     /// <para>
     /// 旧实现「写临时文件再改名」在被拦截时会失败并留下这个文件，属于无主垃圾，
@@ -502,7 +585,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
     }
 
     /// <summary>
-    /// 把当前 hosts 的原始字节备份到备份目录；失败不影响主流程。
+    /// 把当前 hosts 的原始字节备份到备份目录；失败返回 null，调用方必须放弃这次写入。
     /// <para>
     /// 备份保存原始字节而不是解码后的文本：hosts 可能是 GBK 等非 UTF-8 编码，
     /// 按文本重写会让回滚改变用户原有字节。
@@ -512,7 +595,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
     /// 每一轮都新建一份毫无意义的重复备份。
     /// </para>
     /// </summary>
-    private string Backup(byte[] content)
+    private string? Backup(byte[] content)
     {
         try
         {
@@ -538,8 +621,9 @@ public sealed class WindowsHostsFileService : IHostsFileService
         }
         catch (Exception ex)
         {
-            _log.Warn($"备份 hosts 失败（不影响写入）：{ex.Message}", "HOSTS");
-            return string.Empty;
+            // 原地截断写入没有备份就无法回滚，因此这里交给调用方中止本次写入
+            _log.Error($"备份 hosts 失败（{_backupDirectory}）：{ex.Message}", "HOSTS");
+            return null;
         }
     }
 
