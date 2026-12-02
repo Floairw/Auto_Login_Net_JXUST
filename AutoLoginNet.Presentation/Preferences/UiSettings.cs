@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AutoLoginNet.Diagnostics;
 
-namespace AutoLoginNet.App.Infrastructure;
+namespace AutoLoginNet.Presentation.Preferences;
 
 /// <summary>界面偏好设置（与业务配置分开存放，避免混在一起互相污染）。</summary>
 public sealed class UiSettings

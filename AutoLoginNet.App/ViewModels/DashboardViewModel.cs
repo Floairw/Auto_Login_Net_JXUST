@@ -1,9 +1,11 @@
 using AutoLoginNet.App.Infrastructure;
-using AutoLoginNet.App.Mvvm;
+using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
+
+using AutoLoginNet.Presentation.ViewModels;
 
 namespace AutoLoginNet.App.ViewModels;
 

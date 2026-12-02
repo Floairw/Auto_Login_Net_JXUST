@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
-namespace AutoLoginNet.App.Mvvm;
+namespace AutoLoginNet.Presentation.Mvvm;
 
 /// <summary>
 /// 轻量 MVVM 基类。项目刻意不引入 CommunityToolkit.Mvvm：

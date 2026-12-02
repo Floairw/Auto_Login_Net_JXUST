@@ -1,5 +1,5 @@
 using AutoLoginNet.App.Infrastructure;
-using AutoLoginNet.App.Mvvm;
+using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using System.Collections.ObjectModel;

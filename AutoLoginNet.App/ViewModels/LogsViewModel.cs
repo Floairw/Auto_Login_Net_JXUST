@@ -1,5 +1,5 @@
 using AutoLoginNet.App.Infrastructure;
-using AutoLoginNet.App.Mvvm;
+using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Diagnostics;
 using Microsoft.UI.Dispatching;
 using System.Collections.ObjectModel;

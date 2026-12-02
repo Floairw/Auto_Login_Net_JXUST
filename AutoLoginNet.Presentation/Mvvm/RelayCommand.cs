@@ -1,6 +1,6 @@
 using System.Windows.Input;
 
-namespace AutoLoginNet.App.Mvvm;
+namespace AutoLoginNet.Presentation.Mvvm;
 
 /// <summary>同步命令。</summary>
 public sealed class RelayCommand : ICommand

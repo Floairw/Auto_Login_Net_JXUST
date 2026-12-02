@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    展示层：与 WinUI 无关的视图模型与界面偏好。
+    单独成库的目的只有一个——测试工程能直接引用并实例化视图模型，
+    不必把 WinUI 的运行时引导与 XAML 工具链拖进测试宿主。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AutoLoginNet.Presentation</RootNamespace>
+    <AssemblyName>AutoLoginNet.Presentation</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AutoLoginNet.Core\AutoLoginNet.Core.csproj" />
+  </ItemGroup>
+
+</Project>

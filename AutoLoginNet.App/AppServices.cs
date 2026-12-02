@@ -1,4 +1,6 @@
 using AutoLoginNet.App.Infrastructure;
+using AutoLoginNet.Presentation.Preferences;
+using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.App.ViewModels;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Configuration;
@@ -158,7 +160,7 @@ public sealed class AppServices : IAppServices, IDisposable
 
         // 全局网络连接状态：外壳侧栏与首页必须共享同一个实例，否则两处状态会互相矛盾。
         // 放在组合根上而不是某个页面里，页面重建（以及自启/正常两条启动路径）都不会产生第二份。
-        Connectivity = new ConnectivityViewModel(this);
+        Connectivity = new ConnectivityViewModel(NetworkDetector);
 
         Log.Info(
             $"应用启动 v{AppVersion.Value}，认证服务器 {Options.Auth.Host}:{Options.Auth.Port}",

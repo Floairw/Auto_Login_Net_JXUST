@@ -1,20 +1,23 @@
 using AutoLoginNet.Network;
 
-namespace AutoLoginNet.App.ViewModels;
+using AutoLoginNet.Presentation.Mvvm;
+
+namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>
 /// 全局网络连接状态：外壳侧栏与首页共享同一个实例，
 /// 保证两处展示的状态永远一致（旧实现里两处各自探测，状态经常互相矛盾）。
 /// </summary>
-public sealed class ConnectivityViewModel : Mvvm.ObservableObject
+public sealed class ConnectivityViewModel : ObservableObject
 {
-    private readonly IAppServices _services;
+    private readonly INetworkDetector _detector;
+
     private NetworkSnapshot? _snapshot;
     private bool _isBusy;
 
-    public ConnectivityViewModel(IAppServices services)
+    public ConnectivityViewModel(INetworkDetector networkDetector)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _detector = networkDetector ?? throw new ArgumentNullException(nameof(networkDetector));
     }
 
     /// <summary>状态文本变化通知（供外壳订阅）。</summary>
@@ -79,7 +82,7 @@ public sealed class ConnectivityViewModel : Mvvm.ObservableObject
         IsBusy = true;
         try
         {
-            NetworkSnapshot snapshot = await _services.NetworkDetector.DetectAsync(cancellationToken);
+            NetworkSnapshot snapshot = await _detector.DetectAsync(cancellationToken);
             Snapshot = snapshot;
             return snapshot;
         }
@@ -102,8 +105,16 @@ public sealed class ConnectivityViewModel : Mvvm.ObservableObject
             return;
         }
 
+        // 认证成功即意味着外网可用：这里同时把外网标记为可达，
+        // 否则「已在线」与 CanLogout（依赖 IsOnline）会互相矛盾，注销按钮仍然点不了
         Snapshot = _snapshot with
         {
+            External = _snapshot.External with
+            {
+                Reachable = true,
+                Elapsed = TimeSpan.Zero,
+                Detail = "登录成功",
+            },
             Requirement = AuthRequirement.NotRequired,
             CheckedAt = DateTimeOffset.Now,
         };

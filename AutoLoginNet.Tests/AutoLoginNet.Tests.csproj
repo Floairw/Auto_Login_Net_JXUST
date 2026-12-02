@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AutoLoginNet.Core\AutoLoginNet.Core.csproj" />
+    <ProjectReference Include="..\AutoLoginNet.Presentation\AutoLoginNet.Presentation.csproj" />
     <ProjectReference Include="..\AutoLoginNet.Windows\AutoLoginNet.Windows.csproj" />
   </ItemGroup>
 
