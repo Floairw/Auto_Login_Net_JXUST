@@ -261,9 +261,21 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             _services.Options.Logging.DeveloperLog = value;
-            _services.Settings.Save(_services.Options);
+            SettingsSaveResult save = _services.Settings.Save(_services.Options);
             _services.Log.SetVerbose(value);
-            _services.Log.Info(value ? "已开启开发者日志（详细诊断）" : "已关闭开发者日志", "设置");
+
+            if (save.Succeeded)
+            {
+                _services.Log.Info(value ? "已开启开发者日志（详细诊断）" : "已关闭开发者日志", "设置");
+            }
+            else
+            {
+                // 配置读取失败时保存会被拒绝：本次修改只在当前运行内生效
+                ShowStatus(
+                    "开发者日志未能保存",
+                    $"{save.ErrorMessage}。本次修改只在当前运行内生效，重启后会恢复原值。",
+                    isError: true);
+            }
         }
     }
 

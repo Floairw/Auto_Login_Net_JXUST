@@ -1,5 +1,6 @@
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Configuration;
+using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.SniFix;
 
@@ -139,7 +140,15 @@ public sealed partial class NetworkToolsViewModel
     /// <summary>设置改完之后：按新分组重启代理并重写 hosts 托管块。</summary>
     private async Task CommitSniFixSettingsAsync()
     {
-        _services.Settings.Save(_services.Options);
+        // 配置读取失败时保存会被拒绝：开关只在本次运行内生效，重启后回到原值，
+        // 因此必须把结果反映到状态文本，不能当作保存成功。
+        SettingsSaveResult save = _services.Settings.Save(_services.Options);
+        bool saveFailed = !save.Succeeded;
+        if (saveFailed)
+        {
+            _services.Log.Error($"保存 SNI 修复开关失败：{save.ErrorMessage}", "SNI修复");
+        }
+
         OnPropertiesChanged(
             nameof(SniFixUu),
             nameof(SniFixTencentHttpDns),
@@ -178,6 +187,11 @@ public sealed partial class NetworkToolsViewModel
         if (!result.Success)
         {
             SniFixStatus = result.Message;
+        }
+
+        if (saveFailed)
+        {
+            SniFixStatus = $"{SniFixStatus}（开关未能写入配置文件：{save.ErrorMessage}，重启后会恢复原值）";
         }
     }
 
