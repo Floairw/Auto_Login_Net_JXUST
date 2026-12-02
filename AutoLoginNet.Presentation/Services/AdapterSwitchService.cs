@@ -30,15 +30,15 @@ public sealed record AdapterSwitchResult(bool Success, string Message, bool Busy
 /// </summary>
 public sealed class AdapterSwitchService
 {
-    private readonly IAppServices _services;
+    private readonly ICoreServices _core;
     private readonly AdapterSwitcher _adapterSwitcher;
     private readonly AdapterPriorityLauncher _priorityLauncher;
 
-    public AdapterSwitchService(IAppServices services)
+    public AdapterSwitchService(ICoreServices core, INetworkToolsServices network, IUiServices ui)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
-        _adapterSwitcher = new AdapterSwitcher(services);
-        _priorityLauncher = new AdapterPriorityLauncher(services);
+        _core = core ?? throw new ArgumentNullException(nameof(core));
+        _adapterSwitcher = new AdapterSwitcher(core, network, ui);
+        _priorityLauncher = new AdapterPriorityLauncher(network, core);
     }
 
     /// <summary>当前偏好的网卡名称，空字符串表示自动选择（托盘菜单的勾选状态用）。</summary>
@@ -87,7 +87,7 @@ public sealed class AdapterSwitchService
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"切换上网网卡失败：{ex}", "网络");
+            _core.Log.Error($"切换上网网卡失败：{ex}", "网络");
             return new AdapterSwitchResult(false, $"切换上网网卡失败：{ex.Message}");
         }
         finally

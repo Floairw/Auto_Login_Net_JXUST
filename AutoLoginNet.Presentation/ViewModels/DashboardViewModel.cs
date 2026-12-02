@@ -36,7 +36,9 @@ public enum LoginStage
 /// </summary>
 public sealed class DashboardViewModel : ObservableObject
 {
-    private readonly IAppServices _services;
+    private readonly ICoreServices _core;
+    private readonly IAuthServices _auth;
+    private readonly IUiServices _ui;
     private readonly ConnectivityViewModel _connectivity;
 
     private string _userName = string.Empty;
@@ -66,17 +68,23 @@ public sealed class DashboardViewModel : ObservableObject
     private string _sessionSinceText = "—";
     private string _sessionDurationText = "—";
 
-    public DashboardViewModel(IAppServices services, ConnectivityViewModel connectivity)
+    public DashboardViewModel(
+        IAuthServices auth,
+        ICoreServices core,
+        IUiServices ui,
+        ConnectivityViewModel connectivity)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _auth = auth ?? throw new ArgumentNullException(nameof(auth));
+        _core = core ?? throw new ArgumentNullException(nameof(core));
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _connectivity = connectivity ?? throw new ArgumentNullException(nameof(connectivity));
 
-        _rememberCredential = _services.UiSettings.Current.RememberCredential;
+        _rememberCredential = _ui.UiSettings.Current.RememberCredential;
 
         // 这两个开关的状态在启动时恢复，因此「跳过网络检测」不需要每次重新勾选
-        _skipNetworkCheck = _services.UiSettings.Current.SkipNetworkCheck;
-        _autoLoginOnStartup = _services.UiSettings.Current.AutoLoginOnStartup;
-        _startMinimizedToTray = _services.UiSettings.Current.StartMinimizedToTray;
+        _skipNetworkCheck = _ui.UiSettings.Current.SkipNetworkCheck;
+        _autoLoginOnStartup = _ui.UiSettings.Current.AutoLoginOnStartup;
+        _startMinimizedToTray = _ui.UiSettings.Current.StartMinimizedToTray;
 
         // 连通性变化直接影响「能否注销」，需要同步刷新按钮可用状态
         _connectivity.PropertyChanged += (_, _) =>
@@ -88,12 +96,12 @@ public sealed class DashboardViewModel : ObservableObject
         DetectCommand = new AsyncRelayCommand(
             DetectAsync,
             () => CanDetect,
-            ex => _services.Log.Error($"检测网络时出错：{ex}", "网络"));
+            ex => _core.Log.Error($"检测网络时出错：{ex}", "网络"));
 
         LoginCommand = new AsyncRelayCommand(
             () => LoginAsync(),
             () => CanLogin,
-            ex => _services.Log.Error($"登录时出错：{ex}", "登录"));
+            ex => _core.Log.Error($"登录时出错：{ex}", "登录"));
 
         LoadSavedCredential();
         RefreshSessionProperties();
@@ -151,7 +159,7 @@ public sealed class DashboardViewModel : ObservableObject
 
     private void RefreshSessionProperties()
     {
-        SessionSnapshot snapshot = _services.Session.Snapshot(DateTimeOffset.Now);
+        SessionSnapshot snapshot = _core.Session.Snapshot(DateTimeOffset.Now);
 
         SessionStatusText = snapshot.IsOnline
             ? "在线"
@@ -208,7 +216,7 @@ public sealed class DashboardViewModel : ObservableObject
     /// <returns>最新的开机自启状态。</returns>
     public async Task<bool> RefreshAutoStartAsync()
     {
-        bool enabled = await Task.Run(() => _services.AutoStart.IsEnabled);
+        bool enabled = await Task.Run(() => _core.AutoStart.IsEnabled);
 
         // await 默认回到调用方的 UI 上下文，这里写属性才不会跨线程触发 PropertyChanged
         AutoStartEnabled = enabled;
@@ -227,16 +235,16 @@ public sealed class DashboardViewModel : ObservableObject
             return;
         }
 
-        var command = new AutoStartCommand(_services.ExecutablePath, _services.AutoStartArgument);
+        var command = new AutoStartCommand(_core.ExecutablePath, _core.AutoStartArgument);
 
         // 应用清单为 requireAdministrator，进程始终以管理员身份运行，直接注册/删除计划任务即可
-        bool ok = await _services.AutoStart.SetEnabledAsync(enabled, command);
+        bool ok = await _core.AutoStart.SetEnabledAsync(enabled, command);
         await RefreshAutoStartAsync();
 
         StatusTitle = ok ? "开机自启已更新" : "开机自启设置失败";
         StatusMessage = ok
             ? (enabled ? "已注册「登录时」触发的高优先级计划任务。" : "已移除开机自启计划任务。")
-            : _services.AutoStart.LastError ?? "未知错误";
+            : _core.AutoStart.LastError ?? "未知错误";
     }
 
     public string UserName
@@ -270,8 +278,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _operator, value))
             {
-                _services.UiSettings.Current.Operator = value.ToString();
-                _services.UiSettings.Save();
+                _ui.UiSettings.Current.Operator = value.ToString();
+                _ui.UiSettings.Save();
             }
         }
     }
@@ -283,8 +291,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _rememberCredential, value))
             {
-                _services.UiSettings.Current.RememberCredential = value;
-                _services.UiSettings.Save();
+                _ui.UiSettings.Current.RememberCredential = value;
+                _ui.UiSettings.Save();
             }
         }
     }
@@ -300,8 +308,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _skipNetworkCheck, value))
             {
-                _services.UiSettings.Current.SkipNetworkCheck = value;
-                _services.UiSettings.Save();
+                _ui.UiSettings.Current.SkipNetworkCheck = value;
+                _ui.UiSettings.Save();
             }
         }
     }
@@ -316,8 +324,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _autoLoginOnStartup, value))
             {
-                _services.UiSettings.Current.AutoLoginOnStartup = value;
-                _services.UiSettings.Save();
+                _ui.UiSettings.Current.AutoLoginOnStartup = value;
+                _ui.UiSettings.Save();
             }
         }
     }
@@ -333,8 +341,8 @@ public sealed class DashboardViewModel : ObservableObject
         {
             if (SetProperty(ref _startMinimizedToTray, value))
             {
-                _services.UiSettings.Current.StartMinimizedToTray = value;
-                _services.UiSettings.Save();
+                _ui.UiSettings.Current.StartMinimizedToTray = value;
+                _ui.UiSettings.Save();
             }
         }
     }
@@ -449,12 +457,12 @@ public sealed class DashboardViewModel : ObservableObject
     /// <summary>读取已保存的凭据并填充表单。</summary>
     public void LoadSavedCredential()
     {
-        LoginCredential? saved = _services.CredentialStore.Load();
+        LoginCredential? saved = _auth.CredentialStore.Load();
         HasSavedCredential = saved is not null;
 
         if (saved is null)
         {
-            _operator = ParseOperator(_services.UiSettings.Current.Operator);
+            _operator = ParseOperator(_ui.UiSettings.Current.Operator);
             OnPropertyChanged(nameof(Operator));
             return;
         }
@@ -468,7 +476,7 @@ public sealed class DashboardViewModel : ObservableObject
     /// <summary>
     /// 在页面首次显示时按需自动登录。
     /// 先用 <c>_autoLoginTriggered</c> 拦截同一实例内的重复调用，
-    /// 再向 <see cref="AppServices.TryClaimStartupAutoLogin"/> 认领本次运行唯一的自动登录机会——
+    /// 再向 <see cref="ICoreServices.TryClaimStartupAutoLogin"/> 认领本次运行唯一的自动登录机会——
     /// 后者才是真正的防线：返回首页时页面与视图模型都可能被重建，
     /// 仅靠实例字段会导致反复自动登录（从而反复保存凭据、反复认证）。
     /// </summary>
@@ -481,7 +489,7 @@ public sealed class DashboardViewModel : ObservableObject
         }
 
         // 开机自启路径已经在后台静默登录过：这里只还原结果，不能再登录一次
-        bool? startupOutcome = _services.StartupLoginSucceeded;
+        bool? startupOutcome = _core.StartupLoginSucceeded;
         if (startupOutcome.HasValue)
         {
             _autoLoginTriggered = true;
@@ -496,7 +504,7 @@ public sealed class DashboardViewModel : ObservableObject
 
         _autoLoginTriggered = true;
 
-        if (!_services.TryClaimStartupAutoLogin())
+        if (!_core.TryClaimStartupAutoLogin())
         {
             return false;
         }
@@ -520,16 +528,16 @@ public sealed class DashboardViewModel : ObservableObject
             StatusTitle = "已自动登录";
             StatusMessage = "开机自启已使用保存的凭据完成认证，可直接注销或切换上网网卡。";
             _connectivity.MarkOnline();
-            HasSavedCredential = _services.CredentialStore.Exists;
+            HasSavedCredential = _auth.CredentialStore.Exists;
 
             // 静默自启不经过 ApplyResult，这里补记会话，会话面板才有账号与时长
-            _services.Session.MarkLoginSucceeded(UserName, Operator, _services.Options.Auth.Host);
+            _core.Session.MarkLoginSucceeded(UserName, Operator, _core.Options.Auth.Host);
             RefreshSessionProperties();
 
             // 静默自启通常只留托盘，失败或成功用户都看不到界面，必须靠通知反馈
-            if (_services.UiSettings.Current.NotifyLoginResult)
+            if (_ui.UiSettings.Current.NotifyLoginResult)
             {
-                _services.Notification.Notify(StatusTitle, StatusMessage, NotificationLevel.Info);
+                _ui.Notification.Notify(StatusTitle, StatusMessage, NotificationLevel.Info);
             }
 
             return;
@@ -539,9 +547,9 @@ public sealed class DashboardViewModel : ObservableObject
         StatusTitle = "自动登录未成功";
         StatusMessage = "开机自启的自动登录没有成功，请检查账号密码与网络后重试。";
 
-        if (_services.UiSettings.Current.NotifyLoginResult)
+        if (_ui.UiSettings.Current.NotifyLoginResult)
         {
-            _services.Notification.Notify(StatusTitle, StatusMessage, NotificationLevel.Warning);
+            _ui.Notification.Notify(StatusTitle, StatusMessage, NotificationLevel.Warning);
         }
     }
 
@@ -584,8 +592,8 @@ public sealed class DashboardViewModel : ObservableObject
             return;
         }
 
-        int maxRetries = _services.Options.Startup.LoginRetryCount;
-        int retryDelayMs = _services.Options.Startup.LoginRetryDelaySeconds * 1000;
+        int maxRetries = _core.Options.Startup.LoginRetryCount;
+        int retryDelayMs = _core.Options.Startup.LoginRetryDelaySeconds * 1000;
 
         try
         {
@@ -648,11 +656,11 @@ public sealed class DashboardViewModel : ObservableObject
 
         Stage = LoginStage.Authenticating;
         StatusTitle = "正在认证…";
-        StatusMessage = $"正在向 {_services.Options.Auth.Host}:{_services.Options.Auth.Port} 提交登录请求。";
+        StatusMessage = $"正在向 {_core.Options.Auth.Host}:{_core.Options.Auth.Port} 提交登录请求。";
 
         try
         {
-            LoginAttempt attempt = await _services.LoginService.LoginAsync(
+            LoginAttempt attempt = await _auth.LoginService.LoginAsync(
                 UserName,
                 Password,
                 Operator,
@@ -662,7 +670,7 @@ public sealed class DashboardViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"登录流程异常：{ex}", "登录");
+            _core.Log.Error($"登录流程异常：{ex}", "登录");
             return LoginResult.NetworkFailure($"{ex.GetType().Name}: {ex.Message}", TimeSpan.Zero);
         }
     }
@@ -670,7 +678,7 @@ public sealed class DashboardViewModel : ObservableObject
     /// <summary>清除已保存凭据。</summary>
     public void ClearCredential()
     {
-        _services.CredentialStore.Clear();
+        _auth.CredentialStore.Clear();
         HasSavedCredential = false;
         HasSavedPassword = false;
         Password = string.Empty;
@@ -699,7 +707,7 @@ public sealed class DashboardViewModel : ObservableObject
 
         try
         {
-            LogoutResult result = await _services.LogoutService.LogoutAsync();
+            LogoutResult result = await _auth.LogoutService.LogoutAsync();
 
             Stage = result.IsSuccess ? LoginStage.Idle : LoginStage.Failed;
             StatusTitle = result.Title;
@@ -717,13 +725,13 @@ public sealed class DashboardViewModel : ObservableObject
 
             if (result.IsSuccess)
             {
-                _services.Session.MarkLoggedOut();
+                _core.Session.MarkLoggedOut();
                 RefreshSessionProperties();
             }
 
-            if (_services.UiSettings.Current.NotifyLoginResult)
+            if (_ui.UiSettings.Current.NotifyLoginResult)
             {
-                _services.Notification.Notify(
+                _ui.Notification.Notify(
                     result.Title,
                     StatusMessage,
                     result.IsSuccess ? NotificationLevel.Info : NotificationLevel.Warning);
@@ -731,7 +739,7 @@ public sealed class DashboardViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"注销流程异常：{ex}", "注销");
+            _core.Log.Error($"注销流程异常：{ex}", "注销");
             Stage = LoginStage.Failed;
             StatusTitle = "注销过程出错";
             StatusMessage = $"{ex.GetType().Name}: {ex.Message}";
@@ -756,12 +764,12 @@ public sealed class DashboardViewModel : ObservableObject
     /// </summary>
     private void NotifyResult(LoginResult result, bool isAutomatic)
     {
-        if (!_services.UiSettings.Current.NotifyLoginResult || (result.IsSuccess && !isAutomatic))
+        if (!_ui.UiSettings.Current.NotifyLoginResult || (result.IsSuccess && !isAutomatic))
         {
             return;
         }
 
-        _services.Notification.Notify(
+        _ui.Notification.Notify(
             result.Title,
             StatusMessage,
             result.IsSuccess ? NotificationLevel.Info : NotificationLevel.Warning);
@@ -781,16 +789,16 @@ public sealed class DashboardViewModel : ObservableObject
             _connectivity.MarkOnline();
 
             // 会话面板只反映本机发起的登录，账号脱敏后保存在内存里
-            _services.Session.MarkLoginSucceeded(UserName, Operator, _services.Options.Auth.Host);
+            _core.Session.MarkLoginSucceeded(UserName, Operator, _core.Options.Auth.Host);
             RefreshSessionProperties();
 
             if (!RememberCredential)
             {
                 // 用户选择不记住密码时，立即清除刚刚落盘的凭据
-                _services.CredentialStore.Clear();
+                _auth.CredentialStore.Clear();
             }
 
-            HasSavedCredential = _services.CredentialStore.Exists;
+            HasSavedCredential = _auth.CredentialStore.Exists;
             return;
         }
 

@@ -20,34 +20,34 @@ public sealed partial class NetworkToolsViewModel
     private HostsState _sniFixHostsState = HostsState.Unknown;
 
     /// <summary>配置是否允许使用该功能（关闭时整块卡片隐藏）。</summary>
-    public bool SniFixFeatureEnabled => _services.SniFix.FeatureEnabled;
+    public bool SniFixFeatureEnabled => _core.SniFix.FeatureEnabled;
 
     /// <summary>本机监听地址（界面展示）。</summary>
     public string SniFixListenText => $"{SniFixTargets.ListenAddress}:{SniFixTargets.ListenPort}";
 
     /// <summary>UU（加速器 + 远程）开关状态：两组在界面上是一个开关。</summary>
     public bool SniFixUu
-        => _services.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuRemote)
-            || _services.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuAccelerator);
+        => _core.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuRemote)
+            || _core.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuAccelerator);
 
     /// <summary>腾讯 HTTPDNS 分组的开关状态。</summary>
-    public bool SniFixTencentHttpDns => _services.SniFix.Settings.IsGroupEnabled(SniFixGroup.TencentHttpDns);
+    public bool SniFixTencentHttpDns => _core.SniFix.Settings.IsGroupEnabled(SniFixGroup.TencentHttpDns);
 
     /// <summary>当前启用的分组要接管的域名（界面预览）。</summary>
-    public IReadOnlyList<HostsEntry> SniFixEntries => _services.SniFix.BuildEntries(_services.SniFix.EnabledGroups);
+    public IReadOnlyList<HostsEntry> SniFixEntries => _core.SniFix.BuildEntries(_core.SniFix.EnabledGroups);
 
     /// <summary>规则条数说明。</summary>
     public string SniFixEntryCountText => $"共 {SniFixEntries.Count} 条规则";
 
     /// <summary>hosts 是否已接管（开关的初始位置参考）。</summary>
-    public bool SniFixIsOn => _sniFixHostsState == HostsState.Applied && _services.SniFix.EnabledGroups.Count > 0;
+    public bool SniFixIsOn => _sniFixHostsState == HostsState.Applied && _core.SniFix.EnabledGroups.Count > 0;
 
     /// <summary>hosts 接管状态说明。</summary>
     public string SniFixStateText
     {
         get
         {
-            if (_services.SniFix.EnabledGroups.Count == 0)
+            if (_core.SniFix.EnabledGroups.Count == 0)
             {
                 return "未接管";
             }
@@ -78,7 +78,7 @@ public sealed partial class NetworkToolsViewModel
         }
 
         IReadOnlyList<HostsEntry> entries = SniFixEntries;
-        HostsStatusInfo info = await _services.HostsFile.GetBlockStatusInfoAsync(HostsBlocks.SniFix, entries);
+        HostsStatusInfo info = await _core.HostsFile.GetBlockStatusInfoAsync(HostsBlocks.SniFix, entries);
 
         _sniFixHostsState = info.State;
 
@@ -110,7 +110,7 @@ public sealed partial class NetworkToolsViewModel
             return;
         }
 
-        SniFixOptions settings = _services.SniFix.Settings;
+        SniFixOptions settings = _core.SniFix.Settings;
         switch (group)
         {
             // UU 加速器与 UU 远程共用界面上同一个开关，改哪个都同时改两个分组
@@ -142,7 +142,7 @@ public sealed partial class NetworkToolsViewModel
             return;
         }
 
-        SniFixOptions settings = _services.SniFix.Settings;
+        SniFixOptions settings = _core.SniFix.Settings;
         settings.SetGroupEnabled(SniFixGroup.UuRemote, enabled);
         settings.SetGroupEnabled(SniFixGroup.UuAccelerator, enabled);
         await CommitSniFixSettingsAsync();
@@ -153,11 +153,11 @@ public sealed partial class NetworkToolsViewModel
     {
         // 配置读取失败时保存会被拒绝：开关只在本次运行内生效，重启后回到原值，
         // 因此必须把结果反映到状态文本，不能当作保存成功。
-        SettingsSaveResult save = _services.SaveSettings(_services.Options);
+        SettingsSaveResult save = _core.SaveSettings(_core.Options);
         bool saveFailed = !save.Succeeded;
         if (saveFailed)
         {
-            _services.Log.Error($"保存 SNI 修复开关失败：{save.ErrorMessage}", "SNI修复");
+            _core.Log.Error($"保存 SNI 修复开关失败：{save.ErrorMessage}", "SNI修复");
         }
 
         OnPropertiesChanged(
@@ -166,24 +166,24 @@ public sealed partial class NetworkToolsViewModel
             nameof(SniFixEntries),
             nameof(SniFixEntryCountText));
 
-        IReadOnlyList<SniFixGroup> groups = _services.SniFix.EnabledGroups;
+        IReadOnlyList<SniFixGroup> groups = _core.SniFix.EnabledGroups;
         string? proxyError = null;
 
         try
         {
             if (groups.Count == 0)
             {
-                await _services.SniFix.StopAsync();
+                await _core.SniFix.StopAsync();
             }
             else
             {
-                await _services.SniFix.EnsureProxyAsync(groups);
+                await _core.SniFix.EnsureProxyAsync(groups);
             }
         }
         catch (Exception ex)
         {
             proxyError = $"分片代理启动失败：{ex.Message}";
-            _services.Log.Error(proxyError, "SNI修复");
+            _core.Log.Error(proxyError, "SNI修复");
         }
 
         if (proxyError is not null)
@@ -209,11 +209,11 @@ public sealed partial class NetworkToolsViewModel
     /// <summary>写入（或移除）SNI 修复托管块；应用清单为 requireAdministrator，直接写即可。</summary>
     private async Task<HostsApplyResult> ApplySniFixHostsAsync(IReadOnlyList<SniFixGroup> groups)
     {
-        IReadOnlyList<HostsEntry> entries = _services.SniFix.BuildEntries(groups);
+        IReadOnlyList<HostsEntry> entries = _core.SniFix.BuildEntries(groups);
 
         return groups.Count == 0
-            ? await _services.HostsFile.RemoveBlockAsync(HostsBlocks.SniFix)
-            : await _services.HostsFile.ApplyBlockAsync(HostsBlocks.SniFix, entries);
+            ? await _core.HostsFile.RemoveBlockAsync(HostsBlocks.SniFix)
+            : await _core.HostsFile.ApplyBlockAsync(HostsBlocks.SniFix, entries);
     }
 
     /// <summary>
@@ -222,14 +222,14 @@ public sealed partial class NetworkToolsViewModel
     /// </summary>
     public async Task RunSniSelfCheckAsync()
     {
-        IReadOnlyList<HostsEntry> entries = _services.SniFix.BuildEntries(_services.SniFix.EnabledGroups);
-        HostsStatusInfo info = await _services.HostsFile
+        IReadOnlyList<HostsEntry> entries = _core.SniFix.BuildEntries(_core.SniFix.EnabledGroups);
+        HostsStatusInfo info = await _core.HostsFile
             .GetBlockStatusInfoAsync(HostsBlocks.SniFix, entries)
             .ConfigureAwait(true);
 
         var checker = new SniFixSelfCheck(
-            _services.Options.SniFix,
-            () => new SniProxyStatus(_services.SniFix.IsRunning, _services.SniFix.ListenAddress, _services.SniFix.ListenPort),
+            _core.Options.SniFix,
+            () => new SniProxyStatus(_core.SniFix.IsRunning, _core.SniFix.ListenAddress, _core.SniFix.ListenPort),
             ProbeProxyPortAsync,
             () => new SniHostsBlockState(info.State, entries.Count),
             () => File.Exists(Path.Combine(AppContext.BaseDirectory, "WinDivert64.sys")));
@@ -276,7 +276,7 @@ public sealed partial class NetworkToolsViewModel
                 : "未接管任何域名。建议先启动目标客户端，再开启任一分组：开启后这些域名会被指向本机分片代理，接管期间才启动的客户端可能连不上服务器。";
         }
 
-        bool running = _services.SniFix.IsRunning;
+        bool running = _core.SniFix.IsRunning;
         string proxyText = running
             ? $"分片代理正在 {SniFixListenText} 监听"
             : "分片代理未运行，请关闭后再开启任一分组";
@@ -296,20 +296,20 @@ public sealed partial class NetworkToolsViewModel
     /// </summary>
     private string BuildAppliedStatus(int entryCount, string proxyText)
     {
-        string tls = $"TLS 层：接受 {_services.SniFix.AcceptedConnections} 次，分片 {_services.SniFix.FragmentedConnections} 次"
-            + (_services.SniFix.FailedConnections > 0 ? $"，失败 {_services.SniFix.FailedConnections} 次" : string.Empty)
+        string tls = $"TLS 层：接受 {_core.SniFix.AcceptedConnections} 次，分片 {_core.SniFix.FragmentedConnections} 次"
+            + (_core.SniFix.FailedConnections > 0 ? $"，失败 {_core.SniFix.FailedConnections} 次" : string.Empty)
             + "。";
 
         string disguise;
-        if (_services.SniFix.IsDisguiseRunning)
+        if (_core.SniFix.IsDisguiseRunning)
         {
-            disguise = $"协议伪装层：拆分 {_services.SniFix.DisguisedTcpConnections} 个私有协议连接，"
-                + $"UDP 探测 {_services.SniFix.DisguisedUdpProbes} 个、回包 {_services.SniFix.DisguisedUdpReplies} 个。";
+            disguise = $"协议伪装层：拆分 {_core.SniFix.DisguisedTcpConnections} 个私有协议连接，"
+                + $"UDP 探测 {_core.SniFix.DisguisedUdpProbes} 个、回包 {_core.SniFix.DisguisedUdpReplies} 个。";
         }
-        else if (!string.IsNullOrEmpty(_services.SniFix.DisguiseError))
+        else if (!string.IsNullOrEmpty(_core.SniFix.DisguiseError))
         {
             disguise = "协议伪装层不可用（登录仍可正常，云联机等依赖私有协议的功能会受限）："
-                + _services.SniFix.DisguiseError;
+                + _core.SniFix.DisguiseError;
         }
         else
         {

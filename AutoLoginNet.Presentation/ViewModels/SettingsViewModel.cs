@@ -12,7 +12,9 @@ namespace AutoLoginNet.Presentation.ViewModels;
 /// <summary>设置页视图模型：界面偏好、开机自启、认证服务器与工具配置。</summary>
 public sealed class SettingsViewModel : ObservableObject
 {
-    private readonly IAppServices _services;
+    private readonly ICoreServices _core;
+    private readonly IUpdateServices _update;
+    private readonly IUiServices _ui;
 
     private ThemeMode _theme;
     private string _authHost;
@@ -41,28 +43,30 @@ public sealed class SettingsViewModel : ObservableObject
     private long _downloadSizeBytes;
     private string? _downloadDigest;
 
-    public SettingsViewModel(IAppServices services)
+    public SettingsViewModel(IUpdateServices update, ICoreServices core, IUiServices ui)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _core = core ?? throw new ArgumentNullException(nameof(core));
+        _update = update ?? throw new ArgumentNullException(nameof(update));
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
 
-        _theme = ParseTheme(services.UiSettings.Current.Theme);
-        _autoDetectOnStartup = services.UiSettings.Current.AutoDetectOnStartup;
-        _closeToTray = services.UiSettings.Current.CloseToTray;
-        _rememberCredential = services.UiSettings.Current.RememberCredential;
-        _notifyLoginResult = services.UiSettings.Current.NotifyLoginResult;
-        _updateChannelIndex = services.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
+        _theme = ParseTheme(_ui.UiSettings.Current.Theme);
+        _autoDetectOnStartup = _ui.UiSettings.Current.AutoDetectOnStartup;
+        _closeToTray = _ui.UiSettings.Current.CloseToTray;
+        _rememberCredential = _ui.UiSettings.Current.RememberCredential;
+        _notifyLoginResult = _ui.UiSettings.Current.NotifyLoginResult;
+        _updateChannelIndex = _core.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
         UpdateConfigCheckText();
 
         // 外部改了 YAML：只提示，真正应用由用户点「重新加载配置」
-        _services.ConfigChangedExternally += (_, _) =>
+        _core.ConfigChangedExternally += (_, _) =>
         {
-            _services.Dispatcher.TryEnqueue(() =>
+            _ui.Dispatcher.TryEnqueue(() =>
             {
                 ConfigCheckText = "检测到配置文件在外部被修改。点「重新加载配置」应用新设置。";
             });
         };
 
-        AppOptions options = services.Options;
+        AppOptions options = _core.Options;
         _authHost = options.Auth.Host;
         _authPort = options.Auth.Port;
         _loginPath = options.Auth.LoginPath;
@@ -72,7 +76,7 @@ public sealed class SettingsViewModel : ObservableObject
         _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
 
         // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
-        OpenDataFolderCommand = new RelayCommand(() => _services.Shell.OpenFolder(AppPaths.RootDirectory));
+        OpenDataFolderCommand = new RelayCommand(() => _ui.Shell.OpenFolder(AppPaths.RootDirectory));
 
         SaveCommand = new AsyncRelayCommand(
             () =>
@@ -83,7 +87,7 @@ public sealed class SettingsViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
-                    _services.Log.Error($"保存设置失败：{ex}", "设置");
+                    _core.Log.Error($"保存设置失败：{ex}", "设置");
                 }
 
                 return Task.CompletedTask;
@@ -92,17 +96,17 @@ public sealed class SettingsViewModel : ObservableObject
         ResetCommand = new AsyncRelayCommand(
             ResetWithConfirmAsync,
             null,
-            ex => _services.Log.Error($"恢复默认配置失败：{ex}", "设置"));
+            ex => _core.Log.Error($"恢复默认配置失败：{ex}", "设置"));
 
         CheckUpdateCommand = new AsyncRelayCommand(
             CheckUpdateAsync,
             () => CanCheckUpdate,
-            ex => _services.Log.Error($"检查更新时出错：{ex}", "更新"));
+            ex => _core.Log.Error($"检查更新时出错：{ex}", "更新"));
 
         DownloadInstallCommand = new AsyncRelayCommand(
             DownloadInstallAsync,
             () => CanDownloadUpdate,
-            ex => _services.Log.Error($"下载安装包时出错：{ex}", "更新"));
+            ex => _core.Log.Error($"下载安装包时出错：{ex}", "更新"));
     }
 
     /// <summary>保存配置。</summary>
@@ -119,7 +123,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     public ICommand OpenDataFolderCommand { get; }
 
-    public string VersionText => $"版本 {_services.Version}";
+    public string VersionText => $"版本 {_core.Version}";
 
     /// <summary>更新检查的状态说明。</summary>
     public string UpdateStatus
@@ -190,9 +194,9 @@ public sealed class SettingsViewModel : ObservableObject
     public bool CanDownloadUpdate => _hasInstallableUpdate && !_isDownloadingUpdate && !_isCheckingUpdate;
 
     /// <summary>配置文件所在目录（六个 YAML 文件都在这里）。</summary>
-    public string ConfigDirectory => _services.Settings.DirectoryPath;
+    public string ConfigDirectory => _core.Settings.DirectoryPath;
 
-    public string LogFilePath => _services.Log.LogFilePath;
+    public string LogFilePath => _core.Log.LogFilePath;
 
     /// <summary>数据根目录（与安装位置一致）：Appdata / Log / Backup 三个子目录都在它下面。</summary>
     public string RootDirectory => AppPaths.RootDirectory;
@@ -204,8 +208,8 @@ public sealed class SettingsViewModel : ObservableObject
         {
             if (SetProperty(ref _theme, value))
             {
-                _services.Theme.Apply(value);
-                _services.UiSettings.Current.Theme = value.ToString();
+                _ui.Theme.Apply(value);
+                _ui.UiSettings.Current.Theme = value.ToString();
                 Persist();
             }
         }
@@ -272,7 +276,7 @@ public sealed class SettingsViewModel : ObservableObject
         {
             if (SetProperty(ref _autoDetectOnStartup, value))
             {
-                _services.UiSettings.Current.AutoDetectOnStartup = value;
+                _ui.UiSettings.Current.AutoDetectOnStartup = value;
                 Persist();
             }
         }
@@ -289,7 +293,7 @@ public sealed class SettingsViewModel : ObservableObject
         {
             if (SetProperty(ref _closeToTray, value))
             {
-                _services.UiSettings.Current.CloseToTray = value;
+                _ui.UiSettings.Current.CloseToTray = value;
                 Persist();
             }
         }
@@ -302,7 +306,7 @@ public sealed class SettingsViewModel : ObservableObject
         {
             if (SetProperty(ref _rememberCredential, value))
             {
-                _services.UiSettings.Current.RememberCredential = value;
+                _ui.UiSettings.Current.RememberCredential = value;
                 Persist();
             }
         }
@@ -318,7 +322,7 @@ public sealed class SettingsViewModel : ObservableObject
         {
             if (SetProperty(ref _notifyLoginResult, value))
             {
-                _services.UiSettings.Current.NotifyLoginResult = value;
+                _ui.UiSettings.Current.NotifyLoginResult = value;
                 Persist();
             }
         }
@@ -338,13 +342,13 @@ public sealed class SettingsViewModel : ObservableObject
                 return;
             }
 
-            _services.Options.Logging.DeveloperLog = value;
-            SettingsSaveResult save = _services.SaveSettings(_services.Options);
-            _services.Log.SetVerbose(value);
+            _core.Options.Logging.DeveloperLog = value;
+            SettingsSaveResult save = _core.SaveSettings(_core.Options);
+            _core.Log.SetVerbose(value);
 
             if (save.Succeeded)
             {
-                _services.Log.Info(value ? "已开启开发者日志（详细诊断）" : "已关闭开发者日志", "设置");
+                _core.Log.Info(value ? "已开启开发者日志（详细诊断）" : "已关闭开发者日志", "设置");
             }
             else
             {
@@ -398,7 +402,7 @@ public sealed class SettingsViewModel : ObservableObject
         UpdateStatus = "正在检查更新…";
         try
         {
-            UpdateCheckResult result = await _services.UpdateChecker.CheckAsync();
+            UpdateCheckResult result = await _update.UpdateChecker.CheckAsync();
             UpdateStatus = result.Message;
             HasUpdate = result.Succeeded && result.HasUpdate;
 
@@ -411,7 +415,7 @@ public sealed class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"检查更新失败：{ex}", "更新");
+            _core.Log.Error($"检查更新失败：{ex}", "更新");
             UpdateStatus = $"检查更新失败：{ex.Message}";
         }
         finally
@@ -442,7 +446,7 @@ public sealed class SettingsViewModel : ObservableObject
                 UpdateStatus = $"正在下载安装包… {fraction * 100:F0}%";
             });
 
-            UpdateDownloadResult result = await _services.UpdateDownloader.DownloadAsync(
+            UpdateDownloadResult result = await _update.UpdateDownloader.DownloadAsync(
                 _downloadUrl,
                 _downloadFileName,
                 System.IO.Path.GetTempPath(),
@@ -455,7 +459,7 @@ public sealed class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"下载安装包失败：{ex}", "更新");
+            _core.Log.Error($"下载安装包失败：{ex}", "更新");
             UpdateStatus = $"下载失败：{ex.Message}";
             return null;
         }
@@ -480,7 +484,7 @@ public sealed class SettingsViewModel : ObservableObject
             return;
         }
 
-        AppOptions options = _services.Options;
+        AppOptions options = _core.Options;
         bool timeoutChanged = options.Auth.HttpTimeoutSeconds != timeout;
 
         options.Auth.Host = _authHost.Trim();
@@ -491,26 +495,26 @@ public sealed class SettingsViewModel : ObservableObject
         options.Tools.InternetSpeedTestUrl = _internetSpeedTestUrl.Trim();
         options.Normalize();
 
-        SettingsSaveResult result = _services.SaveSettings(options);
+        SettingsSaveResult result = _core.SaveSettings(options);
 
         if (timeoutChanged)
         {
             // HttpClient 的超时无法在实例创建后修改，需要重建
-            _services.RecreateHttpClient();
+            _core.RecreateHttpClient();
         }
 
         if (!result.Succeeded)
         {
             ShowStatus(
                 "设置保存失败",
-                $"{result.ErrorMessage}。其余已写入的文件不受影响，配置目录：{_services.Settings.DirectoryPath}",
+                $"{result.ErrorMessage}。其余已写入的文件不受影响，配置目录：{_core.Settings.DirectoryPath}",
                 isError: true);
             return;
         }
 
         ShowStatus(
             "设置已保存",
-            $"配置已写入 {_services.Settings.DirectoryPath}{(timeoutChanged ? "，HTTP 超时已生效。" : "。")}",
+            $"配置已写入 {_core.Settings.DirectoryPath}{(timeoutChanged ? "，HTTP 超时已生效。" : "。")}",
             isError: false);
     }
 
@@ -520,7 +524,7 @@ public sealed class SettingsViewModel : ObservableObject
         string outputDirectory = Path.Combine(AutoLoginNet.AppPaths.RootDirectory, "Diagnostics");
         Directory.CreateDirectory(outputDirectory);
 
-        DiagnosticsBundleResult result = await _services.Diagnostics.CreateAsync(outputDirectory);
+        DiagnosticsBundleResult result = await _core.Diagnostics.CreateAsync(outputDirectory);
 
         ShowStatus(
             result.Succeeded ? "诊断包已导出" : "诊断包导出失败",
@@ -542,15 +546,15 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             UpdateChannel channel = value == 1 ? UpdateChannel.Beta : UpdateChannel.Stable;
-            _services.SetUpdateChannel(channel);
+            _update.SetUpdateChannel(channel);
 
-            SettingsSaveResult save = _services.SaveSettings(_services.Options);
+            SettingsSaveResult save = _core.SaveSettings(_core.Options);
             if (!save.Succeeded)
             {
                 // 保存失败就把下拉框与内存里的通道都恢复成切换前的值，避免界面与实际不一致
                 UpdateChannel previousChannel = channel == UpdateChannel.Beta ? UpdateChannel.Stable : UpdateChannel.Beta;
                 SetProperty(ref _updateChannelIndex, (int)previousChannel);
-                _services.SetUpdateChannel(previousChannel);
+                _update.SetUpdateChannel(previousChannel);
 
                 ShowStatus(
                     "更新通道未能保存",
@@ -579,11 +583,11 @@ public sealed class SettingsViewModel : ObservableObject
     {
         try
         {
-            _services.ReloadOptions();
+            _core.ReloadOptions();
             UpdateConfigCheckText();
 
             // 热重载可能改了更新通道，下拉框要跟着回到磁盘上的真实值
-            int channelIndex = _services.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
+            int channelIndex = _core.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
             if (channelIndex != _updateChannelIndex)
             {
                 SetProperty(ref _updateChannelIndex, channelIndex);
@@ -595,7 +599,7 @@ public sealed class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"重新加载配置失败：{ex}", "配置");
+            _core.Log.Error($"重新加载配置失败：{ex}", "配置");
             ShowStatus("重新加载配置失败", ex.Message, isError: true);
         }
     }
@@ -613,20 +617,20 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>带全局忙碌条地执行一次同步操作。</summary>
     private void RunWithBusy(Action action)
     {
-        _services.Busy.SetBusy(true);
+        _ui.Busy.SetBusy(true);
         try
         {
             action();
         }
         finally
         {
-            _services.Busy.SetBusy(false);
+            _ui.Busy.SetBusy(false);
         }
     }
 
     private async Task ResetWithConfirmAsync()
     {
-        bool confirmed = await _services.Dialog.ConfirmAsync(
+        bool confirmed = await _ui.Dialog.ConfirmAsync(
             "恢复默认配置",
             "将把认证服务器、工具地址等配置恢复为默认值（不会删除已保存的凭据）。确定继续吗？",
             "恢复默认");
@@ -647,33 +651,33 @@ public sealed class SettingsViewModel : ObservableObject
             return;
         }
 
-        bool confirmed = await _services.Dialog.ConfirmAsync(
+        bool confirmed = await _ui.Dialog.ConfirmAsync(
             "下载完成",
             "是否立即启动安装程序？\n\n安装向导启动后本程序会退出（升级安装需要先卸载旧版），请按向导提示完成安装。",
             "立即安装");
 
         if (!confirmed)
         {
-            await _services.Dialog.ShowMessageAsync(
+            await _ui.Dialog.ShowMessageAsync(
                 "安装包已下载",
                 $"安装包保存在：\n{installerPath}\n\n可随时双击运行安装。");
             return;
         }
 
-        if (!_services.Shell.TryRunFile(installerPath))
+        if (!_ui.Shell.TryRunFile(installerPath))
         {
-            await _services.Dialog.ShowMessageAsync(
+            await _ui.Dialog.ShowMessageAsync(
                 "无法启动安装程序",
                 $"安装包已下载到：\n{installerPath}\n\n请手动双击运行。");
             return;
         }
 
-        _services.Shutdown();
+        _ui.Shutdown();
     }
 
     private void UpdateConfigCheckText()
     {
-        ConfigCheckReport report = _services.ConfigCheck;
+        ConfigCheckReport report = _core.ConfigCheck;
         if (!report.HasIssues)
         {
             ConfigCheckText = "配置体检：未发现问题。";
@@ -692,8 +696,8 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>恢复默认配置（不含已保存的凭据）。</summary>
     public void ResetToDefaults()
     {
-        SettingsSaveResult result = _services.Settings.ResetToDefaults(new AppOptions());
-        _services.ConfigWatcher.NotifySelfWrite();
+        SettingsSaveResult result = _core.Settings.ResetToDefaults(new AppOptions());
+        _core.ConfigWatcher.NotifySelfWrite();
         AppOptions defaults = new();
         defaults.Normalize();
 
@@ -706,8 +710,8 @@ public sealed class SettingsViewModel : ObservableObject
 
         // 恢复默认配置时开发者日志随之关闭（默认 false）；内存配置同步，避免之后保存时把旧值写回
         _developerLog = defaults.Logging.DeveloperLog;
-        _services.Options.Logging.DeveloperLog = _developerLog;
-        _services.Log.SetVerbose(_developerLog);
+        _core.Options.Logging.DeveloperLog = _developerLog;
+        _core.Log.SetVerbose(_developerLog);
 
         OnPropertiesChanged(
             nameof(AuthHost),
@@ -739,5 +743,5 @@ public sealed class SettingsViewModel : ObservableObject
     }
 
     /// <summary>界面偏好变更后立即落盘（主题等无需点保存）。</summary>
-    private void Persist() => _services.UiSettings.Save();
+    private void Persist() => _ui.UiSettings.Save();
 }

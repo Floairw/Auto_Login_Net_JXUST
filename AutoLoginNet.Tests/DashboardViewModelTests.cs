@@ -172,5 +172,5 @@ public sealed class DashboardViewModelTests
     }
 
     private static DashboardViewModel CreateViewModel(FakeAppServices services)
-        => new(services, services.Connectivity);
+        => new(services, services, services, services.Connectivity);
 }

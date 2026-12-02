@@ -19,15 +19,17 @@ public sealed record AdapterPriorityRunResult(bool Success, string Message);
 /// </summary>
 public sealed class AdapterPriorityLauncher
 {
-    private readonly IAppServices _services;
+    private readonly INetworkToolsServices _network;
+    private readonly ICoreServices _core;
 
-    public AdapterPriorityLauncher(IAppServices services)
+    public AdapterPriorityLauncher(INetworkToolsServices network, ICoreServices core)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _network = network ?? throw new ArgumentNullException(nameof(network));
+        _core = core ?? throw new ArgumentNullException(nameof(core));
     }
 
     /// <summary>磁盘上是否有可恢复的跃点快照。</summary>
-    public bool HasSnapshot => _services.AdapterPriority.HasSnapshot;
+    public bool HasSnapshot => _network.AdapterPriority.HasSnapshot;
 
     /// <summary>跃点操作是否正在进行（1 表示进行中）。两个入口共用同一把闸。</summary>
     private static int _operationRunning;
@@ -66,7 +68,7 @@ public sealed class AdapterPriorityLauncher
             return new AdapterPriorityRunResult(false, "没有指定上网网卡，无法设为系统首选。");
         }
 
-        AdapterPriorityOutcome outcome = await _services.AdapterPriority.ApplyPreferredAsync(adapterName);
+        AdapterPriorityOutcome outcome = await _network.AdapterPriority.ApplyPreferredAsync(adapterName);
         string message = Compose(outcome.Message, adapterDisplay);
         Log(AdapterPriorityPlanner.ApplyAction, adapterName, outcome.Success, message);
         return new AdapterPriorityRunResult(outcome.Success, message);
@@ -93,7 +95,7 @@ public sealed class AdapterPriorityLauncher
     /// <summary>不带闸的实现；调用方必须已经持有闸。</summary>
     internal async Task<AdapterPriorityRunResult> RestoreCoreAsync()
     {
-        AdapterPriorityOutcome outcome = await _services.AdapterPriority.RestoreAsync();
+        AdapterPriorityOutcome outcome = await _network.AdapterPriority.RestoreAsync();
         Log(AdapterPriorityPlanner.RestoreAction, null, outcome.Success, outcome.Message);
         return new AdapterPriorityRunResult(outcome.Success, outcome.Message);
     }
@@ -110,11 +112,11 @@ public sealed class AdapterPriorityLauncher
         string text = $"系统首选网卡（{action}）{level}：{name}，{message}";
         if (success)
         {
-            _services.Log.Info(text, "网络");
+            _core.Log.Info(text, "网络");
         }
         else
         {
-            _services.Log.Warn(text, "网络");
+            _core.Log.Warn(text, "网络");
         }
     }
 }

@@ -15,16 +15,22 @@ namespace AutoLoginNet.Presentation.Services;
 /// </summary>
 public sealed class AdapterSwitcher
 {
-    private readonly IAppServices _services;
+    private readonly ICoreServices _core;
+    private readonly INetworkToolsServices _network;
+    private readonly IUiServices _ui;
 
-    public AdapterSwitcher(IAppServices services)
-        => _services = services ?? throw new ArgumentNullException(nameof(services));
+    public AdapterSwitcher(ICoreServices core, INetworkToolsServices network, IUiServices ui)
+    {
+        _core = core ?? throw new ArgumentNullException(nameof(core));
+        _network = network ?? throw new ArgumentNullException(nameof(network));
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
+    }
 
     /// <summary>手动指定的网卡名称；空字符串表示自动（按路由表选择）。</summary>
-    public string PreferredName => _services.UiSettings.Current.NetworkAdapterName ?? string.Empty;
+    public string PreferredName => _ui.UiSettings.Current.NetworkAdapterName ?? string.Empty;
 
     /// <summary>当前可选的候选网卡（已连接、有 IPv4 地址）。</summary>
-    public IReadOnlyList<AdapterInfo> ListAdapters() => _services.AdapterResolver.ListAdapters();
+    public IReadOnlyList<AdapterInfo> ListAdapters() => _network.AdapterResolver.ListAdapters();
 
     /// <summary>保存选择；<paramref name="name"/> 为 null 或空表示改回自动选择。</summary>
     public void Select(string? name)
@@ -35,9 +41,9 @@ public sealed class AdapterSwitcher
             return;
         }
 
-        _services.UiSettings.Current.NetworkAdapterName = normalized;
-        _services.UiSettings.Save();
-        _services.Log.Info(
+        _ui.UiSettings.Current.NetworkAdapterName = normalized;
+        _ui.UiSettings.Save();
+        _core.Log.Info(
             normalized.Length == 0 ? "上网网卡改为自动选择" : $"上网网卡改为「{normalized}」",
             "网络");
     }
@@ -60,12 +66,12 @@ public sealed class AdapterSwitcher
             }
 
             // 不回退：DNS 测试与修改都必须落在用户指定的那张网卡上
-            _services.Log.Warn($"指定的上网网卡「{preferred}」不存在或未连接，已跳过（不会改用其他网卡）", "网络");
+            _core.Log.Warn($"指定的上网网卡「{preferred}」不存在或未连接，已跳过（不会改用其他网卡）", "网络");
             return null;
         }
 
-        return await _services.AdapterResolver
-            .ResolveAsync(_services.Options.Auth.Host, cancellationToken)
+        return await _network.AdapterResolver
+            .ResolveAsync(_core.Options.Auth.Host, cancellationToken)
             .ConfigureAwait(false);
     }
 }

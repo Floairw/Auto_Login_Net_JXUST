@@ -85,7 +85,7 @@ public sealed partial class MainWindow : Window
         Nav.SelectedItem = Nav.MenuItems[0];
         Navigate("dashboard");
 
-        _adapterSwitchService = new AdapterSwitchService(App.Services);
+        _adapterSwitchService = new AdapterSwitchService(App.Services, App.Services, App.Services);
 
         // 托盘：左键/双击还原窗口，右键菜单可还原、切换上网网卡或退出
         _tray = enableTray

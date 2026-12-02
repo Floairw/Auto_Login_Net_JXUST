@@ -59,7 +59,8 @@ public sealed class LogsViewModel : ObservableObject
     private const int MaxVisible = 2000;
     private const int StatusRefreshInterval = 25;
 
-    private readonly IAppServices _services;
+    private readonly ICoreServices _core;
+    private readonly IUiServices _ui;
     private readonly List<LogEntry> _all = new();
     private readonly object _sync = new();
 
@@ -73,15 +74,16 @@ public sealed class LogsViewModel : ObservableObject
     private bool _autoScroll = true;
     private bool _isPinnedToBottom = true;
 
-    public LogsViewModel(IAppServices services)
+    public LogsViewModel(ICoreServices core, IUiServices ui)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
-        Dispatcher = services.Dispatcher;
+        _core = core ?? throw new ArgumentNullException(nameof(core));
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        Dispatcher = ui.Dispatcher;
 
         Filter = new LogFilter();
         Filter.PropertyChanged += (_, _) => Rebuild();
 
-        _services.Log.EntryWritten += OnEntryWritten;
+        _core.Log.EntryWritten += OnEntryWritten;
     }
 
     /// <summary>一批新记录已推送到界面后触发，供界面执行自动滚动。</summary>
@@ -98,7 +100,7 @@ public sealed class LogsViewModel : ObservableObject
 
     public LogFilter Filter { get; }
 
-    public string LogFilePath => _services.Log.LogFilePath;
+    public string LogFilePath => _core.Log.LogFilePath;
 
     public string StatusText
     {
@@ -144,8 +146,8 @@ public sealed class LogsViewModel : ObservableObject
         // 此时再改 _all 和 ObservableCollection 才是安全的。
         IReadOnlyList<LogEntry> loaded = await Task.Run(() =>
         {
-            IReadOnlyList<LogEntry> fromDisk = _services.Log.ReadFromDisk(MaxVisible);
-            IReadOnlyList<LogEntry> buffered = _services.Log.GetRecent();
+            IReadOnlyList<LogEntry> fromDisk = _core.Log.ReadFromDisk(MaxVisible);
+            IReadOnlyList<LogEntry> buffered = _core.Log.GetRecent();
             return Merge(fromDisk, buffered);
         });
 
@@ -217,7 +219,7 @@ public sealed class LogsViewModel : ObservableObject
     /// <summary>清空内存与磁盘日志（确认流程由调用方负责）。</summary>
     public async Task ClearAsync()
     {
-        bool confirmed = await _services.Dialog.ConfirmAsync(
+        bool confirmed = await _ui.Dialog.ConfirmAsync(
             "清空日志",
             "将删除内存缓存与磁盘上的全部日志文件，确定继续吗？",
             "清空");
@@ -227,7 +229,7 @@ public sealed class LogsViewModel : ObservableObject
             return;
         }
 
-        _services.Log.Clear();
+        _core.Log.Clear();
 
         lock (_sync)
         {
@@ -363,7 +365,7 @@ public sealed class LogsViewModel : ObservableObject
 
         StatusText = total == 0
             ? "暂无日志记录"
-            : $"显示 {Entries.Count} / 共 {total} 条 · {_services.Log.LogFilePath}";
+            : $"显示 {Entries.Count} / 共 {total} 条 · {_core.Log.LogFilePath}";
         OnPropertyChanged(nameof(IsEmpty));
     }
 }

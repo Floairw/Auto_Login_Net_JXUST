@@ -13,7 +13,9 @@ public sealed record AdapterChoice(string? Name, string Label);
 /// <summary>网络工具页视图模型：DNS 优选、网速测试与网络诊断。</summary>
 public sealed partial class NetworkToolsViewModel : ObservableObject
 {
-    private readonly IAppServices _services;
+    private readonly ICoreServices _core;
+    private readonly INetworkToolsServices _network;
+    private readonly IUiServices _ui;
 
     /// <summary>上网网卡偏好：托盘菜单与这里共用同一份设置。</summary>
     private readonly AdapterSwitcher _adapterSwitcher;
@@ -45,19 +47,22 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
     private const string NetworkWriteBusyText = "上一次网络设置操作尚未完成，请稍候再试。";
 
-    public NetworkToolsViewModel(IAppServices services)
+    public NetworkToolsViewModel(INetworkToolsServices network, ICoreServices core, IUiServices ui)
     {
-        _services = services ?? throw new ArgumentNullException(nameof(services));
-        _adapterSwitcher = new AdapterSwitcher(services);
-        _switchService = new AdapterSwitchService(services);
-        _priorityLauncher = new AdapterPriorityLauncher(services);
+        _core = core ?? throw new ArgumentNullException(nameof(core));
+        _network = network ?? throw new ArgumentNullException(nameof(network));
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
 
-        foreach (DnsProvider provider in services.DnsService.Providers)
+        _adapterSwitcher = new AdapterSwitcher(core, network, ui);
+        _switchService = new AdapterSwitchService(core, network, ui);
+        _priorityLauncher = new AdapterPriorityLauncher(network, core);
+
+        foreach (DnsProvider provider in _network.DnsService.Providers)
         {
             DnsCandidates.Add(new DnsCandidateEntry(provider));
         }
 
-        _pingTarget = services.Options.Tools.PingTargets.FirstOrDefault() ?? "baidu.com";
+        _pingTarget = _core.Options.Tools.PingTargets.FirstOrDefault() ?? "baidu.com";
 
         // 改系统设置的按钮走命令：执行期自锁 + 统一的确认、忙碌条与错误日志
         MeasureCommand = new AsyncRelayCommand(
@@ -117,7 +122,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>当前偏好的网卡名称，空字符串表示自动选择。</summary>
     public string PreferredAdapterName => _adapterSwitcher.PreferredName;
 
-    public IReadOnlyList<string> PingTargets => _services.Options.Tools.PingTargets;
+    public IReadOnlyList<string> PingTargets => _core.Options.Tools.PingTargets;
 
     public string AdapterText
     {
@@ -151,7 +156,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// 每次读取文件系统再判断最便宜也最不会骗人。
     /// </para>
     /// </summary>
-    public bool CanRestoreAdapterPriority => _services.AdapterPriority.HasSnapshot;
+    public bool CanRestoreAdapterPriority => _network.AdapterPriority.HasSnapshot;
 
     public bool IsMeasuring
     {
@@ -205,7 +210,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"初始化网络工具页失败：{ex.Message}", "网络工具");
+            _core.Log.Error($"初始化网络工具页失败：{ex.Message}", "网络工具");
             AdapterText = "网卡解析失败";
         }
         // hosts 与 SNI 状态分开兜底：任一查询失败都不该让整页加载变成崩溃
@@ -215,7 +220,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"刷新 hosts 状态失败：{ex}", "网络工具");
+            _core.Log.Error($"刷新 hosts 状态失败：{ex}", "网络工具");
         }
 
         try
@@ -224,7 +229,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _services.Log.Error($"刷新 SNI 修复状态失败：{ex}", "网络工具");
+            _core.Log.Error($"刷新 SNI 修复状态失败：{ex}", "网络工具");
         }
     }
 
@@ -363,7 +368,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         catch (Exception ex)
         {
             DnsStatus = $"测试失败：{ex.Message}";
-            _services.Log.Error($"DNS 延迟测试失败：{ex.Message}", "DNS");
+            _core.Log.Error($"DNS 延迟测试失败：{ex.Message}", "DNS");
         }
         finally
         {
@@ -429,7 +434,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
 
         // 应用清单为 requireAdministrator，直接写入即可
-        bool ok = await _services.DnsService.ApplyAsync(target, dns);
+        bool ok = await _network.DnsService.ApplyAsync(target, dns);
         DnsStatus = ok ? $"已应用：{dns.AddressText}" : "应用失败，请查看日志了解详情。";
         await RefreshCurrentDnsAsync();
     }
@@ -447,7 +452,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        bool ok = await _services.DnsService.ResetToAutomaticAsync(target);
+        bool ok = await _network.DnsService.ResetToAutomaticAsync(target);
         DnsStatus = ok ? "已将 DNS 改为自动获取(DHCP)。" : "改为自动获取失败，请查看日志。";
         await RefreshCurrentDnsAsync();
     }
@@ -512,14 +517,14 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>带全局忙碌条地执行一次操作。</summary>
     private async Task RunWithBusyAsync(Func<Task> action)
     {
-        _services.Busy.SetBusy(true);
+        _ui.Busy.SetBusy(true);
         try
         {
             await action();
         }
         finally
         {
-            _services.Busy.SetBusy(false);
+            _ui.Busy.SetBusy(false);
         }
     }
 
@@ -533,11 +538,11 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     private Action<Exception> LogCommandError(string operation)
-        => ex => _services.Log.Error($"{operation}时出错：{ex}", "网络");
+        => ex => _core.Log.Error($"{operation}时出错：{ex}", "网络");
 
     private async Task SetSystemPreferredWithConfirmAsync()
     {
-        bool confirmed = await _services.Dialog.ConfirmAsync(
+        bool confirmed = await _ui.Dialog.ConfirmAsync(
             "设为系统首选网卡",
             "将修改系统 IPv4 接口跃点：选定的上网网卡改为 10，其余已连接网卡改为 9000，"
             + "让系统优先从这张网卡上网。\n\n"
@@ -555,7 +560,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
     private async Task RestoreAdapterPriorityWithConfirmAsync()
     {
-        bool confirmed = await _services.Dialog.ConfirmAsync(
+        bool confirmed = await _ui.Dialog.ConfirmAsync(
             "恢复系统自动跃点",
             "将按上次应用前保存的快照，把各网卡的 IPv4 接口跃点恢复成原值，系统重新按默认跃点自动选路。\n\n"
             + "是否继续？",
@@ -576,13 +581,13 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         {
             // 状态文本先写：对话框不可用（窗口未就绪/已有对话框）时用户仍能看到原因
             HostsStatus = "没有可用的 hosts 备份：备份只在写入托管块且内容发生变化时自动生成。";
-            await _services.Dialog.ShowMessageAsync(
+            await _ui.Dialog.ShowMessageAsync(
                 "没有可用的 hosts 备份",
                 "备份只在写入托管块且内容发生变化时自动生成；如果从未开启过「校内域名解析」，就没有可还原的内容。");
             return;
         }
 
-        bool confirmed = await _services.Dialog.ConfirmAsync(
+        bool confirmed = await _ui.Dialog.ConfirmAsync(
             "从备份还原 hosts",
             $"将把 hosts 恢复为备份 {backup} 的内容。\n\n还原前会把当前 hosts 另存为备份，操作可撤销。确定继续吗？",
             "还原");
@@ -640,20 +645,20 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        DnsPair? current = await _services.DnsService.GetCurrentDnsAsync(_adapter.Value);
+        DnsPair? current = await _network.DnsService.GetCurrentDnsAsync(_adapter.Value);
         CurrentDnsText = current?.ToString() ?? "未获取到 DNS";
     }
 
     // ---------------- hosts 域名解析 ----------------
 
     /// <summary>hosts 功能是否可用（配置可关闭）。</summary>
-    public bool HostsFeatureEnabled => _services.Options.Hosts.Enabled;
+    public bool HostsFeatureEnabled => _core.Options.Hosts.Enabled;
 
     /// <summary>内置的域名映射规则，用于界面预览。</summary>
-    public IReadOnlyList<HostsEntry> HostsEntries => _services.HostsFile.DefaultEntries;
+    public IReadOnlyList<HostsEntry> HostsEntries => _core.HostsFile.DefaultEntries;
 
     /// <summary>hosts 文件路径（界面展示）。</summary>
-    public string HostsFilePath => _services.HostsFile.FilePath;
+    public string HostsFilePath => _core.HostsFile.FilePath;
 
     /// <summary>当前是否已写入托管块（用于开关的初始位置）。</summary>
     public bool HostsIsOn => _hostsState == HostsState.Applied;
@@ -681,7 +686,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        HostsStatusInfo info = await _services.HostsFile.GetStatusInfoAsync();
+        HostsStatusInfo info = await _core.HostsFile.GetStatusInfoAsync();
         _hostsState = info.State;
         _hostsAlreadyMapped = info.AlreadyMappedCount;
 
@@ -731,8 +736,8 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
         // 应用清单为 requireAdministrator，直接写入即可
         HostsApplyResult result = enable
-            ? await _services.HostsFile.ApplyAsync()
-            : await _services.HostsFile.RestoreAsync();
+            ? await _core.HostsFile.ApplyAsync()
+            : await _core.HostsFile.RestoreAsync();
 
         // 先刷新状态再写结论：RefreshHostsAsync 会重写 HostsStatus，
         // 反过来会把刚写入失败的原因覆盖掉
@@ -743,7 +748,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>最近一次 hosts 备份的说明（用于确认对话框）；没有备份时返回 null。</summary>
     public string? DescribeLatestHostsBackup()
     {
-        IReadOnlyList<HostsBackupInfo> backups = _services.HostsFile.ListBackups();
+        IReadOnlyList<HostsBackupInfo> backups = _core.HostsFile.ListBackups();
         return backups.Count == 0
             ? null
             : $"{backups[0].CreatedAt:yyyy-MM-dd HH:mm:ss}（{backups[0].SizeBytes / 1024.0:F1} KB）";
@@ -761,7 +766,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
     private async Task<bool> RestoreLatestHostsBackupCoreAsync()
     {
-        IReadOnlyList<HostsBackupInfo> backups = _services.HostsFile.ListBackups();
+        IReadOnlyList<HostsBackupInfo> backups = _core.HostsFile.ListBackups();
         if (backups.Count == 0)
         {
             HostsStatus = "没有可用的 hosts 备份：备份只在写入托管块且内容发生变化时自动生成。";
@@ -769,7 +774,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
 
         HostsBackupInfo latest = backups[0];
-        HostsApplyResult result = await _services.HostsFile.RestoreFromBackupAsync(latest.FilePath);
+        HostsApplyResult result = await _core.HostsFile.RestoreFromBackupAsync(latest.FilePath);
 
         // RefreshHostsAsync 会重写状态文本，先刷新再覆盖成带备份时间的结论
         await RefreshHostsAsync();
@@ -785,7 +790,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         PingResult = $"正在测试 {PingTarget} …";
         try
         {
-            ProbeResult result = await _services.PingService.PingAsync(PingTarget);
+            ProbeResult result = await _network.PingService.PingAsync(PingTarget);
             PingResult = result.Summary;
         }
         catch (Exception ex)
@@ -800,7 +805,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         {
             // 用真实的 UDP DNS 查询计时：ICMP 会被多数公共 DNS 丢弃，不能作为可用性依据；
             // 绑定上网网卡自己的地址，保证测的是这张网卡而不是系统路由表挑的那张
-            ProbeResult result = await _services.DnsLatencyProbe.MeasureAsync(slot.Address, 2000, sourceAddress);
+            ProbeResult result = await _network.DnsLatencyProbe.MeasureAsync(slot.Address, 2000, sourceAddress);
             slot.Apply(result);
         }
         catch

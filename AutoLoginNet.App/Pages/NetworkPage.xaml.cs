@@ -11,7 +11,7 @@ public sealed partial class NetworkPage : Page
 {
     public NetworkPage()
     {
-        ViewModel = new NetworkToolsViewModel(App.Services);
+        ViewModel = new NetworkToolsViewModel(App.Services, App.Services, App.Services);
         InitializeComponent();
 
         PingTargetCombo.ItemsSource = ViewModel.PingTargets;

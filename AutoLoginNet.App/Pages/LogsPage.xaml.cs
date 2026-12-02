@@ -18,7 +18,7 @@ public sealed partial class LogsPage : Page
 
     public LogsPage()
     {
-        ViewModel = new LogsViewModel(App.Services);
+        ViewModel = new LogsViewModel(App.Services, App.Services);
         InitializeComponent();
 
         LevelCombo.ItemsSource = new List<string> { "全部", "调试及以上", "信息及以上", "警告及以上", "仅错误" };
