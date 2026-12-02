@@ -143,6 +143,24 @@ public sealed class SilentLoginRunnerTests
     }
 
     [TestMethod]
+    public async Task RunAsync_RequestTimeout_IsTreatedAsTransient()
+    {
+        // HttpClient 超时抛的是 TaskCanceledException（不是 HttpRequestException），
+        // 开机瞬间网络未就绪时最常见的就是这种失败，必须重试而不是直接放弃
+        var login = new FakeLoginService(attempt =>
+            attempt < 2 ? throw new TaskCanceledException("请求超时") : LoginStatus.Success);
+
+        var delays = new List<int>();
+        var runner = NewRunner(login, options: Options(retryCount: 2, retryDelaySeconds: 1), delays: delays);
+
+        SilentLoginOutcome outcome = await runner.RunAsync(Credential);
+
+        Assert.AreEqual(0, outcome.ExitCode, "请求超时应触发重试");
+        Assert.AreEqual(2, login.CallCount);
+        Assert.AreEqual(1, delays.Count, "超时后应等待一次重试间隔");
+    }
+
+    [TestMethod]
     public async Task RunAsync_AlwaysSkipsNetworkCheckInsideLoginService()
     {
         // 静默登录已经自己做过网络判定，不应让 LoginService 再探测一次

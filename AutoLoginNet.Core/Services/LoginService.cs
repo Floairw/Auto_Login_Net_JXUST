@@ -71,11 +71,23 @@ public sealed class LoginService : ILoginService
 
         // 认证成功后立即落盘，保证下次开机自启可直接登录。
         // AlreadyOnline 也保存：它是服务器按当前 IP 已在线推断的状态、没有校验密码，
-        // 但若此处不保存，已在线状态下的登录永远不会落盘，重启后读不到凭据；
-        // 若这组密码已失效，下次真实认证会明确失败并提示重新输入。
-        if (result.Status is LoginStatus.Success or LoginStatus.AlreadyOnline)
+        // 但若此处不保存，已在线状态下的登录永远不会落盘，重启后读不到凭据。
+        // 例外：磁盘上已有同账号同运营商的凭据时不覆盖——已在线不校验密码，
+        // 此时用户在界面上输错了密码也会被判为「已在线」，覆盖会把原本可用的凭据改坏。
+        if (result.Status is LoginStatus.Success)
         {
             _credentialStore.Save(userName, password, @operator);
+        }
+        else if (result.Status is LoginStatus.AlreadyOnline)
+        {
+            LoginCredential? existing = _credentialStore.Load();
+            bool sameAccount = existing is not null
+                && string.Equals(existing.UserName, userName, StringComparison.Ordinal)
+                && existing.Operator == @operator;
+            if (!sameAccount)
+            {
+                _credentialStore.Save(userName, password, @operator);
+            }
         }
 
         return new LoginAttempt(result, snapshot, startedAt);

@@ -49,6 +49,42 @@ public sealed class LoginServiceTests
     }
 
     [TestMethod]
+    public async Task LoginAsync_AlreadyOnlineWithSameAccount_KeepsSavedPassword()
+    {
+        // 已在线不会校验密码：此时用户输错密码也会被判为「已在线」，
+        // 不能把磁盘上原本可用的凭据覆盖成错误密码
+        using var dir = new TempDirectory();
+        var store = new JsonCredentialStore(dir.File("c.json"), new FakeCredentialProtector(), new RecordingLogService());
+        store.Save("2024001", "correct-password", OperatorKind.Campus);
+
+        var service = new LoginService(new StubAuthenticator(LoginStatus.AlreadyOnline), new StubDetector(), store, new RecordingLogService());
+
+        await service.LoginAsync("2024001", "wrong-password", OperatorKind.Campus);
+
+        LoginCredential? saved = store.Load();
+        Assert.IsNotNull(saved);
+        Assert.AreEqual("correct-password", saved!.Password, "同账号已在线时不应覆盖已保存的密码");
+    }
+
+    [TestMethod]
+    public async Task LoginAsync_AlreadyOnlineWithDifferentOperator_UpdatesCredential()
+    {
+        // 换了运营商属于真实的账号变化，应当写入新凭据
+        using var dir = new TempDirectory();
+        var store = new JsonCredentialStore(dir.File("c.json"), new FakeCredentialProtector(), new RecordingLogService());
+        store.Save("2024001", "campus-password", OperatorKind.Campus);
+
+        var service = new LoginService(new StubAuthenticator(LoginStatus.AlreadyOnline), new StubDetector(), store, new RecordingLogService());
+
+        await service.LoginAsync("2024001", "telecom-password", OperatorKind.Telecom);
+
+        LoginCredential? saved = store.Load();
+        Assert.IsNotNull(saved);
+        Assert.AreEqual(OperatorKind.Telecom, saved!.Operator);
+        Assert.AreEqual("telecom-password", saved.Password);
+    }
+
+    [TestMethod]
     public async Task LoginAsync_DetectsNetworkByDefault()
     {
         var detector = new StubDetector();

@@ -112,10 +112,12 @@ public sealed class SilentLoginRunner
             {
                 throw;
             }
-            catch (HttpRequestException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
-                // 网络类异常同样属于可重试的瞬时故障
-                result = LoginResult.NetworkFailure("请求认证服务器失败", TimeSpan.Zero);
+                // 网络类异常同样属于可重试的瞬时故障。
+                // 注意 HttpClient 超时抛的是 TaskCanceledException（OperationCanceledException 的子类），
+                // 只捕 HttpRequestException 会让开机自启在超时后直接放弃重试。
+                result = LoginResult.NetworkFailure($"请求认证服务器失败：{ex.Message}", TimeSpan.Zero);
             }
 
             if (!result.IsTransient)

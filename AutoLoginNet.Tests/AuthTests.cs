@@ -55,6 +55,51 @@ public sealed class DrComParserTests
         => Assert.AreEqual(LoginStatus.Success, DrComResponseParser.Parse("{\"result\":\"1\",\"msg\":\"ok\"}").Status);
 
     [TestMethod]
+    public void Parse_BareJsonWithParenthesesInMessage_IsNotTruncated()
+    {
+        // 纯 JSON 里出现括号时不能按「首个 ( 到末个 )」截取，否则合法响应会被切碎、原因丢失
+        const string body = "{\"result\":\"0\",\"msg\":\"账号或密码错误(连续失败 3 次)\"}";
+
+        Assert.AreEqual(LoginStatus.InvalidCredentials, DrComResponseParser.Parse(body).Status);
+    }
+
+    [TestMethod]
+    public void Parse_JsonpWithParenthesesInMessage_StillParses()
+    {
+        const string body = "dr1003({\"result\":\"0\",\"msg\":\"账号或密码错误(连续失败 3 次)\"})";
+
+        Assert.AreEqual(LoginStatus.InvalidCredentials, DrComResponseParser.Parse(body).Status);
+    }
+
+    [TestMethod]
+    public void Parse_NumericReturnCodeTwo_IsAlreadyOnline()
+    {
+        // 部分门户把 ret_code 写成数字，只认字符串会漏掉「IP 已在线」
+        Assert.AreEqual(
+            LoginStatus.AlreadyOnline,
+            DrComResponseParser.Parse("{\"result\":\"0\",\"ret_code\":2,\"msg\":\"\"}").Status);
+    }
+
+    [TestMethod]
+    public void Parse_AuthFailedWithReturnCodeTwo_IsNotAlreadyOnline()
+    {
+        // result=2 是认证失败；即使响应同时带 ret_code=2，也不能按「已在线」放过
+        Assert.AreEqual(
+            LoginStatus.InvalidCredentials,
+            DrComResponseParser.Parse("{\"result\":\"2\",\"ret_code\":\"2\",\"msg\":\"认证被拒绝\"}").Status);
+    }
+
+    [TestMethod]
+    public void Parse_HttpError_IsNotTreatedAsSuccess()
+    {
+        // 网关错误页里可能恰好带 result=1，HTTP 错误必须压过业务码
+        LoginResult result = DrComResponseParser.Parse("{\"result\":\"1\",\"msg\":\"ok\"}", httpStatusCode: 500);
+
+        Assert.AreEqual(LoginStatus.Rejected, result.Status);
+        Assert.IsTrue(result.RawMessage.Contains("HTTP 500", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void Parse_KeepsRawResponseForDiagnostics()
     {
         const string body = "dr1003({\"result\":\"0\",\"msg\":\"密码错误\"})";

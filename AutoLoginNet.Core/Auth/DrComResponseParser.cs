@@ -41,10 +41,22 @@ public static class DrComResponseParser
             };
         }
 
+        LoginStatus status = MapStatus(code, message, returnCode);
+
+        // 业务码再怎么像成功，HTTP 错误的响应都不算登录成功：
+        // 网关/代理返回的 5xx 页面里可能恰好带着 {"result":"1"} 之类的片段。
+        string rawMessage = string.Empty;
+        if (httpStatusCode >= 400 && status is LoginStatus.Success or LoginStatus.AlreadyOnline)
+        {
+            status = LoginStatus.Rejected;
+            rawMessage = $"认证服务器返回 HTTP {httpStatusCode}，响应内容不作为登录成功处理";
+        }
+
         return new LoginResult
         {
-            Status = MapStatus(code, message, returnCode),
+            Status = status,
             ServerMessage = message,
+            RawMessage = rawMessage,
             RawResponse = body,
             HttpStatusCode = httpStatusCode,
         };
@@ -74,8 +86,11 @@ public static class DrComResponseParser
             return LoginStatus.Success;
         }
 
-        // ret_code=2 表示该 IP 已在线上（无需重复认证）
-        if (retCode == AlreadyOnlineReturnCode)
+        // ret_code=2 表示该 IP 已在线上（无需重复认证）。
+        // 但认证失败码 2 / 计费阻断码 3 的响应也可能带 ret_code，此时不能按「已在线」放过。
+        if (retCode == AlreadyOnlineReturnCode
+            && normalizedCode != CodeAuthFailed
+            && normalizedCode != CodeBillingBlocked)
         {
             return LoginStatus.AlreadyOnline;
         }
@@ -134,11 +149,17 @@ public static class DrComResponseParser
         returnCode = string.Empty;
 
         string json = body.Trim();
-        int open = json.IndexOf('(');
-        int close = json.LastIndexOf(')');
-        if (open >= 0 && close > open)
+
+        // 只有形如 dr1003({...}) 的 JSONP 才剥外壳：JSON 正文本身可能含括号（例如 msg 里写「(密码错误)」），
+        // 无条件按首尾括号截取会把合法 JSON 切碎，导致本可识别的失败原因退化成「无法解析」。
+        if (json.Length > 0 && json[0] != '{')
         {
-            json = json[(open + 1)..close];
+            int open = json.IndexOf('(');
+            int close = json.LastIndexOf(')');
+            if (open >= 0 && close > open)
+            {
+                json = json[(open + 1)..close].Trim();
+            }
         }
 
         try
@@ -164,10 +185,15 @@ public static class DrComResponseParser
                 message = messageElement.GetString() ?? string.Empty;
             }
 
-            if (root.TryGetProperty("ret_code", out var returnCodeElement)
-                && returnCodeElement.ValueKind == JsonValueKind.String)
+            if (root.TryGetProperty("ret_code", out var returnCodeElement))
             {
-                returnCode = returnCodeElement.GetString() ?? string.Empty;
+                // 部分门户把 ret_code 写成数字，只认字符串会漏掉「IP 已在线」
+                returnCode = returnCodeElement.ValueKind switch
+                {
+                    JsonValueKind.String => returnCodeElement.GetString() ?? string.Empty,
+                    JsonValueKind.Number => returnCodeElement.GetRawText(),
+                    _ => string.Empty,
+                };
             }
 
             return true;
