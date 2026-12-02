@@ -176,32 +176,6 @@ public sealed partial class LogsPage : Page
         };
     }
 
-    private async void Refresh_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await ViewModel.RefreshAsync();
-            ScrollToLatestIfPinned();
-        }
-        catch (Exception ex)
-        {
-            App.Services?.Log.Error($"刷新运行日志失败：{ex}", "日志");
-        }
-    }
-
-    private async void Clear_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await ViewModel.ClearAsync();
-        }
-        catch (Exception ex)
-        {
-            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
-            App.Services?.Log.Error($"清空日志失败：{ex}", "日志");
-        }
-    }
-
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
         => ShellHelper.OpenFolder(AppPaths.LogDirectory);
 }

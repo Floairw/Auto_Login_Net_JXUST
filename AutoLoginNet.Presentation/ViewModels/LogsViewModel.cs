@@ -84,7 +84,23 @@ public sealed class LogsViewModel : ObservableObject
         Filter.PropertyChanged += (_, _) => Rebuild();
 
         _core.Log.EntryWritten += OnEntryWritten;
+
+        RefreshCommand = new AsyncRelayCommand(
+            RefreshAsync,
+            null,
+            ex => _core.Log.Error($"刷新日志失败：{ex}", "日志"));
+
+        ClearCommand = new AsyncRelayCommand(
+            ClearAsync,
+            null,
+            ex => _core.Log.Error($"清空日志失败：{ex}", "日志"));
     }
+
+    /// <summary>重新读取磁盘日志。</summary>
+    public AsyncRelayCommand RefreshCommand { get; }
+
+    /// <summary>清空日志（确认流程在 ClearAsync 内部）。</summary>
+    public AsyncRelayCommand ClearCommand { get; }
 
     /// <summary>一批新记录已推送到界面后触发，供界面执行自动滚动。</summary>
     public event EventHandler? Flushed;
