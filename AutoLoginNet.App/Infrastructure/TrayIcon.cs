@@ -43,6 +43,13 @@ public sealed class TrayIcon : IDisposable
     private const uint NIF_ICON = 0x00000002;
     private const uint NIF_TIP = 0x00000004;
 
+    /// <summary>使用托盘气泡（Windows 10/11 上会转成通知中心里的通知）。</summary>
+    private const uint NIF_INFO = 0x00000010;
+
+    private const uint NIIF_INFO = 0x00000001;
+    private const uint NIIF_WARNING = 0x00000002;
+    private const uint NIIF_ERROR = 0x00000003;
+
     private const uint NIM_ADD = 0x00000000;
     private const uint NIM_MODIFY = 0x00000001;
     private const uint NIM_DELETE = 0x00000002;
@@ -337,6 +344,45 @@ public sealed class TrayIcon : IDisposable
         szInfo = string.Empty,
         szInfoTitle = string.Empty,
     };
+
+    /// <summary>
+    /// 弹一条托盘气泡通知。窗口在托盘里或程序在后台时，这是唯一能让用户看到结果的渠道。
+    /// </summary>
+    /// <param name="title">标题，超过 63 个字符会截断。</param>
+    /// <param name="message">正文，超过 255 个字符会截断。</param>
+    /// <param name="isError">true 显示错误图标，否则信息图标。</param>
+    public bool ShowBalloon(string title, string message, bool isError = false)
+    {
+        if (_disposed || !_added)
+        {
+            return false;
+        }
+
+        NOTIFYICONDATAW data = CreateNotificationData(NIF_INFO);
+        data.szInfoTitle = Truncate(title, 63);
+        data.szInfo = Truncate(message, 255);
+        data.dwInfoFlags = isError ? NIIF_ERROR : NIIF_INFO;
+
+        try
+        {
+            return Shell_NotifyIconW(NIM_MODIFY, ref data);
+        }
+        catch
+        {
+            // 通知失败不影响主流程（例如资源管理器刚重启、图标尚未恢复）
+            return false;
+        }
+    }
+
+    private static string Truncate(string text, int maxLength)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        return text.Length <= maxLength ? text : text[..maxLength];
+    }
 
     private static string TruncateTip(string text)
     {

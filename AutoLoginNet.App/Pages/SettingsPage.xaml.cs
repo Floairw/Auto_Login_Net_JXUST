@@ -11,6 +11,21 @@ public sealed partial class SettingsPage : Page
     private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
         => AutoLoginNet.App.Infrastructure.ShellHelper.OpenFolder(AutoLoginNet.AppPaths.LogDirectory);
 
+    private async void ExportDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await ViewModel.ExportDiagnosticsAsync();
+        }
+        catch (Exception ex)
+        {
+            // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
+            App.Services?.Log.Error($"导出诊断包失败：{ex}", "诊断");
+        }
+    }
+
+    private void ReloadConfig_Click(object sender, RoutedEventArgs e) => ViewModel.ReloadConfig();
+
     private bool _initializing = true;
 
     public SettingsPage()

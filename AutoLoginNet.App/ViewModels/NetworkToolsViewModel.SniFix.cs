@@ -205,6 +205,56 @@ public sealed partial class NetworkToolsViewModel
             : await _services.HostsFile.ApplyBlockAsync(HostsBlocks.SniFix, entries);
     }
 
+    /// <summary>
+    /// 跑一次 SNI 修复自检：分组配置、代理状态、监听端口、hosts 托管块与驱动文件。
+    /// 只做检查，不启停代理、不写 hosts。
+    /// </summary>
+    public async Task RunSniSelfCheckAsync()
+    {
+        IReadOnlyList<HostsEntry> entries = _services.SniFix.BuildEntries(_services.SniFix.EnabledGroups);
+        HostsStatusInfo info = await _services.HostsFile
+            .GetBlockStatusInfoAsync(HostsBlocks.SniFix, entries)
+            .ConfigureAwait(true);
+
+        var checker = new SniFixSelfCheck(
+            _services.Options.SniFix,
+            () => new SniProxyStatus(_services.SniFix.IsRunning, _services.SniFix.ListenAddress, _services.SniFix.ListenPort),
+            ProbeProxyPortAsync,
+            () => new SniHostsBlockState(info.State, entries.Count),
+            () => File.Exists(Path.Combine(AppContext.BaseDirectory, "WinDivert64.sys")));
+
+        SniCheckReport report = await checker.RunAsync().ConfigureAwait(true);
+
+        string firstError = report.Items
+            .FirstOrDefault(item => item.Status == SniCheckStatus.Error) is { } item
+            ? $" 首个问题：{item.Name}——{item.Detail}"
+            : string.Empty;
+
+        SniFixStatus = $"自检：{report.Summary}。{firstError}";
+    }
+
+    /// <summary>探测分片代理端口是否真的在监听。</summary>
+    private static async Task<bool> ProbeProxyPortAsync(string address, int port, CancellationToken cancellationToken)
+    {
+        if (port <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            await client.ConnectAsync(System.Net.IPAddress.Parse(address), port, timeout.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private string BuildSniFixStatus(HostsStatusInfo info, int entryCount)
     {
         if (entryCount == 0)

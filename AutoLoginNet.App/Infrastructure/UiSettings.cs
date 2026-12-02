@@ -30,6 +30,9 @@ public sealed class UiSettings
     /// <summary>关闭主窗口时最小化到系统托盘，而不是退出程序。</summary>
     public bool CloseToTray { get; set; }
 
+    /// <summary>登录与注销结果用托盘气泡通知（窗口在托盘或后台时唯一可见的反馈）。</summary>
+    public bool NotifyLoginResult { get; set; } = true;
+
     /// <summary>
     /// 手动指定的上网网卡名称；空字符串表示自动（按路由表选择）。
     /// 名称比索引稳定：网卡重新插拔或驱动重装后索引会变，名称通常不变。

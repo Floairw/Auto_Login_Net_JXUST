@@ -114,6 +114,9 @@ public sealed partial class MainWindow : Window
     /// <summary>主题服务，供设置页调用。</summary>
     public ThemeService Theme { get; }
 
+    /// <summary>托盘图标实例；托盘不可用时为 null。通知服务通过它弹气泡。</summary>
+    internal TrayIcon? Tray => _tray;
+
     /// <summary>全局网络连接状态（首页与侧栏共用）。</summary>
     public ConnectivityViewModel Connectivity { get; }
 

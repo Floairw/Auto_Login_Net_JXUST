@@ -45,6 +45,12 @@ public sealed class SniFixService : IAsyncDisposable
     /// <summary>代理当前是否在监听。</summary>
     public bool IsRunning => _proxy?.IsRunning == true;
 
+    /// <summary>代理实际监听端口；未运行时为 0（自检用）。</summary>
+    public int ListenPort => _proxy?.BoundPort ?? 0;
+
+    /// <summary>代理监听地址（固定为回环地址）。</summary>
+    public string ListenAddress => SniFixTargets.ListenAddress;
+
     /// <summary>已经过代理并做了分片的连接数（用于界面展示）。</summary>
     public long FragmentedConnections => _proxy?.FragmentedConnections ?? 0;
 

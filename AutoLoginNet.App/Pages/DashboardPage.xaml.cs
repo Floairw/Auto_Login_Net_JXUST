@@ -47,6 +47,7 @@ public sealed partial class DashboardPage : Page
         _initializing = false;
 
         Loaded += OnLoaded;
+        Unloaded += (_, _) => ViewModel.StopSessionTimer();
     }
 
     public DashboardViewModel ViewModel { get; }
@@ -61,6 +62,9 @@ public sealed partial class DashboardPage : Page
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        // 会话时长定时器在页面卸载时停过，重新进入可视树时要恢复
+        ViewModel.StartSessionTimer();
+
         // Loaded 会在页面重新进入可视树时再次触发；初始化只做一次，
         // 否则「自动登录 / 自动检测」会被重复执行。
         if (_initialized)

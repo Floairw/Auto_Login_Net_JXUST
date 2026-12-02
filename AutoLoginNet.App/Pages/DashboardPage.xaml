@@ -19,6 +19,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- 标题 -->
@@ -98,8 +99,55 @@
                 </StackPanel>
             </Border>
 
+            <!-- 会话状态：只反映本机发起的登录，不查询门户服务端 -->
+            <Border Grid.Row="2" Style="{StaticResource AppCardStyle}" Margin="0,0,0,16">
+                <Grid ColumnSpacing="24" RowSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock
+                        Grid.Row="0"
+                        Grid.ColumnSpan="3"
+                        Text="会话状态"
+                        Style="{StaticResource SectionTitleTextStyle}" />
+
+                    <StackPanel Grid.Row="1" Grid.Column="0" Spacing="2">
+                        <TextBlock Text="状态" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.SessionStatusText, Mode=OneWay}" FontWeight="SemiBold" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
+                        <TextBlock Text="账号" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.SessionAccountText, Mode=OneWay}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Grid.Column="2" Spacing="2">
+                        <TextBlock Text="认证服务器" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.SessionServerText, Mode=OneWay}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Grid.Column="0" Spacing="2">
+                        <TextBlock Text="登录时刻" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.SessionSinceText, Mode=OneWay}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Grid.Column="1" Spacing="2">
+                        <TextBlock Text="在线时长" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.SessionDurationText, Mode=OneWay}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
             <!-- 登录表单 -->
-            <Border Grid.Row="2" Style="{StaticResource AppCardStyle}">
+            <Border Grid.Row="3" Style="{StaticResource AppCardStyle}">
                 <Grid x:Name="FormGrid" ColumnSpacing="28" RowSpacing="20">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" MinWidth="0" />

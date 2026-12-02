@@ -472,6 +472,18 @@ public sealed partial class NetworkPage : Page
         }
     }
 
+    private async void RunSniSelfCheck_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await ViewModel.RunSniSelfCheckAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Services?.Log.Error($"SNI 修复自检出错：{ex}", "SNI修复");
+        }
+    }
+
     /// <summary>把两个开关回写为设置里的真实状态（写入 hosts 失败时尤其重要）。</summary>
     private void WriteSniFixToggles()
     {

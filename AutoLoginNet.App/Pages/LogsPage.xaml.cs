@@ -3,6 +3,7 @@ using AutoLoginNet.App.ViewModels;
 using AutoLoginNet.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace AutoLoginNet.App.Pages;
 
@@ -11,6 +12,9 @@ public sealed partial class LogsPage : Page
 {
     /// <summary>距底部多少像素以内视为“停留在最新”，超出则暂停自动滚动。</summary>
     private const double PinnedThreshold = 48;
+
+    /// <summary>ListView 内部真正的滚动器：外层不再包 ScrollViewer，否则虚拟化会失效。</summary>
+    private ScrollViewer? _listScrollViewer;
 
     public LogsPage()
     {
@@ -28,6 +32,9 @@ public sealed partial class LogsPage : Page
         // 退订后再回到本页就会失去自动滚动。视图模型与页面的生命周期本就一致。
         ViewModel.Flushed += OnFlushed;
 
+        // 模板应用前拿不到内部 ScrollViewer，用 LayoutUpdated 兜住第一次布局
+        LogList.LayoutUpdated += OnLogListLayoutUpdated;
+
         // 不在构造函数里读日志：紧接其后的 Loaded 会再加载一次，构造阶段的读盘纯属重复，
         // 页面被缓存后再次显示时也只有 Loaded 触发，统一放在 Loaded 处理即可。
         Loaded += OnLoaded;
@@ -39,6 +46,7 @@ public sealed partial class LogsPage : Page
     {
         try
         {
+            HookListScrollViewer();
             await ViewModel.RefreshAsync();
             ScrollToLatestIfPinned();
         }
@@ -49,12 +57,64 @@ public sealed partial class LogsPage : Page
         }
     }
 
+    private void OnLogListLayoutUpdated(object? sender, object e)
+    {
+        if (_listScrollViewer is not null)
+        {
+            LogList.LayoutUpdated -= OnLogListLayoutUpdated;
+            return;
+        }
+
+        HookListScrollViewer();
+    }
+
+    private void HookListScrollViewer()
+    {
+        if (_listScrollViewer is not null)
+        {
+            return;
+        }
+
+        _listScrollViewer = FindDescendant<ScrollViewer>(LogList);
+        if (_listScrollViewer is not null)
+        {
+            _listScrollViewer.ViewChanged += LogScrollViewer_ViewChanged;
+        }
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            T? nested = FindDescendant<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private void OnFlushed(object? sender, EventArgs e) => ScrollToLatestIfPinned();
 
     /// <summary>跟踪用户是否停留在列表底部，避免查看历史时被强行拽回。</summary>
-    private void LogScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    private void LogScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        double distanceFromBottom = LogScrollViewer.ScrollableHeight - LogScrollViewer.VerticalOffset;
+        if (sender is not ScrollViewer viewer)
+        {
+            return;
+        }
+
+        double distanceFromBottom = viewer.ScrollableHeight - viewer.VerticalOffset;
         ViewModel.SetPinnedToBottom(distanceFromBottom <= PinnedThreshold);
     }
 
@@ -65,8 +125,8 @@ public sealed partial class LogsPage : Page
             return;
         }
 
-        // 直接滚动内部 ScrollViewer：比 ScrollIntoView 更轻，也不会再触发集合变更
-        LogScrollViewer.ChangeView(null, LogScrollViewer.ScrollableHeight, null, disableAnimation: true);
+        HookListScrollViewer();
+        _listScrollViewer?.ChangeView(null, _listScrollViewer.ScrollableHeight, null, disableAnimation: true);
     }
 
     private void LevelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

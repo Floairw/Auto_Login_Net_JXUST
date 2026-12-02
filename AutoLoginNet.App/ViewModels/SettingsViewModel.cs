@@ -2,6 +2,7 @@ using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.App.Mvvm;
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
+using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Updates;
 using System.Windows.Input;
 
@@ -22,6 +23,8 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _autoDetectOnStartup;
     private bool _closeToTray;
     private bool _rememberCredential;
+    private bool _notifyLoginResult;
+    private int _updateChannelIndex;
     private bool _developerLog;
     private string _statusMessage = string.Empty;
     private string _statusTitle = string.Empty;
@@ -45,6 +48,18 @@ public sealed class SettingsViewModel : ObservableObject
         _autoDetectOnStartup = services.UiSettings.Current.AutoDetectOnStartup;
         _closeToTray = services.UiSettings.Current.CloseToTray;
         _rememberCredential = services.UiSettings.Current.RememberCredential;
+        _notifyLoginResult = services.UiSettings.Current.NotifyLoginResult;
+        _updateChannelIndex = services.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
+        UpdateConfigCheckText();
+
+        // 外部改了 YAML：只提示，真正应用由用户点「重新加载配置」
+        _services.ConfigChangedExternally += (_, _) =>
+        {
+            _services.Dispatcher.TryEnqueue(() =>
+            {
+                ConfigCheckText = "检测到配置文件在外部被修改。点「重新加载配置」应用新设置。";
+            });
+        };
 
         AppOptions options = services.Options;
         _authHost = options.Auth.Host;
@@ -247,6 +262,22 @@ public sealed class SettingsViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 登录/注销结果用托盘气泡通知。窗口收在托盘或程序在后台时，这是用户唯一能看到结果的渠道。
+    /// </summary>
+    public bool NotifyLoginResult
+    {
+        get => _notifyLoginResult;
+        set
+        {
+            if (SetProperty(ref _notifyLoginResult, value))
+            {
+                _services.UiSettings.Current.NotifyLoginResult = value;
+                Persist();
+            }
+        }
+    }
+
+    /// <summary>
     /// 开发者日志：开启后记录 Debug 级别的详细诊断信息（网络探测、认证请求、DNS、hosts 与 SNI 修复过程）。
     /// 变更立即生效并写入 app.yaml，无需点「保存设置」。
     /// </summary>
@@ -434,6 +465,98 @@ public sealed class SettingsViewModel : ObservableObject
             "设置已保存",
             $"配置已写入 {_services.Settings.DirectoryPath}{(timeoutChanged ? "，HTTP 超时已生效。" : "。")}",
             isError: false);
+    }
+
+    /// <summary>导出诊断包：日志尾、脱敏后的配置、网络快照与版本信息打成 zip，便于回传排查。</summary>
+    public async Task ExportDiagnosticsAsync()
+    {
+        string outputDirectory = Path.Combine(AutoLoginNet.AppPaths.RootDirectory, "Diagnostics");
+        Directory.CreateDirectory(outputDirectory);
+
+        DiagnosticsBundleResult result = await _services.Diagnostics.CreateAsync(outputDirectory);
+
+        ShowStatus(
+            result.Succeeded ? "诊断包已导出" : "诊断包导出失败",
+            result.Succeeded ? $"{result.Message}。导出目录：{outputDirectory}" : result.Message,
+            isError: !result.Succeeded);
+    }
+
+    /// <summary>
+    /// 更新通道：0 正式版，1 测试版。切换后立即重建更新检查器，下一次「检查更新」即按新通道请求。
+    /// </summary>
+    public int UpdateChannelIndex
+    {
+        get => _updateChannelIndex;
+        set
+        {
+            if (!SetProperty(ref _updateChannelIndex, value))
+            {
+                return;
+            }
+
+            UpdateChannel channel = value == 1 ? UpdateChannel.Beta : UpdateChannel.Stable;
+            _services.SetUpdateChannel(channel);
+
+            SettingsSaveResult save = _services.Settings.Save(_services.Options);
+            if (!save.Succeeded)
+            {
+                ShowStatus(
+                    "更新通道未能保存",
+                    $"{save.ErrorMessage}。本次选择只在当前运行内生效，重启后会恢复原值。",
+                    isError: true);
+                return;
+            }
+
+            UpdateStatus = channel == UpdateChannel.Beta
+                ? "已切换到测试通道：检查更新时包含预发布版本。"
+                : "已切换到正式通道：只检查正式版本。";
+        }
+    }
+
+    private string _configCheckText = string.Empty;
+
+    /// <summary>配置体检结论：启动时校验六个 YAML，问题在这里展示。</summary>
+    public string ConfigCheckText
+    {
+        get => _configCheckText;
+        private set => SetProperty(ref _configCheckText, value);
+    }
+
+    /// <summary>重新加载配置文件并刷新体检结果。</summary>
+    public void ReloadConfig()
+    {
+        try
+        {
+            _services.ReloadOptions();
+            UpdateConfigCheckText();
+            ShowStatus(
+                "配置已重新加载",
+                "认证服务器、网络探测、DNS 与更新通道设置已生效；SNI 修复与 hosts 需重新开关一次。",
+                isError: false);
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error($"重新加载配置失败：{ex}", "配置");
+            ShowStatus("重新加载配置失败", ex.Message, isError: true);
+        }
+    }
+
+    private void UpdateConfigCheckText()
+    {
+        ConfigCheckReport report = _services.ConfigCheck;
+        if (!report.HasIssues)
+        {
+            ConfigCheckText = "配置体检：未发现问题。";
+            return;
+        }
+
+        string details = string.Join(
+            "；",
+            report.Issues.Take(3).Select(issue => $"{issue.FileName} {issue.Field}：{issue.Message}"));
+
+        ConfigCheckText = report.Issues.Count > 3
+            ? $"配置体检：{report.Summary}。{details} 等共 {report.Issues.Count} 项。"
+            : $"配置体检：{report.Summary}。{details}。";
     }
 
     /// <summary>恢复默认配置（不含已保存的凭据）。</summary>

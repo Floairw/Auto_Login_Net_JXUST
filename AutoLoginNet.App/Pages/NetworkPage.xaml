@@ -428,6 +428,7 @@
 
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button Content="刷新状态" Click="RefreshSniFix_Click" />
+                        <Button Content="自检" Click="RunSniSelfCheck_Click" />
                         <Button Content="修改 hosts 文件" Click="EditHosts_Click" />
                     </StackPanel>
 

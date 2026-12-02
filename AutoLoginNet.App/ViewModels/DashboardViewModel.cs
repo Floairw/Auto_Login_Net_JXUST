@@ -54,6 +54,15 @@ public sealed class DashboardViewModel : ObservableObject
     private bool _startMinimizedToTray;
     private bool _autoLoginTriggered;
 
+    /// <summary>会话时长每 30 秒刷新一次：只在界面上走字，不触发任何网络请求。</summary>
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sessionTimer;
+
+    private string _sessionStatusText = "未登录";
+    private string _sessionAccountText = "—";
+    private string _sessionServerText = "—";
+    private string _sessionSinceText = "—";
+    private string _sessionDurationText = "—";
+
     public DashboardViewModel(AppServices services, ConnectivityViewModel connectivity)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -73,6 +82,84 @@ public sealed class DashboardViewModel : ObservableObject
         };
 
         LoadSavedCredential();
+
+        _sessionTimer = _services.Dispatcher.CreateTimer();
+        _sessionTimer.Interval = TimeSpan.FromSeconds(30);
+        _sessionTimer.Tick += (_, _) => RefreshSessionProperties();
+        _sessionTimer.Start();
+        RefreshSessionProperties();
+    }
+
+    // ---------------- 会话状态 ----------------
+
+    /// <summary>会话状态文本：在线 / 离线 / 未登录。</summary>
+    public string SessionStatusText
+    {
+        get => _sessionStatusText;
+        private set => SetProperty(ref _sessionStatusText, value);
+    }
+
+    /// <summary>账号（脱敏）与运营商。</summary>
+    public string SessionAccountText
+    {
+        get => _sessionAccountText;
+        private set => SetProperty(ref _sessionAccountText, value);
+    }
+
+    /// <summary>本次会话使用的认证服务器。</summary>
+    public string SessionServerText
+    {
+        get => _sessionServerText;
+        private set => SetProperty(ref _sessionServerText, value);
+    }
+
+    /// <summary>本次会话的登录时刻。</summary>
+    public string SessionSinceText
+    {
+        get => _sessionSinceText;
+        private set => SetProperty(ref _sessionSinceText, value);
+    }
+
+    /// <summary>本次会话的在线时长。</summary>
+    public string SessionDurationText
+    {
+        get => _sessionDurationText;
+        private set => SetProperty(ref _sessionDurationText, value);
+    }
+
+    /// <summary>停止会话计时器；页面卸载时调用，避免页面缓存切换后留下空转的定时器。</summary>
+    public void StopSessionTimer() => _sessionTimer.Stop();
+
+    /// <summary>页面重新显示时恢复会话计时器。</summary>
+    public void StartSessionTimer() => _sessionTimer.Start();
+
+    private void RefreshSessionProperties()
+    {
+        SessionSnapshot snapshot = _services.Session.Snapshot(DateTimeOffset.Now);
+
+        SessionStatusText = snapshot.IsOnline
+            ? "在线"
+            : snapshot.LastLoginAt is null ? "未登录" : "离线";
+        SessionAccountText = string.IsNullOrEmpty(snapshot.AccountDisplay)
+            ? "—"
+            : $"{snapshot.AccountDisplay}（{snapshot.Operator.ToDisplayName()}）";
+        SessionServerText = string.IsNullOrEmpty(snapshot.ServerHost) ? "—" : snapshot.ServerHost;
+        SessionSinceText = snapshot.StartedAt is { } started ? started.ToString("HH:mm:ss") : "—";
+        SessionDurationText = snapshot.LastLoginAt is null
+            ? "—"
+            : FormatDuration(snapshot.OnlineDuration);
+    }
+
+    private static string FormatDuration(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero)
+        {
+            return "不足 1 秒";
+        }
+
+        return duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours} 小时 {duration.Minutes:00} 分"
+            : $"{duration.Minutes} 分 {duration.Seconds:00} 秒";
     }
 
     // ---------------- 开机自启 ----------------
@@ -392,7 +479,7 @@ public sealed class DashboardViewModel : ObservableObject
         StatusTitle = "正在自动登录…";
         StatusMessage = "已开启启动时自动登录，正在使用已保存的凭据认证。";
 
-        await LoginAsync();
+        await LoginAsync(isAutomatic: true);
         return true;
     }
 
@@ -409,12 +496,28 @@ public sealed class DashboardViewModel : ObservableObject
             StatusMessage = "开机自启已使用保存的凭据完成认证，可直接注销或切换上网网卡。";
             _connectivity.MarkOnline();
             HasSavedCredential = _services.CredentialStore.Exists;
+
+            // 静默自启不经过 ApplyResult，这里补记会话，会话面板才有账号与时长
+            _services.Session.MarkLoginSucceeded(UserName, Operator, _services.Options.Auth.Host);
+            RefreshSessionProperties();
+
+            // 静默自启通常只留托盘，失败或成功用户都看不到界面，必须靠通知反馈
+            if (_services.UiSettings.Current.NotifyLoginResult)
+            {
+                _services.Notification.Notify(StatusTitle, StatusMessage, NotificationLevel.Info);
+            }
+
             return;
         }
 
         Stage = LoginStage.Failed;
         StatusTitle = "自动登录未成功";
         StatusMessage = "开机自启的自动登录没有成功，请检查账号密码与网络后重试。";
+
+        if (_services.UiSettings.Current.NotifyLoginResult)
+        {
+            _services.Notification.Notify(StatusTitle, StatusMessage, NotificationLevel.Warning);
+        }
     }
 
     /// <summary>检测网络环境。</summary>
@@ -444,7 +547,11 @@ public sealed class DashboardViewModel : ObservableObject
     /// 执行登录。对「瞬时故障」（超时、连不上认证服务器）按配置重试，
     /// 因为刚开机或网络切换时认证服务器常常还没就绪。
     /// </summary>
-    public async Task LoginAsync()
+    /// <param name="isAutomatic">
+    /// 是否为启动时的自动登录。自动登录在后台发生，成功也要通知；
+    /// 手动登录成功时界面本身已经显示结果，不再弹气泡打扰。
+    /// </param>
+    public async Task LoginAsync(bool isAutomatic = false)
     {
         if (!CanLogin)
         {
@@ -472,6 +579,7 @@ public sealed class DashboardViewModel : ObservableObject
                 {
                     LastResult = result;
                     ApplyResult(result);
+                    NotifyResult(result, isAutomatic);
                     return;
                 }
 
@@ -481,6 +589,7 @@ public sealed class DashboardViewModel : ObservableObject
                 if (attempt == maxRetries)
                 {
                     ApplyResult(result);
+                    NotifyResult(result, isAutomatic);
                     return;
                 }
             }
@@ -579,6 +688,20 @@ public sealed class DashboardViewModel : ObservableObject
             };
 
             LastResult = null;
+
+            if (result.IsSuccess)
+            {
+                _services.Session.MarkLoggedOut();
+                RefreshSessionProperties();
+            }
+
+            if (_services.UiSettings.Current.NotifyLoginResult)
+            {
+                _services.Notification.Notify(
+                    result.Title,
+                    StatusMessage,
+                    result.IsSuccess ? NotificationLevel.Info : NotificationLevel.Warning);
+            }
         }
         catch (Exception ex)
         {
@@ -599,9 +722,25 @@ public sealed class DashboardViewModel : ObservableObject
         }
     }
 
-    private void ApplyResult(LoginResult result)
+    /// <summary>
+    /// 登录结果的托盘通知。手动登录成功时界面已显示结果，只有自动登录或失败才提醒：
+    /// 失败时用户可能已经把窗口切走或收进托盘，不提醒就会完全不知情。
+    /// </summary>
+    private void NotifyResult(LoginResult result, bool isAutomatic)
     {
-        if (result.IsSuccess)
+        if (!_services.UiSettings.Current.NotifyLoginResult || (result.IsSuccess && !isAutomatic))
+        {
+            return;
+        }
+
+        _services.Notification.Notify(
+            result.Title,
+            StatusMessage,
+            result.IsSuccess ? NotificationLevel.Info : NotificationLevel.Warning);
+    }
+
+    private void ApplyResult(LoginResult result)
+    {        if (result.IsSuccess)
         {
             Stage = LoginStage.Succeeded;
             StatusTitle = result.Title;
@@ -609,6 +748,10 @@ public sealed class DashboardViewModel : ObservableObject
                 ? "该账号已经在线上，无需重复登录。已同时保存本次登录凭据（当前 IP 已在线，密码未经服务器校验）。"
                 : $"认证成功，耗时 {result.Elapsed.TotalMilliseconds:F0} ms。";
             _connectivity.MarkOnline();
+
+            // 会话面板只反映本机发起的登录，账号脱敏后保存在内存里
+            _services.Session.MarkLoginSucceeded(UserName, Operator, _services.Options.Auth.Host);
+            RefreshSessionProperties();
 
             if (!RememberCredential)
             {

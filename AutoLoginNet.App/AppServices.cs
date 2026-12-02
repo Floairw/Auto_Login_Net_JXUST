@@ -89,7 +89,7 @@ public sealed class AppServices
         PingService = new PingService(_probe);
 
         // 更新检查用独立 HttpClient：GitHub 首次握手可能较慢，不跟随认证超时（默认 3 秒）
-        UpdateChecker = new GitHubUpdateChecker(CreateUpdateHttpClient(), Log, AppVersion.Value);
+        UpdateChecker = new GitHubUpdateChecker(CreateUpdateHttpClient(), Log, AppVersion.Value, Options.Update.Channel);
         UpdateDownloader = new UpdateDownloader(CreateDownloadHttpClient(), Log);
         DnsLatencyProbe = new UdpDnsLatencyProbe();
 
@@ -119,6 +119,29 @@ public sealed class AppServices
         // SNI 修复的分组开关与域名表都在 sni-fix.yaml 里，不再存放在界面设置中
         SniFix = new SniFixService(Options, Log);
 
+        // 通知用托盘气泡：延迟取托盘实例，组合根构造时主窗口还不存在
+        Notification = new TrayNotificationService(() => App.MainWindow?.Tray, Log);
+
+        // 一键诊断包：把环境、日志、脱敏后的配置与网络快照打成 zip
+        Diagnostics = new DiagnosticsBundleService(
+            Log,
+            Settings,
+            NetworkDetector,
+            AdapterResolver,
+            AppVersion.Value,
+            AppPaths.DataDirectory,
+            AppPaths.LogDirectory);
+
+        // 配置体检：启动时静态检查六个 YAML，把问题写进日志并供设置页展示
+        ConfigCheck = ConfigValidator.Validate(Options);
+        LogConfigIssues(ConfigCheck);
+
+        // 配置热重载：外部修改 YAML 时只提示，由用户点「重新加载配置」应用，
+        // 避免读到一半的半套配置被自动应用
+        ConfigWatcher = new ConfigHotReloadService(Settings, Log);
+        ConfigWatcher.Reloaded += OnConfigReloaded;
+        ConfigWatcher.Start();
+
         // 全局网络连接状态：外壳侧栏与首页必须共享同一个实例，否则两处状态会互相矛盾。
         // 放在组合根上而不是某个页面里，页面重建（以及自启/正常两条启动路径）都不会产生第二份。
         Connectivity = new ConnectivityViewModel(this);
@@ -138,7 +161,17 @@ public sealed class AppServices
     public HttpClient HttpClient { get; private set; }
 
     /// <summary>更新检查服务（使用独立 HttpClient，不受认证 HTTP 超时影响）。</summary>
-    public IUpdateChecker UpdateChecker { get; }
+    public IUpdateChecker UpdateChecker { get; private set; }
+
+    /// <summary>
+    /// 切换更新通道：重建检查器，让下一次「检查更新」立即按新通道请求。
+    /// </summary>
+    public void SetUpdateChannel(UpdateChannel channel)
+    {
+        Options.Update.Channel = channel;
+        UpdateChecker = new GitHubUpdateChecker(CreateUpdateHttpClient(), Log, AppVersion.Value, channel);
+        Log.Info($"更新通道已切换为 {UpdateChannelParser.ToValue(channel)}", "更新");
+    }
 
     /// <summary>安装包下载服务（独立 HttpClient，超时 10 分钟）。</summary>
     public IUpdateDownloader UpdateDownloader { get; }
@@ -176,6 +209,27 @@ public sealed class AppServices
 
     /// <summary>游戏平台 SNI 修复（按开关维护本机 TLS 分片代理）。</summary>
     public SniFixService SniFix { get; }
+
+    /// <summary>后台结果通知（托盘气泡）。</summary>
+    public INotificationService Notification { get; }
+
+    /// <summary>一键诊断包导出。</summary>
+    public DiagnosticsBundleService Diagnostics { get; }
+
+    /// <summary>启动时的配置体检结果。</summary>
+    public ConfigCheckReport ConfigCheck { get; private set; }
+
+    /// <summary>监听配置文件外部变化的服务。</summary>
+    public ConfigHotReloadService ConfigWatcher { get; }
+
+    /// <summary>检测到配置文件被外部修改（参数里是变化的文件名）。</summary>
+    public event EventHandler<IReadOnlyList<string>>? ConfigChangedExternally;
+
+    /// <summary>
+    /// 本次运行的会话状态：账号（脱敏）、运营商、登录时间与在线时长。
+    /// 纯内存，不查询 ePortal 服务端；界面用它渲染「会话状态」卡片。
+    /// </summary>
+    public SessionStatusTracker Session { get; } = new();
 
     /// <summary>
     /// 全局网络连接状态：外壳侧栏与首页共享同一个实例。
@@ -229,8 +283,7 @@ public sealed class AppServices
     /// 重建 HttpClient 并让依赖它的服务指向新实例。
     /// 仅用于「HTTP 超时」被修改的场景——该属性无法在实例创建后调整。
     /// </summary>
-    public void RecreateHttpClient()
-    {
+    public void RecreateHttpClient()    {
         HttpClient old = HttpClient;
         HttpClient = CreateHttpClient(Options);
         old.Dispose();
@@ -247,9 +300,79 @@ public sealed class AppServices
         Log.Info($"HTTP 客户端已重建（超时 {Options.Auth.HttpTimeoutSeconds} 秒）", "配置");
     }
 
+    /// <summary>外部改配置时只记日志并转发事件：真正应用由设置页的「重新加载配置」触发。</summary>
+    private void OnConfigReloaded(object? sender, ConfigReloadedEventArgs e)
+    {
+        string files = e.ChangedFileNames.Count == 0 ? "配置文件" : string.Join("、", e.ChangedFileNames);
+        Log.Info($"检测到配置文件变化（{files}），等待用户确认后重新加载", "配置");
+        ConfigChangedExternally?.Invoke(this, e.ChangedFileNames);
+    }
+
+    /// <summary>把体检结果写进日志：错误逐条 Error、警告逐条 Warn，全部正常时只记 Debug。</summary>
+    private void LogConfigIssues(ConfigCheckReport report)
+    {
+        if (!report.HasIssues)
+        {
+            Log.Debug("配置体检：未发现问题", "配置");
+            return;
+        }
+
+        foreach (ConfigIssue issue in report.Issues)
+        {
+            string line = $"配置体检（{issue.FileName} {issue.Field}）：{issue.Message}";
+            if (issue.Severity == ConfigIssueSeverity.Error)
+            {
+                Log.Error(line, "配置");
+            }
+            else
+            {
+                Log.Warn(line, "配置");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 重新加载配置文件并应用到现有服务。
+    /// <para>
+    /// 逐节替换到同一个 <see cref="Options"/> 实例上，持有它的服务（认证、探测、SNI）能读到新值；
+    /// HTTP 超时变化时重建 HttpClient。SNI 代理与 hosts 托管块需要重新开关一次才按新域名表工作。
+    /// </para>
+    /// </summary>
+    public void ReloadOptions()
+    {
+        AppOptions loaded = Settings.Load();
+        int previousTimeout = Options.Auth.HttpTimeoutSeconds;
+        bool previousDeveloperLog = Options.Logging.DeveloperLog;
+
+        Options.Auth = loaded.Auth;
+        Options.Probes = loaded.Probes;
+        Options.Logging = loaded.Logging;
+        Options.Startup = loaded.Startup;
+        Options.Tools = loaded.Tools;
+        Options.Dns = loaded.Dns;
+        Options.Hosts = loaded.Hosts;
+        Options.SniFix = loaded.SniFix;
+        Options.Update = loaded.Update;
+
+        if (previousTimeout != Options.Auth.HttpTimeoutSeconds)
+        {
+            RecreateHttpClient();
+        }
+
+        if (previousDeveloperLog != Options.Logging.DeveloperLog)
+        {
+            Log.SetVerbose(Options.Logging.DeveloperLog);
+        }
+
+        SetUpdateChannel(Options.Update.Channel);
+
+        ConfigCheck = ConfigValidator.Validate(Options);
+        LogConfigIssues(ConfigCheck);
+        Log.Info("配置已重新加载", "配置");
+    }
+
     private static HttpClient CreateHttpClient(AppOptions options)
         => new() { Timeout = TimeSpan.FromSeconds(options.Auth.HttpTimeoutSeconds) };
-
     /// <summary>更新检查专用的 HttpClient：超时固定 10 秒，与认证超时配置无关。</summary>
     private static HttpClient CreateUpdateHttpClient() => new() { Timeout = TimeSpan.FromSeconds(10) };
 

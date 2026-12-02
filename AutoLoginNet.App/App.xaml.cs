@@ -33,6 +33,17 @@ public partial class App : Application
         // 非打包（unpackaged）应用不会把命令行写进 args.Arguments，必须自行读取真实命令行
         string[] commandLine = StartupRouter.GetCommandLineArguments();
 
+        // 命令行模式（--login/--logout/--status/--diagnose）：不建窗口、不参与单实例守卫，
+        // 这样主界面已经在运行时也能执行一次命令并退出
+        CommandLineMode commandLineMode = CommandLine.Parse(commandLine);
+        if (commandLineMode is not CommandLineMode.None)
+        {
+            Services = new AppServices();
+            int exitCode = CommandLine.RunAsync(commandLineMode, Services).GetAwaiter().GetResult();
+            Environment.Exit(exitCode);
+            return;
+        }
+
         bool silentLogin = StartupRouter.IsSilentLogin(commandLine);
 
         // 单实例守卫：第二次启动不再建窗口，而是把激活重定向给已有实例由它置前。
