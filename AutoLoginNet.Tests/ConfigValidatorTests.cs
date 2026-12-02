@@ -88,11 +88,13 @@ public sealed class ConfigValidatorTests
     }
 
     [TestMethod]
-    public void Validate_AuthLoginPathWithoutLeadingSlash_ReportsError()
+    public void Validate_AuthLoginPathWithoutLeadingSlash_ReportsWarning()
     {
         var options = new AppOptions();
         options.Auth.LoginPath = "eportal/portal/login";
-        Assert.IsTrue(HasIssue(ConfigValidator.Validate(options), "auth.yaml", "auth.loginPath", ConfigIssueSeverity.Error));
+
+        // 运行时 BuildLoginUri 会自动补 /：这是写法提示，不是会失效的配置错误
+        Assert.IsTrue(HasIssue(ConfigValidator.Validate(options), "auth.yaml", "auth.loginPath", ConfigIssueSeverity.Warning));
 
         options.Auth.LoginPath = "/eportal/portal/login";
         Assert.IsFalse(HasIssue(ConfigValidator.Validate(options), "auth.yaml", "auth.loginPath"));

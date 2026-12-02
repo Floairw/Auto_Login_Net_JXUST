@@ -53,6 +53,7 @@ public sealed class DashboardViewModel : ObservableObject
     private bool _autoLoginOnStartup;
     private bool _startMinimizedToTray;
     private bool _autoLoginTriggered;
+    private bool _hasStatusResult;
 
     /// <summary>
     /// 会话时长的刷新由页面用 DispatcherTimer 驱动：视图模型不持有 UI 计时器，
@@ -98,6 +99,16 @@ public sealed class DashboardViewModel : ObservableObject
     }
 
     // ---------------- 会话状态 ----------------
+
+    /// <summary>
+    /// 是否已有可展示的操作结果。注销成功后 <see cref="Stage"/> 会回到 Idle，
+    /// 只看 Stage 会让提示条当场消失，用户看不到「已注销」的结论。
+    /// </summary>
+    public bool HasStatusResult
+    {
+        get => _hasStatusResult;
+        private set => SetProperty(ref _hasStatusResult, value);
+    }
 
     /// <summary>会话状态文本：在线 / 离线 / 未登录。</summary>
     public string SessionStatusText
@@ -552,6 +563,7 @@ public sealed class DashboardViewModel : ObservableObject
         }
         finally
         {
+            HasStatusResult = true;
             Stage = Stage == LoginStage.Detecting ? LoginStage.Idle : Stage;
         }
     }
@@ -725,6 +737,8 @@ public sealed class DashboardViewModel : ObservableObject
         }
         finally
         {
+            HasStatusResult = true;
+
             if (Stage == LoginStage.LoggingOut)
             {
                 Stage = LoginStage.Idle;
@@ -753,7 +767,10 @@ public sealed class DashboardViewModel : ObservableObject
     }
 
     private void ApplyResult(LoginResult result)
-    {        if (result.IsSuccess)
+    {
+        HasStatusResult = true;
+
+        if (result.IsSuccess)
         {
             Stage = LoginStage.Succeeded;
             StatusTitle = result.Title;

@@ -21,8 +21,8 @@ public sealed class ConfigReloadedEventArgs : EventArgs
 
 /// <summary>
 /// 配置文件热重载：监听数据目录下的 YAML，文件变化后去抖、重新读取，再通过 Reloaded 通知调用方。
-/// 只做「变化 → 重新读取」，不比较内容也不判断是谁写的：程序自身保存后同样走这条路径，
-/// 读回的是同一份内容，对调用方是无害的幂等操作。
+/// 只做「变化 → 重新读取」，不比较内容；程序自身保存后同样会触发文件通知，
+/// 因此保存前要调用 <see cref="NotifySelfWrite"/> 打标记，避免把自写误报成「配置被外部修改」。
 /// </summary>
 public sealed class ConfigHotReloadService : IDisposable
 {
@@ -40,6 +40,9 @@ public sealed class ConfigHotReloadService : IDisposable
     private FileSystemWatcher? _watcher;
     private Timer? _timer;
     private bool _disposed;
+
+    /// <summary>最近一次「程序自己保存配置」的时刻（TickCount64），用于抑制误报。</summary>
+    private long _lastSelfWriteTicks;
 
     /// <summary>监听配置服务所在目录里的全部配置文件。</summary>
     public ConfigHotReloadService(ISettingsService settings, ILogService log, TimeSpan? debounceInterval = null)
@@ -115,6 +118,7 @@ public sealed class ConfigHotReloadService : IDisposable
                 watcher.Created += OnFileChanged;
                 watcher.Deleted += OnFileChanged;
                 watcher.Renamed += OnFileRenamed;
+                watcher.Error += OnWatcherError;
 
                 // 先登记再启用：启动过程中出错时由 StopCore 负责释放
                 _watcher = watcher;
@@ -169,6 +173,41 @@ public sealed class ConfigHotReloadService : IDisposable
 
         watcher?.Dispose();
         timer?.Dispose();
+    }
+
+    /// <summary>
+    /// 声明「接下来这次文件变化是程序自己保存配置引起的」，用于抑制误报。
+    /// <para>
+    /// 界面保存配置后必然触发监听：不标记的话，用户每点一次保存都会看到「配置文件被外部修改」。
+    /// </para>
+    /// </summary>
+    public void NotifySelfWrite()
+        => Interlocked.Exchange(ref _lastSelfWriteTicks, Environment.TickCount64);
+
+    /// <summary>是否处在自身写入后的抑制窗口内（两倍去抖间隔）。</summary>
+    private bool IsWithinSelfWriteWindow()
+    {
+        long lastWrite = Interlocked.Read(ref _lastSelfWriteTicks);
+        if (lastWrite == 0)
+        {
+            return false;
+        }
+
+        long window = (long)(_debounceInterval.TotalMilliseconds * 2);
+        return Environment.TickCount64 - lastWrite <= window;
+    }
+
+    private void OnWatcherError(object? sender, ErrorEventArgs e)
+    {
+        // 缓冲区溢出或目录暂时不可用后，监听器不会再报事件：必须重建，否则热重载静默失效
+        _log.Error($"配置监听失效，尝试重建（{_directoryPath}）：{e.GetException().Message}", "配置");
+
+        lock (_gate)
+        {
+            StopCore();
+        }
+
+        Start();
     }
 
     private void OnFileChanged(object sender, FileSystemEventArgs e)
@@ -247,6 +286,12 @@ public sealed class ConfigHotReloadService : IDisposable
             }
 
             _pendingFileNames.Clear();
+
+            // 程序自己的保存不该提示用户「配置被外部修改」
+            if (IsWithinSelfWriteWindow())
+            {
+                return;
+            }
         }
 
         AppOptions options;
@@ -261,10 +306,10 @@ public sealed class ConfigHotReloadService : IDisposable
             return;
         }
 
-        // 读取期间可能已被 Dispose：不再通知，避免调用方释放后收到回调
+        // 读取期间可能已被 Dispose 或 Stop：不再通知，避免调用方释放后收到回调
         lock (_gate)
         {
-            if (_disposed)
+            if (_disposed || _watcher is null)
             {
                 return;
             }

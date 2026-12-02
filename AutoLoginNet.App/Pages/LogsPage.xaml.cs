@@ -46,7 +46,13 @@ public sealed partial class LogsPage : Page
     {
         try
         {
+            // 模板重建（切主题、页面被回收后重新进入）会换掉内部 ScrollViewer：
+            // 旧订阅要退掉并重新查找，否则自动滚动会悄悄失效
+            ResetListScrollViewer();
+            LogList.LayoutUpdated -= OnLogListLayoutUpdated;
+            LogList.LayoutUpdated += OnLogListLayoutUpdated;
             HookListScrollViewer();
+
             await ViewModel.RefreshAsync();
             ScrollToLatestIfPinned();
         }
@@ -55,6 +61,17 @@ public sealed partial class LogsPage : Page
             // async void 链路上漏出的异常会变成未处理异常，这里兜底并记日志
             App.Services?.Log.Error($"加载运行日志失败：{ex}", "日志");
         }
+    }
+
+    private void ResetListScrollViewer()
+    {
+        if (_listScrollViewer is null)
+        {
+            return;
+        }
+
+        _listScrollViewer.ViewChanged -= LogScrollViewer_ViewChanged;
+        _listScrollViewer = null;
     }
 
     private void OnLogListLayoutUpdated(object? sender, object e)

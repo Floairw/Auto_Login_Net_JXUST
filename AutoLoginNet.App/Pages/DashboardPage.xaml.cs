@@ -161,7 +161,7 @@ public sealed partial class DashboardPage : Page
     /// <summary>把登录结果映射到 InfoBar 的严重级别与显示状态。</summary>
     private void UpdateResultBar()
     {
-        ResultBar.IsOpen = ViewModel.Stage != LoginStage.Idle || ViewModel.HasResult;
+        ResultBar.IsOpen = ViewModel.Stage != LoginStage.Idle || ViewModel.HasStatusResult;
         ResultBar.Severity = ViewModel.Stage switch
         {
             LoginStage.Succeeded => InfoBarSeverity.Success,

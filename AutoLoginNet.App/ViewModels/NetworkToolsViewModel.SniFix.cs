@@ -142,7 +142,7 @@ public sealed partial class NetworkToolsViewModel
     {
         // 配置读取失败时保存会被拒绝：开关只在本次运行内生效，重启后回到原值，
         // 因此必须把结果反映到状态文本，不能当作保存成功。
-        SettingsSaveResult save = _services.Settings.Save(_services.Options);
+        SettingsSaveResult save = _services.SaveSettings(_services.Options);
         bool saveFailed = !save.Succeeded;
         if (saveFailed)
         {

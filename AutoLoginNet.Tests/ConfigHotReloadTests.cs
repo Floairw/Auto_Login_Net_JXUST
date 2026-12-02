@@ -12,6 +12,40 @@ public sealed class ConfigHotReloadTests
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(10);
 
     [TestMethod]
+    public void NotifySelfWrite_SuppressesReloadForProgramOwnWrites()
+    {
+        // 界面保存配置后必然触发文件通知：不抑制就会提示用户「配置被外部修改」
+        using var dir = new TempDirectory();
+        var log = new RecordingLogService();
+        var settings = new YamlSettingsService(dir.Path, log);
+        using var hotReload = new ConfigHotReloadService(settings, log, Debounce);
+
+        var recorder = new ReloadRecorder();
+        hotReload.Reloaded += (_, e) => recorder.Record(e);
+
+        hotReload.Start();
+        hotReload.NotifySelfWrite();
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.3.3.3\n");
+
+        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(500));
+
+        Assert.AreEqual(0, recorder.Count, "程序自身保存触发的变更加不应通知成外部修改");
+
+        // 抑制窗口过后，外部修改照常通知
+        using var signal = new ManualResetEventSlim(false);
+        hotReload.Reloaded += (_, e) =>
+        {
+            recorder.Record(e);
+            signal.Set();
+        };
+
+        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(200));
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.4.4.4\n");
+
+        Assert.IsTrue(signal.Wait(WaitTimeout), "抑制窗口过后的外部修改应重新触发通知");
+    }
+
+    [TestMethod]
     public void Start_WhenConfigFileChanges_RaisesReloadedWithNewValues()
     {
         using var dir = new TempDirectory();

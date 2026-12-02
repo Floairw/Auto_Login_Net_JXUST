@@ -21,6 +21,15 @@ public interface ISettingsService
     /// <summary>上一次读取失败的文件与原因；没有失败时为 null。</summary>
     string? LoadErrorDetail { get; }
 
+    /// <summary>
+    /// 上一次读取时的配置体检结果。
+    /// <para>
+    /// 必须在校正之前检查：<c>Normalize</c> 会静默修正非法数值、丢弃非法条目，
+    /// 之后再检查就只能看到「已经被修好」的配置，用户写错什么永远得不到提示。
+    /// </para>
+    /// </summary>
+    ConfigCheckReport? LastLoadReport { get; }
+
     /// <summary>读取配置；文件缺失或损坏时返回默认配置。</summary>
     AppOptions Load();
 
@@ -95,6 +104,9 @@ public sealed class YamlSettingsService : ISettingsService
     /// <summary>上一次 Load 的失败说明；成功时为 null。</summary>
     private volatile string? _loadError;
 
+    /// <summary>校正前的配置体检结果；校正之后再看就看不到用户写错的值了。</summary>
+    private volatile ConfigCheckReport? _lastLoadReport;
+
     /// <summary>旧配置备份（appsettings.json.bak）所在目录；未指定时与数据目录相同。</summary>
     private readonly string _backupDirectory;
 
@@ -114,6 +126,8 @@ public sealed class YamlSettingsService : ISettingsService
     public bool LoadFailed => _loadFailed;
 
     public string? LoadErrorDetail => _loadError;
+
+    public ConfigCheckReport? LastLoadReport => _lastLoadReport;
 
     private string AuthConfigPath => FilePaths[0];
 
@@ -147,6 +161,7 @@ public sealed class YamlSettingsService : ISettingsService
     {
         _loadFailed = false;
         _loadError = null;
+        _lastLoadReport = null;
 
         try
         {
@@ -171,6 +186,9 @@ public sealed class YamlSettingsService : ISettingsService
             var options = new AppOptions();
             ReadInto(options);
             MigrateUiSniSwitchesIfMissing(options);
+
+            // 必须在 Normalize 之前：后者会静默修正数值、丢弃非法条目，之后体检就看不到问题
+            _lastLoadReport = ConfigValidator.Validate(options);
             options.Normalize();
 
             _log.Info($"读取配置文件成功（{FileNames.Length} 个 YAML 文件）", "配置");

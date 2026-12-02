@@ -106,15 +106,16 @@ public static class ConfigValidator
         CheckRange(issues, AuthFileName, "auth.port", auth.Port, 1, 65535, "认证服务器端口");
         CheckRange(issues, AuthFileName, "auth.httpTimeoutSeconds", auth.HttpTimeoutSeconds, 1, 120, "HTTP 超时（秒）");
 
-        // 空路径是允许的：运行时 BuildLoginUri 会回落到默认登录路径
+        // 空路径是允许的：运行时 BuildLoginUri 会回落到默认登录路径；
+        // 缺前导 / 也只是写法问题（BuildLoginUri 会自动补上），因此记 Warning 而不是 Error
         string loginPath = Trim(auth.LoginPath);
         if (loginPath.Length > 0 && !loginPath.StartsWith('/'))
         {
             issues.Add(new ConfigIssue(
                 AuthFileName,
                 "auth.loginPath",
-                $"登录路径「{loginPath}」必须以 / 开头",
-                ConfigIssueSeverity.Error));
+                $"登录路径「{loginPath}」建议以 / 开头（运行时会自动补上）",
+                ConfigIssueSeverity.Warning));
         }
     }
 
@@ -335,12 +336,12 @@ public static class ConfigValidator
                 }
 
                 string host = Trim(domain.Host);
-                if (!IsHostName(host))
+                if (!IsHostName(host) || !host.Contains('.', StringComparison.Ordinal))
                 {
                     issues.Add(new ConfigIssue(
                         SniFixFileName,
                         domainsField,
-                        $"分组 {groupKey} 的域名「{host}」不合法",
+                        $"分组 {groupKey} 的域名「{host}」不合法（应为含点的域名）",
                         ConfigIssueSeverity.Error));
                 }
 

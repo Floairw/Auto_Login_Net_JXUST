@@ -62,11 +62,13 @@ public sealed class SessionStatusTracker
         DateTimeOffset now = DateTimeOffset.Now;
         lock (_sync)
         {
-            if (_startedAt is not null)
+            // 重复注销不能把冻结的时长继续往后推：只有在线时才结算结束时间
+            if (!_online)
             {
-                _endedAt = now;
+                return;
             }
 
+            _endedAt = _startedAt is null ? null : now;
             _online = false;
             _lastLogoutAt = now;
         }

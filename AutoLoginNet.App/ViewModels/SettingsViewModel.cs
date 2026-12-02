@@ -292,7 +292,7 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             _services.Options.Logging.DeveloperLog = value;
-            SettingsSaveResult save = _services.Settings.Save(_services.Options);
+            SettingsSaveResult save = _services.SaveSettings(_services.Options);
             _services.Log.SetVerbose(value);
 
             if (save.Succeeded)
@@ -444,7 +444,7 @@ public sealed class SettingsViewModel : ObservableObject
         options.Tools.InternetSpeedTestUrl = _internetSpeedTestUrl.Trim();
         options.Normalize();
 
-        SettingsSaveResult result = _services.Settings.Save(options);
+        SettingsSaveResult result = _services.SaveSettings(options);
 
         if (timeoutChanged)
         {
@@ -497,9 +497,14 @@ public sealed class SettingsViewModel : ObservableObject
             UpdateChannel channel = value == 1 ? UpdateChannel.Beta : UpdateChannel.Stable;
             _services.SetUpdateChannel(channel);
 
-            SettingsSaveResult save = _services.Settings.Save(_services.Options);
+            SettingsSaveResult save = _services.SaveSettings(_services.Options);
             if (!save.Succeeded)
             {
+                // 保存失败就把下拉框与内存里的通道都恢复成切换前的值，避免界面与实际不一致
+                UpdateChannel previousChannel = channel == UpdateChannel.Beta ? UpdateChannel.Stable : UpdateChannel.Beta;
+                SetProperty(ref _updateChannelIndex, (int)previousChannel);
+                _services.SetUpdateChannel(previousChannel);
+
                 ShowStatus(
                     "更新通道未能保存",
                     $"{save.ErrorMessage}。本次选择只在当前运行内生效，重启后会恢复原值。",
@@ -529,6 +534,13 @@ public sealed class SettingsViewModel : ObservableObject
         {
             _services.ReloadOptions();
             UpdateConfigCheckText();
+
+            // 热重载可能改了更新通道，下拉框要跟着回到磁盘上的真实值
+            int channelIndex = _services.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
+            if (channelIndex != _updateChannelIndex)
+            {
+                SetProperty(ref _updateChannelIndex, channelIndex);
+            }
             ShowStatus(
                 "配置已重新加载",
                 "认证服务器、网络探测、DNS 与更新通道设置已生效；SNI 修复与 hosts 需重新开关一次。",
@@ -563,6 +575,7 @@ public sealed class SettingsViewModel : ObservableObject
     public void ResetToDefaults()
     {
         SettingsSaveResult result = _services.Settings.ResetToDefaults(new AppOptions());
+        _services.ConfigWatcher.NotifySelfWrite();
         AppOptions defaults = new();
         defaults.Normalize();
 

@@ -190,6 +190,8 @@ public sealed class DiagnosticsBundleTests
 
         public string? LoadErrorDetail { get; set; }
 
+        public ConfigCheckReport? LastLoadReport { get; set; }
+
         public AppOptions Load() => new();
 
         public SettingsSaveResult Save(AppOptions options) => SettingsSaveResult.Success;

@@ -38,8 +38,10 @@ public partial class App : Application
         CommandLineMode commandLineMode = CommandLine.Parse(commandLine);
         if (commandLineMode is not CommandLineMode.None)
         {
-            Services = new AppServices();
-            int exitCode = CommandLine.RunAsync(commandLineMode, Services).GetAwaiter().GetResult();
+            // 命令在后台线程执行：这里阻塞等待结果，不能占用 UI 线程的同步上下文。
+            // 命令行模式不启动配置监听，避免与正在运行的图形实例重复监听同一批文件
+            Services = new AppServices(enableHotReload: false);
+            int exitCode = Task.Run(() => CommandLine.RunAsync(commandLineMode, Services)).GetAwaiter().GetResult();
             Environment.Exit(exitCode);
             return;
         }

@@ -31,6 +31,11 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         ViewModel = new SettingsViewModel(App.Services);
+
+        // 设置页与其它页一样缓存实例：否则每进一次就新建一个 VM，
+        // 它对配置变更事件的订阅会一直累积
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
+
         InitializeComponent();
 
         ThemeCombo.SelectedIndex = ViewModel.ThemeIndex;

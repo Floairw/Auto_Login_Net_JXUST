@@ -26,10 +26,17 @@ public sealed class AppServices : IAppServices
     /// <summary>HTTP 探测用的基线实现；<see cref="HttpClient"/> 重建时必须一起重建。</summary>
     private INetworkProbe _probe;
 
+    /// <summary>更新检查专用 HttpClient；切换通道时随检查器一起重建。</summary>
+    private HttpClient _updateHttp;
+
     /// <summary>「本次运行是否已经发起过启动时自动登录」的会话级标记。</summary>
     private int _autoLoginClaimed;
 
-    public AppServices()
+    /// <param name="enableHotReload">
+    /// 命令行模式传 false：一次性的命令不需要监听配置变化，
+    /// 也能避免与正在运行的图形实例重复监听同一批文件。
+    /// </param>
+    public AppServices(bool enableHotReload = true)
     {
         // 数据/日志/备份都放在与安装位置一致的目录下：先建目录，再把旧版 %AppData% 数据搬过来
         AppPaths.EnsureDirectories();
@@ -89,7 +96,8 @@ public sealed class AppServices : IAppServices
         PingService = new PingService(_probe);
 
         // 更新检查用独立 HttpClient：GitHub 首次握手可能较慢，不跟随认证超时（默认 3 秒）
-        UpdateChecker = new GitHubUpdateChecker(CreateUpdateHttpClient(), Log, AppVersion.Value, Options.Update.Channel);
+        _updateHttp = CreateUpdateHttpClient();
+        UpdateChecker = new GitHubUpdateChecker(_updateHttp, Log, AppVersion.Value, Options.Update.Channel);
         UpdateDownloader = new UpdateDownloader(CreateDownloadHttpClient(), Log);
         DnsLatencyProbe = new UdpDnsLatencyProbe();
 
@@ -132,15 +140,18 @@ public sealed class AppServices : IAppServices
             AppPaths.DataDirectory,
             AppPaths.LogDirectory);
 
-        // 配置体检：启动时静态检查六个 YAML，把问题写进日志并供设置页展示
-        ConfigCheck = ConfigValidator.Validate(Options);
+        // 配置体检：读取时的报告在校正（Normalize）之前生成，能反映用户真正写错的值
+        ConfigCheck = Settings.LastLoadReport ?? ConfigValidator.Validate(Options);
         LogConfigIssues(ConfigCheck);
 
         // 配置热重载：外部修改 YAML 时只提示，由用户点「重新加载配置」应用，
-        // 避免读到一半的半套配置被自动应用
+        // 避免读到一半的半套配置被自动应用；命令行模式不启动监听
         ConfigWatcher = new ConfigHotReloadService(Settings, Log);
-        ConfigWatcher.Reloaded += OnConfigReloaded;
-        ConfigWatcher.Start();
+        if (enableHotReload)
+        {
+            ConfigWatcher.Reloaded += OnConfigReloaded;
+            ConfigWatcher.Start();
+        }
 
         // 全局网络连接状态：外壳侧栏与首页必须共享同一个实例，否则两处状态会互相矛盾。
         // 放在组合根上而不是某个页面里，页面重建（以及自启/正常两条启动路径）都不会产生第二份。
@@ -169,7 +180,13 @@ public sealed class AppServices : IAppServices
     public void SetUpdateChannel(UpdateChannel channel)
     {
         Options.Update.Channel = channel;
-        UpdateChecker = new GitHubUpdateChecker(CreateUpdateHttpClient(), Log, AppVersion.Value, channel);
+
+        // 旧检查器持有自己的 HttpClient：一并替换并释放，避免每次切换都漏一个连接池
+        HttpClient previous = _updateHttp;
+        _updateHttp = CreateUpdateHttpClient();
+        UpdateChecker = new GitHubUpdateChecker(_updateHttp, Log, AppVersion.Value, channel);
+        previous.Dispose();
+
         Log.Info($"更新通道已切换为 {UpdateChannelParser.ToValue(channel)}", "更新");
     }
 
@@ -343,6 +360,7 @@ public sealed class AppServices : IAppServices
         AppOptions loaded = Settings.Load();
         int previousTimeout = Options.Auth.HttpTimeoutSeconds;
         bool previousDeveloperLog = Options.Logging.DeveloperLog;
+        UpdateChannel previousChannel = Options.Update.Channel;
 
         Options.Auth = loaded.Auth;
         Options.Probes = loaded.Probes;
@@ -364,11 +382,27 @@ public sealed class AppServices : IAppServices
             Log.SetVerbose(Options.Logging.DeveloperLog);
         }
 
-        SetUpdateChannel(Options.Update.Channel);
+        if (previousChannel != Options.Update.Channel)
+        {
+            SetUpdateChannel(Options.Update.Channel);
+        }
 
-        ConfigCheck = ConfigValidator.Validate(Options);
+        ConfigCheck = Settings.LastLoadReport ?? ConfigValidator.Validate(Options);
         LogConfigIssues(ConfigCheck);
         Log.Info("配置已重新加载", "配置");
+    }
+
+    /// <summary>
+    /// 保存配置并告知热重载服务「这次写入来自程序自身」。
+    /// <para>
+    /// 不标记的话，每次在界面上点保存都会触发监听并提示「配置被外部修改」。
+    /// </para>
+    /// </summary>
+    public SettingsSaveResult SaveSettings(AppOptions options)
+    {
+        SettingsSaveResult result = Settings.Save(options);
+        ConfigWatcher.NotifySelfWrite();
+        return result;
     }
 
     private static HttpClient CreateHttpClient(AppOptions options)

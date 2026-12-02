@@ -124,7 +124,8 @@ public static class CommandLine
         CommandLineConsole.Write($"{result.Title}：{result.Detail}".TrimEnd('：'));
         services.Log.Info($"命令行注销结束：{result.Status}", "命令行");
 
-        return result.IsSuccess ? 0 : 1;
+        // 「本来就不在线」按幂等成功处理：脚本重复执行注销不应报失败
+        return result.IsSuccess || result.Status == LogoutStatus.NotOnline ? 0 : 1;
     }
 
     private static async Task<int> RunStatusAsync(AppServices services)
@@ -141,7 +142,9 @@ public static class CommandLine
             : $"已保存凭据：{LogRedactor.RedactAccount(credential.UserName)}（{credential.Operator.ToDisplayName()}）");
 
         services.Log.Info($"命令行状态查询：{snapshot.Conclusion}", "命令行");
-        return 0;
+
+        // 两个探测都不可达时返回 1：脚本据此判断「当前确实没有网络」
+        return snapshot.Campus.Reachable || snapshot.External.Reachable ? 0 : 1;
     }
 
     private static async Task<int> RunDiagnoseAsync(AppServices services)

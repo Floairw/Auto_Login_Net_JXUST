@@ -47,7 +47,8 @@ public sealed class TrayNotificationService : INotificationService
             TrayIcon? tray = _trayProvider();
             if (tray is null || !tray.IsAvailable)
             {
-                _log.Debug($"托盘不可用，跳过通知：{title}", "通知");
+                // 托盘不可用时通知会被静默丢弃：这是用户可见的信息缺失，至少留在日志里
+                _log.Warn($"托盘不可用，通知未能显示：{title}", "通知");
                 return;
             }
 

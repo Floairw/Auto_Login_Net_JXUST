@@ -93,5 +93,8 @@ public interface IAppServices
 
     void SetUpdateChannel(UpdateChannel channel);
 
+    /// <summary>保存配置并抑制「外部修改」误报。</summary>
+    SettingsSaveResult SaveSettings(AppOptions options);
+
     void ReloadOptions();
 }

@@ -137,4 +137,23 @@ public sealed class SessionStatusTrackerTests
         Assert.IsNull(failure, failure?.ToString());
         Assert.IsFalse(tracker.Snapshot(DateTimeOffset.Now).OnlineDuration < TimeSpan.Zero);
     }
+
+    [TestMethod]
+    public void MarkLoggedOut_Twice_DoesNotExtendFrozenDuration()
+    {
+        // 注销是幂等的：重复调用不能把冻结的在线时长继续往后推
+        var tracker = new SessionStatusTracker();
+        tracker.MarkLoginSucceeded("2024001", OperatorKind.Campus, "10.17.8.18");
+        tracker.MarkLoggedOut();
+
+        SessionSnapshot first = tracker.Snapshot(DateTimeOffset.Now);
+
+        Thread.Sleep(20);
+        tracker.MarkLoggedOut();
+
+        SessionSnapshot second = tracker.Snapshot(DateTimeOffset.Now.AddMinutes(30));
+
+        Assert.IsFalse(second.IsOnline);
+        Assert.AreEqual(first.OnlineDuration, second.OnlineDuration, "重复注销后时长不应继续增长");
+    }
 }
