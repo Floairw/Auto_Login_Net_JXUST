@@ -258,7 +258,7 @@ public sealed class WindowsNetworkAdapterResolverTests
         var log = new RecordingLogService();
         var resolver = new WindowsNetworkAdapterResolver(
             log,
-            (_, _) => Task.FromResult<string?>("这不是 JSON"));
+            (_, _, _, _) => Task.FromResult<string?>("这不是 JSON"));
 
         Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), "非法输出不能抛异常，按解析失败处理");
     }
@@ -283,20 +283,48 @@ public sealed class WindowsNetworkAdapterResolverTests
     [TestMethod]
     public async Task ResolveByRoutingAsync_IllegalDestination_DoesNotRunPowerShell()
     {
-        // 目标地址会拼进 PowerShell 命令串，非法字符必须在执行前拦掉
-        string? executedCommand = null;
+        // 目标地址来自配置：非法字符必须在执行前拦掉，且脚本正文与命令行都不含地址
+        string? executedScript = null;
+        IReadOnlyDictionary<string, string>? executedEnvironment = null;
         var log = new RecordingLogService();
         var resolver = new WindowsNetworkAdapterResolver(
             log,
-            (command, _) =>
+            (script, environment, _, _) =>
             {
-                executedCommand = command;
+                executedScript = script;
+                executedEnvironment = environment;
                 return Task.FromResult<string?>(null);
             });
 
         Assert.IsNull(await resolver.ResolveByRoutingAsync("1.1.1.1');calc;('"), "非法目标地址应直接判定解析失败");
-        Assert.IsNull(executedCommand, "非法目标地址不得执行 PowerShell");
+        Assert.IsNull(executedScript, "非法目标地址不得执行 PowerShell");
+        Assert.IsNull(executedEnvironment);
         Assert.IsTrue(log.Contains("目标地址含非法字符", LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task ResolveByRoutingAsync_PassesDestinationThroughEnvironment()
+    {
+        // 消除拼接：Find-NetRoute 的目标地址经环境变量传入，脚本正文固定
+        string? executedScript = null;
+        IReadOnlyDictionary<string, string>? executedEnvironment = null;
+        var resolver = new WindowsNetworkAdapterResolver(
+            new RecordingLogService(),
+            (script, environment, _, _) =>
+            {
+                executedScript = script;
+                executedEnvironment = environment;
+                return Task.FromResult<string?>(null);
+            });
+
+        await resolver.ResolveByRoutingAsync("10.17.8.18");
+
+        Assert.IsNotNull(executedScript, "合法目标地址应执行 PowerShell");
+        Assert.IsFalse(
+            executedScript!.Contains("10.17.8.18", StringComparison.Ordinal),
+            "目标地址不得拼进脚本正文");
+        Assert.IsNotNull(executedEnvironment);
+        Assert.AreEqual("10.17.8.18", executedEnvironment!["ALN_ROUTE_TARGET"]);
     }
 
     [TestMethod]
@@ -321,7 +349,7 @@ public sealed class WindowsNetworkAdapterResolverTests
 
     /// <summary>用预置 JSON 构造解析器：不触发真实 Find-NetRoute，也不进入默认网关回退。</summary>
     private static WindowsNetworkAdapterResolver NewResolver(string? json)
-        => new(new RecordingLogService(), (_, _) => Task.FromResult(json));
+        => new(new RecordingLogService(), (_, _, _, _) => Task.FromResult(json));
 
     [TestMethod]
     public async Task ResolveAsync_ReturnsAdapterWithIntactLocalizedName()

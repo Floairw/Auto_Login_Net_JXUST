@@ -21,8 +21,17 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
     /// <summary>执行 Find-NetRoute 的超时：只读查询正常在 1 秒内返回，15 秒足够兜底。</summary>
     private const int PowerShellTimeoutMs = 15000;
 
+    /// <summary>脚本固定不变，目标地址经环境变量传入（见 <see cref="ResolveByRoutingAsync"/>）。</summary>
+    private const string FindNetRouteScript =
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+        "$ErrorActionPreference='SilentlyContinue'; " +
+        "$r = Find-NetRoute -RemoteIPAddress $env:ALN_ROUTE_TARGET | Select-Object -First 1; " +
+        "if ($r) { [pscustomobject]@{ ip = $r.IPAddress; idx = $r.InterfaceIndex; alias = $r.InterfaceAlias } | ConvertTo-Json -Compress }";
+
+    private const string RouteTargetVariable = "ALN_ROUTE_TARGET";
+
     private readonly ILogService _log;
-    private readonly Func<string, CancellationToken, Task<string?>> _runPowerShellAsync;
+    private readonly Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>> _runPowerShellScriptAsync;
 
     public WindowsNetworkAdapterResolver(ILogService log)
         : this(log, null)
@@ -30,16 +39,16 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
     }
 
     /// <summary>
-    /// 测试用构造：注入 PowerShell 命令执行器，单元测试就能用假输出覆盖
+    /// 测试用构造：注入 PowerShell 脚本执行器，单元测试就能用假输出覆盖
     /// 「成功 / 空输出 / 非法 JSON / 非 IPv4」这些解析分支，
     /// 不必依赖真实 <c>Find-NetRoute</c> 与本机网卡状态。
     /// </summary>
     internal WindowsNetworkAdapterResolver(
         ILogService log,
-        Func<string, CancellationToken, Task<string?>>? runPowerShellAsync)
+        Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>>? runPowerShellScriptAsync)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
-        _runPowerShellAsync = runPowerShellAsync ?? DefaultRunPowerShellAsync;
+        _runPowerShellScriptAsync = runPowerShellScriptAsync ?? DefaultRunPowerShellScriptAsync;
     }
 
     public async Task<AdapterInfo?> ResolveAsync(string? target = null, CancellationToken cancellationToken = default)
@@ -64,8 +73,8 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
     /// <summary>
     /// 校验并规范化路由解析的目标地址。
     /// <para>
-    /// 目标地址会拼进 PowerShell 命令串（Find-NetRoute），而它的来源是可手工编辑的配置文件：
-    /// 这里按「IP 字面量或合法主机名」收敛字符集，是命令行注入的唯一防线。
+    /// 目标地址来自可手工编辑的配置文件，虽然现在经环境变量传入脚本（见 <see cref="ResolveByRoutingAsync"/>），
+    /// 仍按「IP 字面量或合法主机名」收敛字符集，作为纵深防线。
     /// </para>
     /// </summary>
     internal static bool TryNormalizeDestination(string? destination, out string normalized)
@@ -104,14 +113,15 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
             return null;
         }
 
-        // 强制以 UTF-8 输出，避免网卡中文名（如「以太网」「WLAN」）在重定向时变成乱码
-        string command =
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
-            "$ErrorActionPreference='SilentlyContinue'; " +
-            $"$r = Find-NetRoute -RemoteIPAddress '{safeDestination}' | Select-Object -First 1; " +
-            "if ($r) { [pscustomobject]@{ ip = $r.IPAddress; idx = $r.InterfaceIndex; alias = $r.InterfaceAlias } | ConvertTo-Json -Compress }";
+        // 强制以 UTF-8 输出，避免网卡中文名（如「以太网」「WLAN」）在重定向时变成乱码。
+        // 目标地址走环境变量：脚本正文固定，命令行里不出现任何外部数据。
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [RouteTargetVariable] = safeDestination,
+        };
 
-        string? json = await _runPowerShellAsync(command, cancellationToken).ConfigureAwait(false);
+        string? json = await _runPowerShellScriptAsync(FindNetRouteScript, environment, PowerShellTimeoutMs, cancellationToken)
+            .ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(json))
         {
             return null;
@@ -235,7 +245,11 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
         => System.Net.IPAddress.TryParse(value, out var address)
             && address.AddressFamily == AddressFamily.InterNetwork;
 
-    /// <summary>生产默认执行器：真实执行 PowerShell（重定向输出按 UTF-8 解码），失败返回 null。</summary>
-    private static Task<string?> DefaultRunPowerShellAsync(string command, CancellationToken cancellationToken)
-        => ProcessRunner.RunPowerShellAsync(command, PowerShellTimeoutMs, cancellationToken);
+    /// <summary>生产默认执行器：执行固定脚本（重定向输出按 UTF-8 解码），失败返回 null。</summary>
+    private static Task<string?> DefaultRunPowerShellScriptAsync(
+        string script,
+        IReadOnlyDictionary<string, string> environment,
+        int timeoutMs,
+        CancellationToken cancellationToken)
+        => ProcessRunner.RunPowerShellScriptAsync(script, environment, timeoutMs, cancellationToken);
 }

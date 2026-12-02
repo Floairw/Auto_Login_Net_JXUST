@@ -27,12 +27,28 @@ public static class ProcessRunner
     /// 而 PowerShell 在被重定向时按 UTF-8 输出——两者混用会导致中文变成乱码，
     /// 因此必须由调用方显式指定。
     /// </param>
-    public static async Task<ProcessOutcome> RunAsync(
+    public static Task<ProcessOutcome> RunAsync(
         string fileName,
         IEnumerable<string> arguments,
         int timeoutMs = 10000,
         CancellationToken cancellationToken = default,
         Encoding? outputEncoding = null)
+        => RunAsync(fileName, arguments, timeoutMs, cancellationToken, outputEncoding, environment: null);
+
+    /// <summary>
+    /// 执行并捕获输出，同时把 <paramref name="environment"/> 作为子进程环境变量注入。
+    /// <para>
+    /// 参数走环境变量的目的是让脚本正文保持固定：命令行里不出现任何外部数据，
+    /// 从机制上消除拼接与转义问题。
+    /// </para>
+    /// </summary>
+    private static async Task<ProcessOutcome> RunAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        int timeoutMs,
+        CancellationToken cancellationToken,
+        Encoding? outputEncoding,
+        IReadOnlyDictionary<string, string>? environment)
     {
         Encoding encoding = outputEncoding ?? ConsoleEncoding;
         try
@@ -50,6 +66,14 @@ public static class ProcessRunner
             foreach (string argument in arguments)
             {
                 startInfo.ArgumentList.Add(argument);
+            }
+
+            if (environment is not null)
+            {
+                foreach (KeyValuePair<string, string> pair in environment)
+                {
+                    startInfo.Environment[pair.Key] = pair.Value;
+                }
             }
 
             using var process = Process.Start(startInfo);
@@ -111,6 +135,31 @@ public static class ProcessRunner
             timeoutMs,
             cancellationToken,
             outputEncoding: Encoding.UTF8).ConfigureAwait(false);
+
+        return outcome.Succeeded ? outcome.StdOut : null;
+    }
+
+    /// <summary>
+    /// 执行固定的 PowerShell 脚本，参数经 <paramref name="environment"/> 以环境变量传入（脚本内用 $env:NAME 读取）。
+    /// <para>
+    /// 与 <see cref="RunPowerShellAsync"/> 的编码、超时与取消语义一致：输出按 UTF-8 解码，失败返回 null。
+    /// </para>
+    /// </summary>
+    public static async Task<string?> RunPowerShellScriptAsync(
+        string script,
+        IReadOnlyDictionary<string, string> environment,
+        int timeoutMs,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+
+        var outcome = await RunAsync(
+            "powershell.exe",
+            new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script },
+            timeoutMs,
+            cancellationToken,
+            Encoding.UTF8,
+            environment).ConfigureAwait(false);
 
         return outcome.Succeeded ? outcome.StdOut : null;
     }

@@ -1,0 +1,188 @@
+using AutoLoginNet.Network;
+using AutoLoginNet.Windows;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace AutoLoginNet.Tests;
+
+/// <summary>
+/// <see cref="NetshOutputParser"/> 的回归测试：用真实的中英文 netsh 输出样本验证字段解析，
+/// 覆盖接口表、IPv4 默认路由表，以及 DNS 的静态 / DHCP / 无配置三种形态。
+/// </summary>
+[TestClass]
+public sealed class NetshOutputParserTests
+{
+    [TestMethod]
+    public void ParseInterfaceTable_ChineseOutput_ParsesIdxMetricStateAndName()
+    {
+        const string output = """
+            Idx Met MTU 状态 名称
+            --- ---------- ---------- ------------ ---------------------------
+              9          35        1500  connected     WLAN
+             60          25        1500  connected     以太网 2
+             13        5000        1500  connected     vEthernet (Default Switch)
+            """;
+
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows = NetshOutputParser.ParseInterfaceTable(output);
+
+        Assert.AreEqual(3, rows.Count);
+        Assert.AreEqual("WLAN", rows[0].Name);
+        Assert.AreEqual(35, rows[0].Metric);
+        Assert.AreEqual(9, rows[0].Index);
+        Assert.IsTrue(rows[0].Connected);
+        Assert.AreEqual("以太网 2", rows[1].Name, "名称里的空格必须原样保留");
+        Assert.AreEqual(60, rows[1].Index);
+        Assert.AreEqual("vEthernet (Default Switch)", rows[2].Name, "名称里的括号必须原样保留");
+        Assert.AreEqual(5000, rows[2].Metric);
+    }
+
+    [TestMethod]
+    public void ParseInterfaceTable_EnglishOutput_MapsDisconnectedState()
+    {
+        const string output = """
+            Idx Met MTU State         Name
+            --- ---------- ---------- ------------- ---------------------------
+              1          25        1500  connected     Ethernet
+              2          35        1500  disconnected  Wi-Fi
+            """;
+
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows = NetshOutputParser.ParseInterfaceTable(output);
+
+        Assert.AreEqual(2, rows.Count);
+        Assert.IsTrue(rows[0].Connected);
+        Assert.AreEqual("Ethernet", rows[0].Name);
+        Assert.IsFalse(rows[1].Connected, "disconnected 必须解析为未连接，否则会给掉线网卡写跃点");
+        Assert.AreEqual("Wi-Fi", rows[1].Name);
+    }
+
+    [TestMethod]
+    public void ParseInterfaceTable_ChineseConnectedStateWords_AreRecognized()
+    {
+        const string output = """
+            Idx Met MTU 状态 名称
+            --- ---------- ---------- ------------ ---------------------------
+              9          35        1500  已连接       WLAN
+             60          25        1500  已断开       以太网 2
+            """;
+
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows = NetshOutputParser.ParseInterfaceTable(output);
+
+        Assert.IsTrue(rows[0].Connected);
+        Assert.IsFalse(rows[1].Connected);
+    }
+
+    [TestMethod]
+    public void ParseRouteTable_EnglishOutput_KeepsOnlyDefaultRoutesWithIpv4Gateway()
+    {
+        const string output = """
+            Publish  Type      Met  Prefix                    Idx  Gateway/Interface Name
+            -------  --------  ----  ------------------------  ---  ---------------------------
+            No       Manual    0     0.0.0.0/0                   9  10.48.164.237
+            No       Manual    25    0.0.0.0/0                  60  10.31.126.19
+            No       System    256   10.31.126.0/24             60  Ethernet 2
+            No       Manual    0     127.0.0.0/8                 1  On-link
+            """;
+
+        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows = NetshOutputParser.ParseRouteTable(output);
+
+        Assert.AreEqual(2, rows.Count, "非默认前缀与 On-link 网关都不该被当成可修改的默认路由");
+        Assert.AreEqual(9, rows[0].Index);
+        Assert.AreEqual("10.48.164.237", rows[0].Gateway);
+        Assert.AreEqual(0, rows[0].Metric);
+        Assert.AreEqual(60, rows[1].Index);
+        Assert.AreEqual(25, rows[1].Metric);
+    }
+
+    [TestMethod]
+    public void ParseRouteTable_ChineseOutput_IgnoresLocalizedPublishAndTypeColumns()
+    {
+        // 中文系统的 Publish/Type 是「否 手动」：解析不能依赖这两列的文字
+        const string output = """
+            发布 类型 跃点数 前缀 索引 网关/接口名称
+            --- ---- ------ -------- --- ----------------
+            否   手动 0    0.0.0.0/0    4   10.22.128.1
+            否   手动 25   0.0.0.0/0   60   10.31.126.19
+            否   手动 0     127.0.0.0/8    1   On-link
+            """;
+
+        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows = NetshOutputParser.ParseRouteTable(output);
+
+        Assert.AreEqual(2, rows.Count);
+        Assert.AreEqual(4, rows[0].Index);
+        Assert.AreEqual("10.22.128.1", rows[0].Gateway);
+        Assert.AreEqual(60, rows[1].Index);
+        Assert.AreEqual(25, rows[1].Metric);
+    }
+
+    [TestMethod]
+    public void ParseDnsConfiguration_StaticServers_PrefersStaticSection()
+    {
+        const string output = """
+        Configuration for interface "Ethernet"
+            Statically Configured DNS Servers:    114.114.114.114
+                                                  223.5.5.5
+            DNS servers configured through DHCP:  10.16.1.3
+            Register with which suffix:           Primary only
+        """;
+
+        DnsPair? dns = NetshOutputParser.ParseDnsConfiguration(output);
+
+        Assert.IsNotNull(dns);
+        Assert.IsTrue(dns!.Value.IsStatic, "静态小节存在时必须优先采用静态配置");
+        Assert.AreEqual("114.114.114.114", dns.Value.Primary);
+        Assert.AreEqual("223.5.5.5", dns.Value.Backup);
+    }
+
+    [TestMethod]
+    public void ParseDnsConfiguration_DhcpServers_WhenStaticSectionIsNone()
+    {
+        // 「改回自动获取」之后的真实输出形态：静态小节为 None，地址在 DHCP 小节
+        const string output = """
+        Configuration for interface "Ethernet"
+            Statically Configured DNS Servers:    None
+            DNS servers configured through DHCP:  10.16.1.3
+                                                  10.16.1.2
+            Register with which suffix:           Primary only
+        """;
+
+        DnsPair? dns = NetshOutputParser.ParseDnsConfiguration(output);
+
+        Assert.IsNotNull(dns, "自动获取时也应能读出实际生效的 DNS");
+        Assert.IsFalse(dns!.Value.IsStatic);
+        Assert.AreEqual("10.16.1.3", dns.Value.Primary);
+        Assert.AreEqual("10.16.1.2", dns.Value.Backup);
+    }
+
+    [TestMethod]
+    public void ParseDnsConfiguration_ChineseOutput_ParsesDhcpSection()
+    {
+        const string output = "接口 \"以太网\" 的配置\r\n    静态配置的 DNS 服务器:    None\r\n    通过 DHCP 配置的 DNS 服务器:  10.16.1.3\r\n                                  10.16.1.2\r\n    用哪个后缀注册:            仅主后缀\r\n";
+
+        DnsPair? dns = NetshOutputParser.ParseDnsConfiguration(output);
+
+        Assert.IsNotNull(dns);
+        Assert.IsFalse(dns!.Value.IsStatic);
+        Assert.AreEqual("10.16.1.3", dns.Value.Primary);
+        Assert.AreEqual("10.16.1.2", dns.Value.Backup);
+    }
+
+    [TestMethod]
+    public void ParseDnsConfiguration_NoneOnly_ReturnsNull()
+    {
+        const string output = """
+        Configuration for interface "vEthernet"
+            Statically Configured DNS Servers:    None
+            DNS servers configured through DHCP:  None
+            Register with which suffix:           None
+        """;
+
+        Assert.IsNull(NetshOutputParser.ParseDnsConfiguration(output), "两个小节都没有地址时必须是「无配置」");
+    }
+
+    [TestMethod]
+    public void ParseAll_EmptyOrGarbageInput_ReturnsEmpty()
+    {
+        Assert.AreEqual(0, NetshOutputParser.ParseInterfaceTable("   \r\n\r\n").Count);
+        Assert.AreEqual(0, NetshOutputParser.ParseRouteTable("   \r\n\r\n").Count);
+        Assert.IsNull(NetshOutputParser.ParseDnsConfiguration(string.Empty));
+    }
+}

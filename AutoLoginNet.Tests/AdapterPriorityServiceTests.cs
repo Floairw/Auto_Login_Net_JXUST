@@ -42,7 +42,7 @@ public sealed class AdapterPriorityServiceTests
              13        5000        1500  connected     vEthernet (Default Switch)
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshInterfaceRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
             WindowsAdapterPriorityService.ParseInterfaceTable(output);
 
         Assert.AreEqual(3, rows.Count);
@@ -68,7 +68,7 @@ public sealed class AdapterPriorityServiceTests
               2          35        1500  disconnected  Wi-Fi
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshInterfaceRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
             WindowsAdapterPriorityService.ParseInterfaceTable(output);
 
         Assert.AreEqual(2, rows.Count);
@@ -91,7 +91,7 @@ public sealed class AdapterPriorityServiceTests
 
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshInterfaceRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
             WindowsAdapterPriorityService.ParseInterfaceTable(output);
 
         Assert.AreEqual(2, rows.Count, "表头、虚线、空行与错误文本都不该被当成网卡");
@@ -117,7 +117,7 @@ public sealed class AdapterPriorityServiceTests
              60          25        1500  已断开       以太网 2
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshInterfaceRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
             WindowsAdapterPriorityService.ParseInterfaceTable(output);
 
         Assert.AreEqual(2, rows.Count);
@@ -141,7 +141,7 @@ public sealed class AdapterPriorityServiceTests
             No       Manual    256   224.0.0.0/4                 1  On-link
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshRouteRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
             WindowsAdapterPriorityService.ParseRouteTable(output);
 
         Assert.AreEqual(3, rows.Count, "非默认前缀与 On-link 网关都不该被当成可修改的默认路由");
@@ -171,7 +171,7 @@ public sealed class AdapterPriorityServiceTests
             否   手动 0     127.0.0.0/8    1   On-link
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshRouteRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
             WindowsAdapterPriorityService.ParseRouteTable(output);
 
         Assert.AreEqual(3, rows.Count, "中文系统下也必须能解析出 3 条默认路由");
@@ -193,7 +193,7 @@ public sealed class AdapterPriorityServiceTests
             否 手动 0 0.0.0.0/0 9 10.48.164.237
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshRouteRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
             WindowsAdapterPriorityService.ParseRouteTable(output);
 
         Assert.AreEqual(1, rows.Count, "网关是 On-link 的默认路由没法用 set route 的接口+下一跳定位");
@@ -212,7 +212,7 @@ public sealed class AdapterPriorityServiceTests
 
             """;
 
-        IReadOnlyList<WindowsAdapterPriorityService.NetshRouteRow> rows =
+        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
             WindowsAdapterPriorityService.ParseRouteTable(output);
 
         Assert.AreEqual(1, rows.Count);

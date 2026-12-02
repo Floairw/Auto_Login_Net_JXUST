@@ -1,8 +1,8 @@
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Windows;
+using System.Globalization;
 using System.Net;
-using System.Text.RegularExpressions;
 
 namespace AutoLoginNet.Network;
 
@@ -18,8 +18,30 @@ namespace AutoLoginNet.Network;
 ///    「命令退出码为 0 但设置未生效」这种最容易误导用户的假成功。
 /// </para>
 /// </summary>
-public sealed partial class WindowsDnsService : IDnsService
+public sealed class WindowsDnsService : IDnsService
 {
+    private const int PowerShellTimeoutMs = 20000;
+
+    /// <summary>脚本固定不变，接口索引与地址全部经环境变量传入（见 <see cref="TryApplyWithPowerShellAsync"/>）。</summary>
+    private const string SetDnsScript =
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+        "$ErrorActionPreference='Stop'; " +
+        "$servers = @($env:ALN_DNS_PRIMARY); " +
+        "if ($env:ALN_DNS_BACKUP) { $servers += $env:ALN_DNS_BACKUP }; " +
+        "Set-DnsClientServerAddress -InterfaceIndex ([int]$env:ALN_IF_INDEX) -ServerAddresses $servers; " +
+        "'ok'";
+
+    /// <summary>复位脚本：只传接口索引。</summary>
+    private const string ResetDnsScript =
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+        "$ErrorActionPreference='Stop'; " +
+        "Set-DnsClientServerAddress -InterfaceIndex ([int]$env:ALN_IF_INDEX) -ResetServerAddresses; " +
+        "'ok'";
+
+    private const string InterfaceIndexVariable = "ALN_IF_INDEX";
+    private const string PrimaryDnsVariable = "ALN_DNS_PRIMARY";
+    private const string BackupDnsVariable = "ALN_DNS_BACKUP";
+
     private readonly INetworkAdapterResolver _resolver;
     private readonly string _campusTarget;
     private readonly ILogService _log;
@@ -27,8 +49,8 @@ public sealed partial class WindowsDnsService : IDnsService
     /// <summary>netsh 命令执行器；抽成委托后单元测试可注入假输出，验证「写入失败怎么回滚」。</summary>
     private readonly Func<string, IReadOnlyList<string>, int, CancellationToken, Task<ProcessOutcome>> _runNetshAsync;
 
-    /// <summary>PowerShell 命令执行器；与 netsh 分开是因为两者输出编码不同，测试也需分别注入。</summary>
-    private readonly Func<string, int, CancellationToken, Task<string?>> _runPowerShellAsync;
+    /// <summary>PowerShell 脚本执行器；参数走环境变量，测试可注入并断言脚本与环境变量。</summary>
+    private readonly Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>> _runPowerShellScriptAsync;
 
     /// <param name="providers">
     /// 候选 DNS 提供商；未注入时使用配置层内置列表，组合根按 dns.yaml 注入自定义列表。
@@ -51,14 +73,14 @@ public sealed partial class WindowsDnsService : IDnsService
         string campusTarget,
         ILogService log,
         Func<string, IReadOnlyList<string>, int, CancellationToken, Task<ProcessOutcome>>? runNetshAsync,
-        Func<string, int, CancellationToken, Task<string?>>? runPowerShellAsync,
+        Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>>? runPowerShellScriptAsync,
         IEnumerable<DnsProvider>? providers = null)
     {
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _campusTarget = string.IsNullOrWhiteSpace(campusTarget) ? "1.1.1.1" : campusTarget;
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _runNetshAsync = runNetshAsync ?? DefaultRunNetshAsync;
-        _runPowerShellAsync = runPowerShellAsync ?? DefaultRunPowerShellAsync;
+        _runPowerShellScriptAsync = runPowerShellScriptAsync ?? DefaultRunPowerShellScriptAsync;
         Providers = ResolveProviders(providers);
     }
 
@@ -117,8 +139,8 @@ public sealed partial class WindowsDnsService : IDnsService
             return false;
         }
 
-        // 地址会拼进 PowerShell 命令行（见 TryApplyWithPowerShellAsync），必须限定为 IP 字面量：
-        // 配置来自可手工编辑的 dns.yaml，一个引号就足以改变命令语义。
+        // 地址会进入 PowerShell 进程（见 TryApplyWithPowerShellAsync），仍须限定为 IP 字面量，
+        // 作为纵深防线：配置来自可手工编辑的 dns.yaml，不能假设它一定是地址。
         if (!TryNormalizeIpAddress(dns.Primary, out string primary))
         {
             _log.Error($"拒绝写入非 IP 的 DNS 地址（{adapter.Display}）：{dns.Primary}", "DNS");
@@ -347,6 +369,10 @@ public sealed partial class WindowsDnsService : IDnsService
     /// <summary>
     /// 备用路径：DnsClient 模块的 cmdlet，按接口<b>索引</b>寻址，
     /// 与 netsh 完全独立——两者同时失效的概率极低。
+    /// <para>
+    /// 脚本正文固定不变，索引与地址经环境变量传入：命令行里不出现任何外部数据，
+    /// 从机制上消除命令拼接（IP 字面量校验仍作为纵深保留）。
+    /// </para>
     /// </summary>
     private async Task<bool> TryApplyWithPowerShellAsync(
         AdapterInfo adapter,
@@ -364,18 +390,23 @@ public sealed partial class WindowsDnsService : IDnsService
             return false;
         }
 
-        string servers = string.IsNullOrWhiteSpace(dns.Backup)
-            ? $"'{dns.Primary}'"
-            : $"'{dns.Primary}','{dns.Backup}'";
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [InterfaceIndexVariable] = adapter.Index.ToString(CultureInfo.InvariantCulture),
+            [PrimaryDnsVariable] = dns.Primary,
+        };
 
-        string command =
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
-            "$ErrorActionPreference='Stop'; " +
-            $"Set-DnsClientServerAddress -InterfaceIndex {adapter.Index} -ServerAddresses @({servers}); " +
-            "'ok'";
+        if (!string.IsNullOrWhiteSpace(dns.Backup))
+        {
+            environment[BackupDnsVariable] = dns.Backup;
+        }
 
-        return await RunPowerShellDnsCommandAsync(command, "Set-DnsClientServerAddress", adapter, cancellationToken)
-            .ConfigureAwait(false);
+        return await RunPowerShellDnsCommandAsync(
+            SetDnsScript,
+            environment,
+            "Set-DnsClientServerAddress",
+            adapter,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> ResetWithPowerShellAsync(AdapterInfo adapter, CancellationToken cancellationToken)
@@ -385,23 +416,27 @@ public sealed partial class WindowsDnsService : IDnsService
             return false;
         }
 
-        string command =
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
-            "$ErrorActionPreference='Stop'; " +
-            $"Set-DnsClientServerAddress -InterfaceIndex {adapter.Index} -ResetServerAddresses; " +
-            "'ok'";
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [InterfaceIndexVariable] = adapter.Index.ToString(CultureInfo.InvariantCulture),
+        };
 
-        return await RunPowerShellDnsCommandAsync(command, "ResetServerAddresses", adapter, cancellationToken)
-            .ConfigureAwait(false);
+        return await RunPowerShellDnsCommandAsync(
+            ResetDnsScript,
+            environment,
+            "ResetServerAddresses",
+            adapter,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> RunPowerShellDnsCommandAsync(
-        string command,
+        string script,
+        IReadOnlyDictionary<string, string> environment,
         string operation,
         AdapterInfo adapter,
         CancellationToken cancellationToken)
     {
-        string? output = await _runPowerShellAsync(command, 20000, cancellationToken)
+        string? output = await _runPowerShellScriptAsync(script, environment, PowerShellTimeoutMs, cancellationToken)
             .ConfigureAwait(false);
 
         if (output is null)
@@ -413,7 +448,7 @@ public sealed partial class WindowsDnsService : IDnsService
         return output.Contains("ok", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>DNS 服务器地址必须是 IP 字面量：地址会进入命令行，其他字符一律拒绝。</summary>
+    /// <summary>DNS 服务器地址必须是 IP 字面量：地址会进入 PowerShell 进程，其他字符一律拒绝。</summary>
     internal static bool TryNormalizeIpAddress(string? address, out string normalized)
     {
         normalized = string.Empty;
@@ -453,83 +488,9 @@ public sealed partial class WindowsDnsService : IDnsService
         return string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// 解析 netsh 的 DNS 配置输出：静态配置优先，其次为 DHCP 下发。
-    /// <para>
-    /// 必须同时处理两种小节，否则「手动改回自动获取」之后会把 DHCP 下发的地址
-    /// 误读成「没有 DNS」。首地址与标题同行，其余为缩进续行。
-    /// </para>
-    /// </summary>
+    /// <summary>解析 netsh 的 DNS 配置输出（实现见 <see cref="NetshOutputParser"/>）。</summary>
     internal static DnsPair? ParseDnsConfiguration(string output)
-    {
-        List<string> staticAddresses = ExtractSection(output, IsStaticDnsHeader);
-        if (staticAddresses.Count > 0)
-        {
-            return new DnsPair(staticAddresses[0], staticAddresses.Count > 1 ? staticAddresses[1] : string.Empty, IsStatic: true);
-        }
-
-        List<string> dhcpAddresses = ExtractSection(output, IsDhcpDnsHeader);
-        if (dhcpAddresses.Count > 0)
-        {
-            return new DnsPair(dhcpAddresses[0], dhcpAddresses.Count > 1 ? dhcpAddresses[1] : string.Empty, IsStatic: false);
-        }
-
-        return null;
-    }
-
-    private static List<string> ExtractSection(string output, Func<string, bool> isHeader)
-    {
-        var addresses = new List<string>();
-        if (string.IsNullOrWhiteSpace(output))
-        {
-            return addresses;
-        }
-
-        string[] lines = output.Split('\n');
-
-        int headerIndex = -1;
-        for (int i = 0; i < lines.Length; i++)
-        {
-            if (isHeader(lines[i]))
-            {
-                headerIndex = i;
-                break;
-            }
-        }
-
-        if (headerIndex < 0)
-        {
-            return addresses;
-        }
-
-        // 从标题行开始收集：首地址与标题同行，后续为缩进续行；遇到不含地址的行即结束
-        for (int i = headerIndex; i < lines.Length; i++)
-        {
-            var matches = IPv4Regex().Matches(lines[i]);
-            if (matches.Count == 0)
-            {
-                break;
-            }
-
-            foreach (Match match in matches)
-            {
-                addresses.Add(match.Value);
-            }
-        }
-
-        return addresses.Distinct().ToList();
-    }
-
-    /// <summary>判断是否为「已静态配置的 DNS 服务器」小节标题。</summary>
-    private static bool IsStaticDnsHeader(string line)
-        => line.Contains("Statically Configured DNS Servers", StringComparison.OrdinalIgnoreCase)
-            || line.Contains("静态配置的 DNS 服务器", StringComparison.Ordinal);
-
-    /// <summary>判断是否为「通过 DHCP 配置的 DNS 服务器」小节标题。</summary>
-    private static bool IsDhcpDnsHeader(string line)
-        => (line.Contains("DNS", StringComparison.OrdinalIgnoreCase)
-                && line.Contains("DHCP", StringComparison.OrdinalIgnoreCase))
-            || line.Contains("通过 DHCP 配置的 DNS 服务器", StringComparison.Ordinal);
+        => NetshOutputParser.ParseDnsConfiguration(output);
 
     /// <summary>生产默认 netsh 执行器：真实调用 netsh，输出按控制台 OEM 代码页解码。</summary>
     private static Task<ProcessOutcome> DefaultRunNetshAsync(
@@ -539,12 +500,13 @@ public sealed partial class WindowsDnsService : IDnsService
         CancellationToken cancellationToken)
         => ProcessRunner.RunAsync(fileName, arguments, timeoutMs, cancellationToken);
 
-    /// <summary>生产默认 PowerShell 执行器：重定向输出按 UTF-8 解码，执行失败返回 null。</summary>
-    private static Task<string?> DefaultRunPowerShellAsync(
-        string command,
+    /// <summary>生产默认 PowerShell 执行器：固定脚本 + 环境变量参数，重定向输出按 UTF-8 解码，失败返回 null。</summary>
+    private static Task<string?> DefaultRunPowerShellScriptAsync(
+        string script,
+        IReadOnlyDictionary<string, string> environment,
         int timeoutMs,
         CancellationToken cancellationToken)
-        => ProcessRunner.RunPowerShellAsync(command, timeoutMs, cancellationToken);
+        => ProcessRunner.RunPowerShellScriptAsync(script, environment, timeoutMs, cancellationToken);
 
     private static string FirstLine(string text)
     {
@@ -557,7 +519,4 @@ public sealed partial class WindowsDnsService : IDnsService
         int newline = trimmed.IndexOf('\n');
         return newline < 0 ? trimmed : trimmed[..newline].Trim();
     }
-
-    [GeneratedRegex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", RegexOptions.CultureInvariant)]
-    private static partial Regex IPv4Regex();
 }

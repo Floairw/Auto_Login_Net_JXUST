@@ -376,6 +376,31 @@ public sealed class WindowsDnsServiceRollbackTests
     }
 
     [TestMethod]
+    public async Task ApplyAsync_PowerShellFallback_PassesAddressesThroughEnvironment()
+    {
+        // 兜底路径是「固定脚本 + 环境变量传参」：脚本正文里不出现地址与索引，机制上不存在命令拼接
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
+        // 只让「写入新地址」失败：回滚写回原值必须走 netsh 成功，否则会多出一次 PowerShell 调用
+        fake.StaticSetFails = address => address == "223.5.5.5";
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
+
+        Assert.IsFalse(ok, "PowerShell 没有输出时兜底路径按失败处理");
+        Assert.AreEqual(1, fake.PowerShellScripts.Count, "netsh 写首选失败后应执行一次 PowerShell 脚本");
+        string script = fake.PowerShellScripts[0];
+        Assert.IsFalse(script.Contains("223.5.5.5", StringComparison.Ordinal), "首选地址不得拼进脚本正文");
+        Assert.IsFalse(script.Contains("223.6.6.6", StringComparison.Ordinal), "备选地址不得拼进脚本正文");
+
+        IReadOnlyDictionary<string, string> environment = fake.PowerShellEnvironments[0];
+        Assert.AreEqual("223.5.5.5", environment["ALN_DNS_PRIMARY"], "首选地址应经环境变量传入");
+        Assert.AreEqual("223.6.6.6", environment["ALN_DNS_BACKUP"], "备选地址应经环境变量传入");
+        Assert.AreEqual("7", environment["ALN_IF_INDEX"], "接口索引同样走环境变量（脚本内 [int]$env:ALN_IF_INDEX）");
+    }
+
+    [TestMethod]
     public async Task ApplyAsync_WhenPreviousConfigMissing_RestoresAutomaticOnFailure()
     {
         // 写入前本来就没有 DNS 配置（无静态、DHCP 未下发）：失败后应改回自动获取
@@ -423,6 +448,12 @@ internal sealed class FakeDnsCommandRunner
 
     /// <summary>PowerShell 兜底路径的输出；null 表示执行失败（默认即失败）。</summary>
     public string? PowerShellOutput { get; set; }
+
+    /// <summary>兜底路径收到的脚本正文（不应含任何地址）。</summary>
+    public List<string> PowerShellScripts { get; } = new();
+
+    /// <summary>兜底路径收到的环境变量（地址与索引都走这里）。</summary>
+    public List<IReadOnlyDictionary<string, string>> PowerShellEnvironments { get; } = new();
 
     /// <summary>true 表示 show dnsservers 返回失败（模拟网卡不存在或命令被拦截）。</summary>
     public bool ShowFails { get; set; }
@@ -525,8 +556,16 @@ internal sealed class FakeDnsCommandRunner
         return Task.FromResult(new ProcessOutcome(87, string.Empty, "参数错误。"));
     }
 
-    public Task<string?> RunPowerShellAsync(string command, int timeoutMs, CancellationToken cancellationToken)
-        => Task.FromResult(PowerShellOutput);
+    public Task<string?> RunPowerShellAsync(
+        string script,
+        IReadOnlyDictionary<string, string> environment,
+        int timeoutMs,
+        CancellationToken cancellationToken)
+    {
+        PowerShellScripts.Add(script);
+        PowerShellEnvironments.Add(environment);
+        return Task.FromResult(PowerShellOutput);
+    }
 
     /// <summary>按真实 netsh 的本地化输出格式渲染：静态小节优先，没有静态时给出 DHCP 小节。</summary>
     private string RenderShow()
