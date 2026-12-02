@@ -37,32 +37,11 @@ public static class AppPaths
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "AutologinForDrcom");
 
-    /// <summary>认证服务器与网络探测配置：auth.yaml。</summary>
-    public static string AuthConfigFile { get; } = Path.Combine(DataDirectory, "auth.yaml");
-
-    /// <summary>日志与启动策略配置：app.yaml。</summary>
-    public static string AppConfigFile { get; } = Path.Combine(DataDirectory, "app.yaml");
-
-    /// <summary>DNS 优选配置：dns.yaml。</summary>
-    public static string DnsConfigFile { get; } = Path.Combine(DataDirectory, "dns.yaml");
-
-    /// <summary>校内域名解析（hosts 注入）配置：hosts.yaml。</summary>
-    public static string HostsConfigFile { get; } = Path.Combine(DataDirectory, "hosts.yaml");
-
-    /// <summary>游戏平台 SNI 修复配置：sni-fix.yaml。</summary>
-    public static string SniFixConfigFile { get; } = Path.Combine(DataDirectory, "sni-fix.yaml");
-
-    /// <summary>工具页外链与诊断目标配置：tools.yaml。</summary>
-    public static string ToolsConfigFile { get; } = Path.Combine(DataDirectory, "tools.yaml");
-
     /// <summary>界面偏好（主题等）：ui-settings.json，仍保留 JSON。</summary>
     public static string UiSettingsFile { get; } = Path.Combine(DataDirectory, "ui-settings.json");
 
     /// <summary>DPAPI 加密的登录凭据。</summary>
     public static string CredentialsFile { get; } = Path.Combine(DataDirectory, "credentials.json");
-
-    /// <summary>日志文件。</summary>
-    public static string LogFile { get; } = Path.Combine(LogDirectory, "autologin.log");
 
     /// <summary>确保数据、日志、备份三个目录存在。</summary>
     public static void EnsureDirectories()

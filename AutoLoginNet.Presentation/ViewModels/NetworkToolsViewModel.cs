@@ -657,9 +657,6 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>内置的域名映射规则，用于界面预览。</summary>
     public IReadOnlyList<HostsEntry> HostsEntries => _core.HostsFile.DefaultEntries;
 
-    /// <summary>hosts 文件路径（界面展示）。</summary>
-    public string HostsFilePath => _core.HostsFile.FilePath;
-
     /// <summary>当前是否已写入托管块（用于开关的初始位置）。</summary>
     public bool HostsIsOn => _hostsState == HostsState.Applied;
 

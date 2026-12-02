@@ -48,7 +48,7 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
         Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>>? runPowerShellScriptAsync)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
-        _runPowerShellScriptAsync = runPowerShellScriptAsync ?? DefaultRunPowerShellScriptAsync;
+        _runPowerShellScriptAsync = runPowerShellScriptAsync ?? ProcessRunner.RunPowerShellScriptAsync;
     }
 
     public async Task<AdapterInfo?> ResolveAsync(string? target = null, CancellationToken cancellationToken = default)
@@ -244,12 +244,4 @@ public sealed class WindowsNetworkAdapterResolver : INetworkAdapterResolver
     private static bool IsIPv4(string value)
         => System.Net.IPAddress.TryParse(value, out var address)
             && address.AddressFamily == AddressFamily.InterNetwork;
-
-    /// <summary>生产默认执行器：执行固定脚本（重定向输出按 UTF-8 解码），失败返回 null。</summary>
-    private static Task<string?> DefaultRunPowerShellScriptAsync(
-        string script,
-        IReadOnlyDictionary<string, string> environment,
-        int timeoutMs,
-        CancellationToken cancellationToken)
-        => ProcessRunner.RunPowerShellScriptAsync(script, environment, timeoutMs, cancellationToken);
 }

@@ -16,7 +16,7 @@ public sealed class ConfigValidatorTests
 
         Assert.AreEqual(0, report.Issues.Count, FormatIssues(report));
         Assert.IsFalse(report.HasIssues);
-        Assert.IsFalse(report.HasErrors);
+        Assert.AreEqual(0, report.ErrorCount);
         StringAssert.Contains(report.Summary, "通过");
     }
 
@@ -68,7 +68,7 @@ public sealed class ConfigValidatorTests
 
         ConfigCheckReport report = ConfigValidator.Validate(options);
 
-        Assert.IsTrue(report.HasErrors);
+        Assert.IsTrue(report.ErrorCount > 0);
         Assert.IsTrue(HasIssue(report, "auth.yaml", "auth.host", ConfigIssueSeverity.Error), FormatIssues(report));
 
         // 简写的 IPv4（10.17.8）会被 IPAddress.TryParse 解析成 10.0.17.8，配置里不应接受
@@ -143,7 +143,7 @@ public sealed class ConfigValidatorTests
 
         ConfigCheckReport report = ConfigValidator.Validate(options);
 
-        Assert.IsFalse(report.HasErrors, "空 DNS 列表只应是警告");
+        Assert.AreEqual(0, report.ErrorCount, "空 DNS 列表只应是警告");
         Assert.IsTrue(HasIssue(report, "dns.yaml", "dns.providers", ConfigIssueSeverity.Warning), FormatIssues(report));
     }
 
@@ -172,7 +172,7 @@ public sealed class ConfigValidatorTests
 
         ConfigCheckReport report = ConfigValidator.Validate(options);
 
-        Assert.IsFalse(report.HasErrors, "重复地址只应是警告");
+        Assert.AreEqual(0, report.ErrorCount, "重复地址只应是警告");
         Assert.IsTrue(HasIssue(report, "dns.yaml", "dns.providers.primary", ConfigIssueSeverity.Warning), FormatIssues(report));
     }
 
@@ -201,7 +201,7 @@ public sealed class ConfigValidatorTests
 
         ConfigCheckReport report = ConfigValidator.Validate(options);
 
-        Assert.IsFalse(report.HasErrors, "重复域名只应是警告");
+        Assert.AreEqual(0, report.ErrorCount, "重复域名只应是警告");
         Assert.IsTrue(HasIssue(report, "hosts.yaml", "hosts.entries.hostName", ConfigIssueSeverity.Warning), FormatIssues(report));
     }
 
@@ -253,7 +253,7 @@ public sealed class ConfigValidatorTests
 
         ConfigCheckReport report = ConfigValidator.Validate(options);
 
-        Assert.IsFalse(report.HasErrors, "未知分组键名只应是警告");
+        Assert.AreEqual(0, report.ErrorCount, "未知分组键名只应是警告");
         Assert.IsTrue(HasIssue(report, "sni-fix.yaml", "sni-fix.groups", ConfigIssueSeverity.Warning), FormatIssues(report));
     }
 
@@ -347,7 +347,7 @@ public sealed class ConfigValidatorTests
 
         Assert.AreEqual(1, report.ErrorCount, FormatIssues(report));
         Assert.AreEqual(1, report.WarningCount, FormatIssues(report));
-        Assert.IsTrue(report.HasErrors);
+        Assert.IsTrue(report.ErrorCount > 0);
         StringAssert.Contains(report.Summary, "1 个错误");
         StringAssert.Contains(report.Summary, "1 个警告");
     }

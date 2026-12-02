@@ -141,23 +141,6 @@ public sealed class AppOptionsTests
     }
 
     [TestMethod]
-    public void Normalize_DropsInvalidHostsEntries()
-    {
-        var options = new AppOptions();
-        options.Hosts.Entries = new List<HostsEntry>
-        {
-            new("10.16.10.4", "info.jxust.edu.cn", "资源列表"),
-            new("not-an-ip", "broken.jxust.edu.cn", ""),
-            new("10.16.10.4", "   ", ""),
-        };
-
-        options.Normalize();
-
-        Assert.IsTrue(options.Hosts.Entries.Any(e => e.HostName == "info.jxust.edu.cn"));
-        Assert.IsFalse(options.Hosts.Entries.Any(e => e.HostName == "broken.jxust.edu.cn"));
-    }
-
-    [TestMethod]
     public void Normalize_SniGroups_FillsMissingBuiltInDomains()
     {
         var options = new AppOptions();

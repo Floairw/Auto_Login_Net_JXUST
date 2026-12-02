@@ -38,9 +38,6 @@ public sealed class ConfigCheckReport
     /// <summary>是否存在任何问题。</summary>
     public bool HasIssues => Issues.Count > 0;
 
-    /// <summary>是否存在错误级问题。</summary>
-    public bool HasErrors => ErrorCount > 0;
-
     /// <summary>错误数量。</summary>
     public int ErrorCount => Issues.Count(issue => issue.Severity == ConfigIssueSeverity.Error);
 

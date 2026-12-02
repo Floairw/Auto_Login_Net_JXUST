@@ -47,7 +47,6 @@ public sealed class TrayIcon : IDisposable
     private const uint NIF_INFO = 0x00000010;
 
     private const uint NIIF_INFO = 0x00000001;
-    private const uint NIIF_WARNING = 0x00000002;
     private const uint NIIF_ERROR = 0x00000003;
 
     private const uint NIM_ADD = 0x00000000;

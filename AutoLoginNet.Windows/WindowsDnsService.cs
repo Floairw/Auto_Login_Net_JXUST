@@ -80,7 +80,7 @@ public sealed class WindowsDnsService : IDnsService
         _campusTarget = string.IsNullOrWhiteSpace(campusTarget) ? "1.1.1.1" : campusTarget;
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _runNetshAsync = runNetshAsync ?? DefaultRunNetshAsync;
-        _runPowerShellScriptAsync = runPowerShellScriptAsync ?? DefaultRunPowerShellScriptAsync;
+        _runPowerShellScriptAsync = runPowerShellScriptAsync ?? ProcessRunner.RunPowerShellScriptAsync;
         Providers = ResolveProviders(providers);
     }
 
@@ -119,7 +119,7 @@ public sealed class WindowsDnsService : IDnsService
 
         if (!outcome.Succeeded)
         {
-            _log.Warn($"读取 DNS 失败（{adapter.Display}）：{FirstLine(outcome.StdErr)}", "DNS");
+            _log.Warn($"读取 DNS 失败（{adapter.Display}）：{OutputText.FirstLine(outcome.StdErr)}", "DNS");
             return new DnsProbeResult(false, null);
         }
 
@@ -268,7 +268,7 @@ public sealed class WindowsDnsService : IDnsService
         if (!ok)
         {
             _log.Warn(
-                $"netsh 改为自动获取失败（{adapter.Display}）：{FirstLine(netsh.StdErr)}，改用 PowerShell 重试",
+                $"netsh 改为自动获取失败（{adapter.Display}）：{OutputText.FirstLine(netsh.StdErr)}，改用 PowerShell 重试",
                 "DNS");
             ok = await ResetWithPowerShellAsync(adapter, cancellationToken).ConfigureAwait(false);
         }
@@ -322,7 +322,7 @@ public sealed class WindowsDnsService : IDnsService
         if (!clearStatic.Succeeded)
         {
             _log.Warn(
-                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{FirstLine(clearStatic.StdErr)}，继续设置新 DNS",
+                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{OutputText.FirstLine(clearStatic.StdErr)}，继续设置新 DNS",
                 "DNS");
         }
 
@@ -339,7 +339,7 @@ public sealed class WindowsDnsService : IDnsService
         if (!setPrimary.Succeeded)
         {
             _log.Warn(
-                $"netsh 设置首选 DNS 失败（{adapter.Display}）：{FirstLine(setPrimary.StdErr)}，改用 PowerShell 重试",
+                $"netsh 设置首选 DNS 失败（{adapter.Display}）：{OutputText.FirstLine(setPrimary.StdErr)}，改用 PowerShell 重试",
                 "DNS");
             return false;
         }
@@ -359,7 +359,7 @@ public sealed class WindowsDnsService : IDnsService
             if (!addBackup.Succeeded)
             {
                 // 不在这里判整体失败：ApplyAsync 的回读校验会同时比对首选与备选，不一致即回滚
-                _log.Warn($"添加备选 DNS 失败（{adapter.Display}）：{FirstLine(addBackup.StdErr)}", "DNS");
+                _log.Warn($"添加备选 DNS 失败（{adapter.Display}）：{OutputText.FirstLine(addBackup.StdErr)}", "DNS");
             }
         }
 
@@ -499,24 +499,4 @@ public sealed class WindowsDnsService : IDnsService
         int timeoutMs,
         CancellationToken cancellationToken)
         => ProcessRunner.RunAsync(fileName, arguments, timeoutMs, cancellationToken);
-
-    /// <summary>生产默认 PowerShell 执行器：固定脚本 + 环境变量参数，重定向输出按 UTF-8 解码，失败返回 null。</summary>
-    private static Task<string?> DefaultRunPowerShellScriptAsync(
-        string script,
-        IReadOnlyDictionary<string, string> environment,
-        int timeoutMs,
-        CancellationToken cancellationToken)
-        => ProcessRunner.RunPowerShellScriptAsync(script, environment, timeoutMs, cancellationToken);
-
-    private static string FirstLine(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return "(无输出)";
-        }
-
-        string trimmed = text.Trim();
-        int newline = trimmed.IndexOf('\n');
-        return newline < 0 ? trimmed : trimmed[..newline].Trim();
-    }
 }

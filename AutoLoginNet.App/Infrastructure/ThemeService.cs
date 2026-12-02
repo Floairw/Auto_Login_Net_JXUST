@@ -36,9 +36,6 @@ public sealed class ThemeService
     public static ThemeMode Parse(string? name)
         => Enum.TryParse<ThemeMode>(name, ignoreCase: true, out var mode) ? mode : ThemeMode.System;
 
-    /// <summary>把枚举转为可持久化的名称。</summary>
-    public static string ToName(ThemeMode mode) => mode.ToString();
-
     /// <summary>读取系统的应用主题设置（AppsUseLightTheme）。</summary>
     public static ElementTheme ResolveSystemTheme()
     {

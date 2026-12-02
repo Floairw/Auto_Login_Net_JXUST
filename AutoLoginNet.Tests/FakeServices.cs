@@ -139,22 +139,12 @@ internal sealed class FakeCoreServices : ICoreServices
         // 测试不做真实请求，重建 HttpClient 无实际意义
     }
 
-    /// <summary>
-    /// 保存配置：默认转发给 <see cref="Settings"/>；测试可用 <see cref="SaveSettingsHandler"/> 指定结果。
-    /// </summary>
-    public Func<AppOptions, SettingsSaveResult>? SaveSettingsHandler { get; set; }
-
-    public SettingsSaveResult SaveSettings(AppOptions options)
-        => SaveSettingsHandler is { } handler ? handler(options) : Settings.Save(options);
+    public SettingsSaveResult SaveSettings(AppOptions options) => Settings.Save(options);
 
     public void ReloadOptions()
     {
         // 测试里没有磁盘配置可重读
     }
-
-    /// <summary>测试里没有真实的配置变更来源，需要时手动触发。</summary>
-    public void RaiseConfigChangedExternally(IReadOnlyList<string> files)
-        => ConfigChangedExternally?.Invoke(this, files);
 }
 
 /// <summary>网络工具相关服务（探测、DNS、网卡与跃点）的测试替身。</summary>

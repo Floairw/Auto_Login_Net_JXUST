@@ -29,22 +29,10 @@ public sealed class AppPathsTests
     }
 
     [TestMethod]
-    public void LogFile_LivesInLogDirectory()
-    {
-        Assert.AreEqual(AppPaths.LogDirectory, Path.GetDirectoryName(AppPaths.LogFile));
-    }
-
-    [TestMethod]
-    public void ConfigAndStateFiles_LiveInDataDirectory()
+    public void StateFiles_LiveInDataDirectory()
     {
         string[] files =
         {
-            AppPaths.AuthConfigFile,
-            AppPaths.AppConfigFile,
-            AppPaths.DnsConfigFile,
-            AppPaths.HostsConfigFile,
-            AppPaths.SniFixConfigFile,
-            AppPaths.ToolsConfigFile,
             AppPaths.UiSettingsFile,
             AppPaths.CredentialsFile,
         };
