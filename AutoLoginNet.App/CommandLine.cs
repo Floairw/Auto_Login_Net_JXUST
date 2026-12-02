@@ -104,11 +104,11 @@ public static class CommandLine
             return 2;
         }
 
-        LoginAttempt attempt = await services.LoginService
-            .LoginAsync(credential.UserName, credential.Password, credential.Operator)
+        // 直接认证、不经过 LoginService：命令行不写本地凭据，
+        // 避免与正在运行的图形实例争用同一份 credentials.json
+        LoginResult result = await services.Authenticator
+            .LoginAsync(credential.Account, credential.Password)
             .ConfigureAwait(false);
-
-        LoginResult result = attempt.Result;
         CommandLineConsole.Write($"{result.Title}：{result.Detail}".TrimEnd('：'));
         CommandLineConsole.Write(
             $"状态 {result.Status}，耗时 {result.Elapsed.TotalMilliseconds:F0} ms，HTTP {result.HttpStatusCode}");

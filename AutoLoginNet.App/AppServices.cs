@@ -21,7 +21,7 @@ namespace AutoLoginNet.App;
 /// 显式构造比容器更易读，也让依赖关系一眼可见。
 /// </para>
 /// </summary>
-public sealed class AppServices : IAppServices
+public sealed class AppServices : IAppServices, IDisposable
 {
     /// <summary>HTTP 探测用的基线实现；<see cref="HttpClient"/> 重建时必须一起重建。</summary>
     private INetworkProbe _probe;
@@ -36,7 +36,10 @@ public sealed class AppServices : IAppServices
     /// 命令行模式传 false：一次性的命令不需要监听配置变化，
     /// 也能避免与正在运行的图形实例重复监听同一批文件。
     /// </param>
-    public AppServices(bool enableHotReload = true)
+    /// <param name="logFileName">
+    /// 日志文件名。命令行模式用独立文件，避免与图形实例争用同一个日志（同时写会互相丢日志）。
+    /// </param>
+    public AppServices(bool enableHotReload = true, string logFileName = "autologin.log")
     {
         // 数据/日志/备份都放在与安装位置一致的目录下：先建目录，再把旧版 %AppData% 数据搬过来
         AppPaths.EnsureDirectories();
@@ -49,7 +52,7 @@ public sealed class AppServices : IAppServices
         bootstrapOptions.Normalize();
 
         Log = new FileLogService(
-            AppPaths.LogFile,
+            Path.Combine(AppPaths.LogDirectory, logFileName),
             bootstrapOptions.Logging.MaxFileSizeMb,
             bootstrapOptions.Logging.RetainedFileCount,
             bootstrapOptions.Logging.InMemoryCapacity);
@@ -403,6 +406,49 @@ public sealed class AppServices : IAppServices
         SettingsSaveResult result = Settings.Save(options);
         ConfigWatcher.NotifySelfWrite();
         return result;
+    }
+
+    /// <summary>
+    /// 释放后台监听与 HTTP 连接池。
+    /// <para>
+    /// 图形界面用 <c>Environment.Exit</c> 结束、不依赖它；命令行模式与测试需要显式释放。
+    /// </para>
+    /// </summary>
+    public void Dispose()
+    {
+        try
+        {
+            ConfigWatcher.Dispose();
+        }
+        catch
+        {
+            // 释放失败不影响退出
+        }
+
+        try
+        {
+            // SNI 服务要先停代理再释放，停不下来也不能拖住退出
+            Task.Run(() => SniFix.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(3));
+        }
+        catch
+        {
+            // 超时或异常都直接继续
+        }
+
+        SafeDispose(HttpClient);
+        SafeDispose(_updateHttp);
+    }
+
+    private static void SafeDispose(IDisposable disposable)
+    {
+        try
+        {
+            disposable.Dispose();
+        }
+        catch
+        {
+            // 释放失败不影响退出
+        }
     }
 
     private static HttpClient CreateHttpClient(AppOptions options)

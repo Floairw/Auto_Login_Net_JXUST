@@ -39,9 +39,10 @@ public partial class App : Application
         if (commandLineMode is not CommandLineMode.None)
         {
             // 命令在后台线程执行：这里阻塞等待结果，不能占用 UI 线程的同步上下文。
-            // 命令行模式不启动配置监听，避免与正在运行的图形实例重复监听同一批文件
-            Services = new AppServices(enableHotReload: false);
+            // 命令行模式不启动配置监听、用独立日志文件，避免与正在运行的图形实例互相干扰
+            Services = new AppServices(enableHotReload: false, logFileName: "autologin-cli.log");
             int exitCode = Task.Run(() => CommandLine.RunAsync(commandLineMode, Services)).GetAwaiter().GetResult();
+            Services.Dispose();
             Environment.Exit(exitCode);
             return;
         }

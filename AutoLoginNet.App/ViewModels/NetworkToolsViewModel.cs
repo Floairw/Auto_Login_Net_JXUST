@@ -36,6 +36,14 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     private int _hostsAlreadyMapped;
     private string _hostsStatus = "正在读取 hosts 状态…";
 
+    /// <summary>
+    /// 改系统网络设置（DNS、跃点）与 hosts 的操作共享一把闸。
+    /// 两处同时改会互相覆盖，界面上还会留下两条互相矛盾的结论（例如「已应用」后又出现失败）。
+    /// </summary>
+    private int _networkWriteBusy;
+
+    private const string NetworkWriteBusyText = "上一次网络设置操作尚未完成，请稍候再试。";
+
     public NetworkToolsViewModel(IAppServices services)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
@@ -351,7 +359,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     /// <summary>把推荐的 DNS 应用到网卡。</summary>
-    public async Task ApplyRecommendedAsync()
+    public Task ApplyRecommendedAsync()
+        => RunExclusiveAsync(ApplyRecommendedCoreAsync, message => DnsStatus = message);
+
+    private async Task ApplyRecommendedCoreAsync()
     {
         if (_recommended is not { } dns)
         {
@@ -373,7 +384,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     /// <summary>把 DNS 改回自动获取。</summary>
-    public async Task SetAutomaticAsync()
+    public Task SetAutomaticAsync()
+        => RunExclusiveAsync(SetAutomaticCoreAsync, message => DnsStatus = message);
+
+    private async Task SetAutomaticCoreAsync()
     {
         AdapterInfo? adapter = await EnsureAdapterAsync();
         if (adapter is not { } target)
@@ -400,7 +414,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// 应用清单为 requireAdministrator，进程始终以管理员身份运行，直接修改即可。
     /// </para>
     /// </summary>
-    public async Task SetSystemPreferredAsync()
+    public Task SetSystemPreferredAsync()
+        => RunExclusiveAsync(SetSystemPreferredCoreAsync, message => AdapterPriorityStatus = message);
+
+    private async Task SetSystemPreferredCoreAsync()
     {
         // 以界面展示的「当前网卡」为准：偏好网卡可能未连接，解析不出就不能改
         if (!_adapter.HasValue)
@@ -419,7 +436,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     /// <summary>按应用前快照恢复原跃点；没有快照时说明原因而不是静默返回。</summary>
-    public async Task RestoreAdapterPriorityAsync()
+    public Task RestoreAdapterPriorityAsync()
+        => RunExclusiveAsync(RestoreAdapterPriorityCoreAsync, message => AdapterPriorityStatus = message);
+
+    private async Task RestoreAdapterPriorityCoreAsync()
     {
         if (!_priorityLauncher.HasSnapshot)
         {
@@ -435,10 +455,47 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         OnPropertiesChanged(nameof(CanRestoreAdapterPriority));
     }
 
+    /// <summary>互斥执行一次网络写入；已有操作在进行时只更新状态文本，不排队。</summary>
+    private async Task RunExclusiveAsync(Func<Task> action, Action<string> setStatus)
+    {
+        if (Interlocked.Exchange(ref _networkWriteBusy, 1) == 1)
+        {
+            setStatus(NetworkWriteBusyText);
+            return;
+        }
+
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _networkWriteBusy, 0);
+        }
+    }
+
+    /// <summary>带返回值的互斥执行版本。</summary>
+    private async Task<T> RunExclusiveAsync<T>(Func<Task<T>> action, Func<T> busyResult, Action<string> setStatus)
+    {
+        if (Interlocked.Exchange(ref _networkWriteBusy, 1) == 1)
+        {
+            setStatus(NetworkWriteBusyText);
+            return busyResult();
+        }
+
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _networkWriteBusy, 0);
+        }
+    }
+
     /// <summary>重新读取当前网卡的 DNS 状态并刷新界面。</summary>
     public async Task RefreshCurrentDnsAsync()
-    {
-        if (!_adapter.HasValue)
+    {        if (!_adapter.HasValue)
         {
             CurrentDnsText = "—";
             return;
@@ -523,7 +580,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     };
 
     /// <summary>注入或移除 hosts 规则。</summary>
-    public async Task SetHostsEnabledAsync(bool enable)
+    public Task SetHostsEnabledAsync(bool enable)
+        => RunExclusiveAsync(() => SetHostsEnabledCoreAsync(enable), message => HostsStatus = message);
+
+    private async Task SetHostsEnabledCoreAsync(bool enable)
     {
         if (!HostsFeatureEnabled)
         {
@@ -555,7 +615,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// 还原前服务会把当前 hosts 另存为备份，操作本身也可撤销。
     /// </para>
     /// </summary>
-    public async Task<bool> RestoreLatestHostsBackupAsync()
+    public Task<bool> RestoreLatestHostsBackupAsync()
+        => RunExclusiveAsync(RestoreLatestHostsBackupCoreAsync, () => false, message => HostsStatus = message);
+
+    private async Task<bool> RestoreLatestHostsBackupCoreAsync()
     {
         IReadOnlyList<HostsBackupInfo> backups = _services.HostsFile.ListBackups();
         if (backups.Count == 0)
