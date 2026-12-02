@@ -12,12 +12,20 @@ public sealed class NetworkDetector : INetworkDetector
     private readonly AppOptions _options;
     private readonly INetworkProbe _probe;
     private readonly ILogService _log;
+    private readonly Func<bool> _isNetworkAvailable;
 
     public NetworkDetector(AppOptions options, INetworkProbe probe, ILogService log)
+        : this(options, probe, log, isNetworkAvailable: null)
+    {
+    }
+
+    /// <summary>测试用构造：注入「网络是否就绪」判定，不依赖跑测试的机器的网卡状态。</summary>
+    internal NetworkDetector(AppOptions options, INetworkProbe probe, ILogService log, Func<bool>? isNetworkAvailable)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _isNetworkAvailable = isNetworkAvailable ?? IsNetworkAvailable;
     }
 
     public async Task<bool> WaitForReadyAsync(CancellationToken cancellationToken = default)
@@ -28,7 +36,7 @@ public sealed class NetworkDetector : INetworkDetector
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (IsNetworkAvailable())
+            if (_isNetworkAvailable())
             {
                 _log.Info("网络连接已就绪", "网络");
                 return true;

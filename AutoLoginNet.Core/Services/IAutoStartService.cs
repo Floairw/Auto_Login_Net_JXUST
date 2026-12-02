@@ -18,7 +18,10 @@ public sealed record AutoStartCommand(
 /// <summary>管理开机自启。</summary>
 public interface IAutoStartService
 {
-    /// <summary>当前是否已启用开机自启。</summary>
+    /// <summary>
+    /// 当前是否已启用开机自启。
+    /// <para>同步执行 schtasks 查询，最长阻塞约 10 秒；UI 线程读取前必须先用 <c>Task.Run</c> 包装。</para>
+    /// </summary>
     bool IsEnabled { get; }
 
     /// <summary>最近一次操作失败的原因；成功时为 null。</summary>

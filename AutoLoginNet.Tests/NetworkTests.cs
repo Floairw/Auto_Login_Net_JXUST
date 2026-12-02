@@ -45,19 +45,45 @@ public sealed class NetworkDetectorTests
     }
 
     [TestMethod]
-    public async Task WaitForReadyAsync_UsesConfiguredRetryCount()
+    public async Task WaitForReadyAsync_RetriesConfiguredCountWhenNetworkStaysDown()
     {
         var options = NewOptions();
-        options.Startup.NetworkReadyMaxRetries = 2;
-        options.Startup.NetworkReadyRetryDelayMs = 100;
+        options.Startup.NetworkReadyMaxRetries = 3;
+        options.Startup.NetworkReadyRetryDelayMs = 1;
 
+        int checks = 0;
         var log = new RecordingLogService();
-        var detector = new NetworkDetector(options, new FakeProbe(), log);
+        var detector = new NetworkDetector(options, new FakeProbe(), log, () =>
+        {
+            checks++;
+            return false;
+        });
 
-        // 测试机有网络时应立即返回 true；没有网络时应在重试后返回 false，两种情况都不应抛异常
         bool ready = await detector.WaitForReadyAsync();
 
-        Assert.IsTrue(ready || log.Entries.Any(e => e.Message.Contains("等待网络就绪超时", StringComparison.Ordinal)));
+        Assert.IsFalse(ready);
+        Assert.AreEqual(3, checks, "重试次数必须等于配置值");
+        Assert.IsTrue(log.Entries.Any(e => e.Message.Contains("等待网络就绪超时", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task WaitForReadyAsync_ReturnsTrueAsSoonAsNetworkAppears()
+    {
+        var options = NewOptions();
+        options.Startup.NetworkReadyMaxRetries = 5;
+        options.Startup.NetworkReadyRetryDelayMs = 1;
+
+        int checks = 0;
+        var detector = new NetworkDetector(options, new FakeProbe(), new RecordingLogService(), () =>
+        {
+            checks++;
+            return checks == 3;
+        });
+
+        bool ready = await detector.WaitForReadyAsync();
+
+        Assert.IsTrue(ready);
+        Assert.AreEqual(3, checks, "网络出现后应立即返回，不再重试");
     }
 
     [TestMethod]
