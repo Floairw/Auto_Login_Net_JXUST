@@ -999,8 +999,8 @@ public sealed class DefaultHostsEntriesTests
     {
         List<HostsEntry> entries = HostsOptions.CreateDefaultEntries();
 
-        // 用户提供的 16 条规则（jxust.edu.cn 同时有 IPv4 与 IPv6 两条）
-        Assert.AreEqual(16, entries.Count);
+        // 用户提供的 17 条规则（jxust.edu.cn 同时有 IPv4 与 IPv6 两条）
+        Assert.AreEqual(17, entries.Count);
         Assert.IsTrue(entries.All(e => e.IsValidIp), "所有规则都必须是合法 IP");
         Assert.IsTrue(entries.All(e => e.HostName.EndsWith("jxust.edu.cn", StringComparison.OrdinalIgnoreCase)));
 
@@ -1015,6 +1015,7 @@ public sealed class DefaultHostsEntriesTests
         AssertMapping("10.16.10.4", "info.jxust.edu.cn");
         AssertMapping("10.16.10.70", "ehall.jxust.edu.cn");
         AssertMapping("10.16.10.70", "authserver.jxust.edu.cn");
+        AssertMapping("10.16.11.11", "drcom.jxust.edu.cn");
         AssertMapping("10.16.17.37", "jw.jxust.edu.cn");
         AssertMapping("172.20.2.59", "ecard.jxust.edu.cn");
         AssertMapping("10.16.30.100", "uam.jxust.edu.cn");
@@ -1068,7 +1069,10 @@ public sealed class DefaultHostsEntriesTests
         List<HostsEntry> persisted = HostsOptions.CreateDefaultEntries()
             .Where(e => e.HostName is not ("speedtest.jxust.edu.cn" or "speedtest-sj.jxust.edu.cn"))
             .ToList();
-        Assert.AreEqual(14, persisted.Count, "前置条件：持久化配置里没有那两条测速规则");
+        Assert.AreEqual(
+            HostsOptions.CreateDefaultEntries().Count - 2,
+            persisted.Count,
+            "前置条件：持久化配置里没有那两条测速规则");
 
         var options = new AppOptions();
         options.Hosts.Entries = persisted;

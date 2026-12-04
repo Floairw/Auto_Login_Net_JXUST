@@ -23,6 +23,7 @@ public sealed class HostsOptions
         new HostsEntry("10.16.10.4", "info.jxust.edu.cn", "资源列表"),
         new HostsEntry("10.16.10.70", "ehall.jxust.edu.cn", "办事大厅"),
         new HostsEntry("10.16.10.70", "authserver.jxust.edu.cn", "系统认证"),
+        new HostsEntry("10.16.11.11", "drcom.jxust.edu.cn", "自助服务"),
         new HostsEntry("10.16.17.37", "jw.jxust.edu.cn", "教务系统"),
         new HostsEntry("172.20.2.59", "ecard.jxust.edu.cn", "校园卡"),
         new HostsEntry("10.16.30.100", "uam.jxust.edu.cn"),
