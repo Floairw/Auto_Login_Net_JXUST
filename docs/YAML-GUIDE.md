@@ -198,7 +198,7 @@ entries:
 - `enabled: false` 关闭「校内域名解析」功能（开关不可用）。
 - 每条 `ipAddress` 与 `hostName` 都必填；任一项为空会被忽略。
 - IPv6 地址必须加引号；`comment` 会写进 hosts 托管块，可留空字符串。
-- 列表为空时回退内置 16 条；想完全停用请改 `enabled`。
+- 列表为空时回退内置 17 条；想完全停用请改 `enabled`。
 - 程序只维护 hosts 里带标记的托管块，不会动你自己手写的条目。
 
 ### 3.5 sni-fix.yaml —— 游戏平台 SNI 修复

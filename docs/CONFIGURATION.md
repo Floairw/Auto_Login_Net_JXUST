@@ -92,7 +92,7 @@ providers:
 
 ## hosts.yaml —— 校内域名解析（hosts 注入）
 
-`enabled` 控制「修改 hosts 文件」功能是否可用；`entries` 是要注入的校内映射（内置 16 条，下面节选 3 条）：
+`enabled` 控制「修改 hosts 文件」功能是否可用；`entries` 是要注入的校内映射（内置 17 条，下面节选 3 条）：
 
 ```yaml
 enabled: true
