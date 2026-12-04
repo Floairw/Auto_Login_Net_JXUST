@@ -9,6 +9,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using Windows.Graphics;
 
@@ -668,10 +669,10 @@ public sealed partial class MainWindow : Window
     private static readonly TimeSpan ExitCleanupTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// 退出前把 SNI 修复的 hosts 托管块移除，再关闭窗口并结束进程。
+    /// 退出前把程序写入的 hosts 托管块（SNI 修复与校内域名解析）全部移除，再关闭窗口并结束进程。
     /// <para>
     /// 清理必须在这里 await 完成：只挂在 <see cref="AppDomain.ProcessExit"/> 上时，
-    /// 强杀、崩溃或退出超时都会留下指向 127.0.0.2:443 的托管块，相关域名在下次启动前不可用。
+    /// 强杀、崩溃或退出超时都会留下托管块（例如指向 127.0.0.2:443 的域名），相关域名在下次启动前不可用。
     /// </para>
     /// </summary>
     private async Task ExitAsync()
@@ -685,7 +686,7 @@ public sealed partial class MainWindow : Window
         {
             App.Services?.Log.Warn(
                 $"退出前清理 hosts 托管块超过 {ExitCleanupTimeout.TotalSeconds:0} 秒，已跳过清理直接退出",
-                "SNI修复");
+                "hosts");
         }
 
         _allowClose = true;
@@ -705,7 +706,7 @@ public sealed partial class MainWindow : Window
         Environment.Exit(0);
     }
 
-    /// <summary>退出前的 hosts 托管块清理；失败只记日志，不阻止退出。</summary>
+    /// <summary>退出前撤销程序写过的全部 hosts 托管块；失败只记日志，不阻止退出。</summary>
     private static async Task CleanupHostsBlockAsync()
     {
         if (App.Services is null)
@@ -715,11 +716,18 @@ public sealed partial class MainWindow : Window
 
         try
         {
+            // SNI 修复与校内域名解析都在这里撤销：程序退出后，hosts 不保留任何由它写入的内容
             await App.Services.SniFix.RemoveHostsBlockAsync(App.Services.HostsFile);
+
+            HostsApplyResult campus = await App.Services.HostsFile.RemoveBlockAsync(HostsBlocks.Campus);
+            if (!campus.Success)
+            {
+                App.Services.Log.Warn($"退出前移除校内域名托管块失败：{campus.Message}", "hosts");
+            }
         }
         catch (Exception ex)
         {
-            App.Services.Log.Warn($"退出前移除 hosts 托管块失败：{ex.Message}", "SNI修复");
+            App.Services.Log.Warn($"退出前移除 hosts 托管块失败：{ex.Message}", "hosts");
         }
     }
 

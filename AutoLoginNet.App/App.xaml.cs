@@ -1,4 +1,5 @@
 using AutoLoginNet.App.Infrastructure;
+using AutoLoginNet.Hosts;
 using Microsoft.UI.Xaml;
 
 namespace AutoLoginNet.App;
@@ -70,7 +71,7 @@ public partial class App : Application
 
         // 正常启动：构造服务并显示主窗口
         Services = new AppServices();
-        HookSniFixExitCleanup();
+        HookHostsExitCleanup();
         StartDataCleanup();
 
         // SNI 修复：先拉起代理，再把 hosts 托管块按启用分组补回来
@@ -112,14 +113,14 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 退出时移除 SNI 修复的 hosts 托管块的兜底路径。
+    /// 退出时撤销程序写入的 hosts 托管块的兜底路径。
     /// <para>
     /// 分片代理跟着本进程跑，进程一退就没了；托管块留在 hosts 里会让这些域名指向
     /// 127.0.0.2 上没人监听的端口，客户端直接连不上。正常退出已由
     /// <c>MainWindow.ExitAsync</c> 显式等待清理，这里只兜底强杀/异常退出等来不及 await 的场景。
     /// </para>
     /// </summary>
-    private static void HookSniFixExitCleanup()
+    private static void HookHostsExitCleanup()
     {
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
@@ -130,6 +131,16 @@ public partial class App : Application
             catch
             {
                 // 退出阶段的清理失败不再打扰用户
+            }
+
+            try
+            {
+                // 校内域名块同样撤销；ProcessExit 时间有限，最多等 2 秒
+                Services.HostsFile.RemoveBlockAsync(HostsBlocks.Campus).Wait(TimeSpan.FromSeconds(2));
+            }
+            catch
+            {
+                // 同上
             }
         };
     }
@@ -158,7 +169,7 @@ public partial class App : Application
     private async Task RunAutoStartWithInterfaceAsync()
     {
         Services = new AppServices();
-        HookSniFixExitCleanup();
+        HookHostsExitCleanup();
         StartDataCleanup();
         _ = Services.SniFix.ReconcileHostsAsync(Services.HostsFile);
 
