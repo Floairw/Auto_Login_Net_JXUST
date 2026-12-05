@@ -87,6 +87,28 @@ public sealed class NetworkDetectorTests
     }
 
     [TestMethod]
+    public void NetworkSnapshot_IsOutsideCampus_OnlyWhenCampusDownAndInternetUp()
+    {
+        var campusDown = new ProbeResult("10.17.8.18", false, TimeSpan.Zero, "超时", "HTTP");
+        var campusUp = campusDown with { Reachable = true };
+        var externalUp = new ProbeResult("www.baidu.com", true, TimeSpan.Zero, string.Empty, "ICMP");
+
+        Assert.IsTrue(
+            new NetworkSnapshot(campusDown, externalUp, AuthRequirement.NotRequired, DateTimeOffset.Now).IsOutsideCampus,
+            "外网可达且认证服务器不可达，说明不在校园网");
+
+        Assert.IsFalse(
+            new NetworkSnapshot(campusUp, externalUp, AuthRequirement.NotRequired, DateTimeOffset.Now).IsOutsideCampus,
+            "认证服务器可达时仍在校园网内");
+
+        Assert.IsFalse(
+            new NetworkSnapshot(campusDown, campusDown, AuthRequirement.Unknown, DateTimeOffset.Now).IsOutsideCampus,
+            "两边都不可达是断网，不能据此关闭功能");
+
+        Assert.IsFalse(NetworkSnapshot.Failure("探测异常").IsOutsideCampus);
+    }
+
+    [TestMethod]
     public void ProbeResult_FormatsSummary()
     {
         var reachable = new ProbeResult("baidu.com", true, TimeSpan.FromMilliseconds(42), "1.2.3.4 延迟 42 ms", "ICMP");

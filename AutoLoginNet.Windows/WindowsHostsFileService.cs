@@ -41,6 +41,9 @@ public sealed class WindowsHostsFileService : IHostsFileService
     /// <summary>「hosts 疑似被外部截断」是否已告警：状态是轮询的，同一问题只提示一次。</summary>
     private int _truncationWarned;
 
+    /// <summary>串行化所有 hosts 写入：自动暂停/恢复与界面手动开关可能同时到达。</summary>
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
+
     /// <param name="backupDirectory">
     /// 备份目录，默认 <see cref="AppPaths.BackupDirectory"/>（安装目录下的 Backup）；
     /// 测试与便携部署可指向别处，避免污染真实数据。
@@ -86,6 +89,21 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
     /// <inheritdoc />
     public async Task<HostsApplyResult> RestoreFromBackupAsync(
+        string backupPath,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await RestoreFromBackupCoreAsync(backupPath, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    private async Task<HostsApplyResult> RestoreFromBackupCoreAsync(
         string backupPath,
         CancellationToken cancellationToken = default)
     {
@@ -362,6 +380,26 @@ public sealed class WindowsHostsFileService : IHostsFileService
         => block == HostsBlocks.SniFix ? "游戏平台 SNI 修复" : "校园网域名解析";
 
     private async Task<HostsApplyResult> WriteAsync(
+        Func<string, string> transform,
+        string action,
+        string successMessage,
+        HostsBlock block,
+        IReadOnlyList<HostsEntry> expectedEntries,
+        CancellationToken cancellationToken)
+    {
+        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await WriteCoreAsync(transform, action, successMessage, block, expectedEntries, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    private async Task<HostsApplyResult> WriteCoreAsync(
         Func<string, string> transform,
         string action,
         string successMessage,

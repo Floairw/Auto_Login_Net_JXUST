@@ -49,6 +49,12 @@ public sealed record NetworkSnapshot(
     /// <summary>外网是否可用。</summary>
     public bool IsOnline => External.Reachable;
 
+    /// <summary>
+    /// 当前是否明确不在校园网：外网可达，但校园网认证服务器不可达。
+    /// 两边都不可达通常是断网（Unknown），不据此判断；认证服务器可达则仍在校园网内。
+    /// </summary>
+    public bool IsOutsideCampus => !Campus.Reachable && External.Reachable;
+
     /// <summary>界面用的一句话结论。</summary>
     public string Conclusion => Requirement switch
     {

@@ -27,6 +27,9 @@ public sealed class AppServices : IAppServices, IDisposable
     /// <summary>HTTP 探测用的基线实现；<see cref="HttpClient"/> 重建时原地替换其 HttpClient。</summary>
     private NetworkProbe _probe;
 
+    /// <summary>校园网环境守卫：不在校园网时暂停 hosts 注入与 SNI 修复。</summary>
+    private readonly CampusEnvironmentGuard _campusGuard;
+
     /// <summary>更新检查专用 HttpClient；切换通道时随检查器一起重建。</summary>
     private HttpClient _updateHttp;
 
@@ -167,6 +170,9 @@ public sealed class AppServices : IAppServices, IDisposable
         // 全局网络连接状态：外壳侧栏与首页必须共享同一个实例，否则两处状态会互相矛盾。
         // 放在组合根上而不是某个页面里，页面重建（以及自启/正常两条启动路径）都不会产生第二份。
         Connectivity = new ConnectivityViewModel(NetworkDetector);
+
+        // 不在校园网（外网可达、认证服务器不可达）时暂停两个 hosts 功能，回到校园网后恢复
+        _campusGuard = new CampusEnvironmentGuard(Connectivity, HostsFile, SniFix, Log);
 
         Log.Info(
             $"应用启动 v{AppVersion.Value}，认证服务器 {Options.Auth.Host}:{Options.Auth.Port}",
@@ -462,6 +468,8 @@ public sealed class AppServices : IAppServices, IDisposable
     /// </summary>
     public void Dispose()
     {
+        _campusGuard.Dispose();
+
         try
         {
             ConfigWatcher.Dispose();

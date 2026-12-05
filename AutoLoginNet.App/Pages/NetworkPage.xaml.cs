@@ -33,21 +33,25 @@ public sealed partial class NetworkPage : Page
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        // 初始化只做一次，否则每次回到本页都会重新枚举网卡、重读 hosts 与 SNI 状态；
-        // 需要重新读取时由页面上的各个「刷新」按钮主动触发
-        if (_initialized)
-        {
-            return;
-        }
-
+        // 网卡枚举等重活只做一次；之后回到本页只刷新会随网络环境变化的状态
+        bool firstLoad = !_initialized;
         _initialized = true;
 
         AsyncEventHandler.Fire("网络工具页加载失败", "网络工具", async () =>
         {
             try
             {
-                await ViewModel.InitializeAsync();
-                SyncAdapterSelection();
+                if (firstLoad)
+                {
+                    await ViewModel.InitializeAsync();
+                    SyncAdapterSelection();
+                }
+                else
+                {
+                    // 离开/回到校园网时程序会自动暂停或恢复 hosts 与 SNI，开关必须按真实状态回写
+                    await ViewModel.RefreshHostsAsync();
+                    await ViewModel.RefreshSniFixAsync();
+                }
             }
             finally
             {
