@@ -383,6 +383,20 @@ public sealed class HostsFileManagedBlockTests
         Assert.IsFalse(updated.Contains("stale.jxust.edu.cn", StringComparison.Ordinal), "旧块内的规则应被整体替换");
         Assert.IsTrue(updated.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "用户条目必须保留");
     }
+
+    /// <summary>旧版块前没有分隔行：删除时不能吃掉用户最后一行的行尾换行。</summary>
+    [TestMethod]
+    public void RemoveManagedBlock_LegacyBlockKeepsUserTrailingNewline()
+    {
+        string legacy = "127.0.0.1 localhost\r\n"
+            + HostsBlocks.LegacyCampusBeginMarker + "\r\n"
+            + "10.16.17.37 jw.jxust.edu.cn\r\n"
+            + HostsBlocks.LegacyCampusEndMarker + "\r\n";
+
+        string restored = HostsFile.RemoveBlock(legacy, HostsBlocks.Campus);
+
+        Assert.AreEqual("127.0.0.1 localhost\r\n", restored, "旧版块前没有分隔行，回退换行会吃掉用户最后一行的行尾");
+    }
 }
 
 [TestClass]
@@ -665,6 +679,25 @@ public sealed class WindowsHostsFileServiceTests
         Assert.IsTrue(applied.Success, applied.Message);
         Assert.IsFalse(File.Exists(stray), "遗留临时文件应被清理");
         Assert.IsTrue((await File.ReadAllTextAsync(hostsPath)).Contains("jw.jxust.edu.cn", StringComparison.Ordinal));
+    }
+
+    /// <summary>写闸等待期间取消必须走 Failure 结果，不能让 OperationCanceledException 穿透。</summary>
+    [TestMethod]
+    public async Task WriteOperations_PreCanceledToken_ReturnFailureInsteadOfThrowing()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        await File.WriteAllTextAsync(hostsPath, "127.0.0.1 localhost\r\n");
+
+        var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
+
+        HostsApplyResult applied = await service.ApplyAsync(new CancellationToken(canceled: true));
+        HostsApplyResult restored = await service.RestoreFromBackupAsync(
+            "hosts.backup.20260101-000000.txt",
+            new CancellationToken(canceled: true));
+
+        Assert.IsFalse(applied.Success, "写入等待写锁时取消必须返回 Failure");
+        Assert.IsFalse(restored.Success, "还原等待写锁时取消必须返回 Failure");
     }
 
     [TestMethod]

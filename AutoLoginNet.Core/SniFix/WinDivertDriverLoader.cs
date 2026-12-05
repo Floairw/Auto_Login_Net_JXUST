@@ -135,6 +135,9 @@ public static class WinDivertDriverLoader
     /// <summary>sc 命令超时。</summary>
     private const int ScTimeoutMs = 3000;
 
+    /// <summary>sc 进程被终止后等待读流收尾的上限：管道已随进程关闭，不必久等。</summary>
+    private const int KilledDrainTimeoutMs = 500;
+
     /// <summary>
     /// 执行 sc.exe，<paramref name="output"/> 为合并后的 stdout + stderr。
     /// <para>
@@ -168,18 +171,15 @@ public static class WinDivertDriverLoader
             if (!process.WaitForExit(ScTimeoutMs))
             {
                 TryKill(process);
+
+                // 进程已终止，但两路读流任务可能仍在跑：必须等它们收尾再返回，
+                // 否则 using 释放 Process 后读任务上的异常无人观察。
+                WaitReadTasks(KilledDrainTimeoutMs, stdout, stderr);
                 return false;
             }
 
             // 进程已退出、管道写端已关闭，读取任务会很快结束；仍设上限防止异常情况下卡住
-            try
-            {
-                Task.WaitAll(new Task[] { stdout, stderr }, ScTimeoutMs);
-            }
-            catch (AggregateException)
-            {
-                // 读取失败按空输出处理，不影响退出码判定
-            }
+            WaitReadTasks(ScTimeoutMs, stdout, stderr);
 
             output = (stdout.IsCompletedSuccessfully ? stdout.Result : string.Empty)
                 + (stderr.IsCompletedSuccessfully ? stderr.Result : string.Empty);
@@ -188,6 +188,29 @@ public static class WinDivertDriverLoader
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>等待读流任务收尾；读取失败按空输出处理，异常在这里观察掉，不再上抛。</summary>
+    private static void WaitReadTasks(int timeoutMs, params Task<string>[] readers)
+    {
+        try
+        {
+            Task.WaitAll(readers, timeoutMs);
+        }
+        catch (AggregateException)
+        {
+            // 读取失败按空输出处理，不影响退出码判定
+        }
+
+        // 统一挂一个只观察异常的续体：哪怕读任务在等待超时之后才以异常结束，也不会成为未观察异常
+        foreach (Task<string> reader in readers)
+        {
+            _ = reader.ContinueWith(
+                static task => { _ = task.Exception; },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 

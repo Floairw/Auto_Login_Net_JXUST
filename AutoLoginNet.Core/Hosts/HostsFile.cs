@@ -349,10 +349,22 @@ public static class HostsFile
             return false;
         }
 
-        // 只删块占用的字符区间；块在文件尾时连同写入时补的分隔换行一起收回，
-        // 这样「写入 → 移除」对原文是无损往返（旧版本写入的块没有分隔行，会少一个空行，可接受）。
+        // 只删块占用的字符区间。当前格式写入时块前必有一个换行：原文以换行结尾时它构成空行分隔，
+        // 原文没有结尾换行时它就是最后一行的行尾；删除时收回这个换行，写入与移除才能逐字节往返。
+        // 旧版（中文标记）块前没有这层分隔，回退会吃掉用户最后一行的行尾换行。
+        bool legacyBlock = start >= 0
+            && block.LegacyBeginMarker is not null
+            && content.AsSpan(start).StartsWith(block.LegacyBeginMarker, StringComparison.Ordinal);
+        bool separated = start >= 2
+            && (content[start - 2] == '\n'
+                || (start >= 3 && content[start - 2] == '\r' && content[start - 3] == '\n'));
+
         int removeStart = start;
-        if (start > 0 && end == content.Length && content[start - 1] == '\n')
+        if (start > 0
+            && end == content.Length
+            && content[start - 1] == '\n'
+            && !legacyBlock
+            && (!content.EndsWith('\n') || separated))
         {
             removeStart = start - 1;
             if (removeStart > 0 && content[removeStart - 1] == '\r')

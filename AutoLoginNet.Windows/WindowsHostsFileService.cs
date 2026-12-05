@@ -92,7 +92,16 @@ public sealed class WindowsHostsFileService : IHostsFileService
         string backupPath,
         CancellationToken cancellationToken = default)
     {
-        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 与写入路径一致：取消也走结果对象，不让 OCE 穿透到调用方
+            return HostsApplyResult.Failure("等待 hosts 写锁时已取消，未做任何修改");
+        }
+
         try
         {
             return await RestoreFromBackupCoreAsync(backupPath, cancellationToken).ConfigureAwait(false);
@@ -387,7 +396,15 @@ public sealed class WindowsHostsFileService : IHostsFileService
         IReadOnlyList<HostsEntry> expectedEntries,
         CancellationToken cancellationToken)
     {
-        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return HostsApplyResult.Failure("等待 hosts 写锁时已取消，未做任何修改");
+        }
+
         try
         {
             return await WriteCoreAsync(transform, action, successMessage, block, expectedEntries, cancellationToken)

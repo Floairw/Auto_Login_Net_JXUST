@@ -38,6 +38,12 @@ public sealed class UiSettings
     /// 名称比索引稳定：网卡重新插拔或驱动重装后索引会变，名称通常不变。
     /// </summary>
     public string NetworkAdapterName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 校园网 hosts 开关的最近一次用户选择；null 表示尚未记录。
+    /// 离开校园网被自动暂停后，回到校园网按它决定是否恢复，避免覆盖用户手动关闭。
+    /// </summary>
+    public bool? CampusHostsPreferred { get; set; }
 }
 
 /// <summary>界面偏好的读写。</summary>

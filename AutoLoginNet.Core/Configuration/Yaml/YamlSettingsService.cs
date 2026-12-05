@@ -551,6 +551,8 @@ public sealed class YamlSettingsService : ISettingsService
     {
         var staged = new List<(string Path, string Temp)>(FilePaths.Count);
         var replaced = new List<(string Path, string? Backup)>(FilePaths.Count);
+        // 回滚失败的备份是恢复旧配置的唯一依据，finally 里不能删
+        var failedBackups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
@@ -560,7 +562,8 @@ public sealed class YamlSettingsService : ISettingsService
                 string temp = $"{path}.stage.{Guid.NewGuid():N}";
                 try
                 {
-                    File.WriteAllText(temp, SerializeFor(options, path));
+                    // 用 AtomicFile 写 stage：保留 Flush(true) 落盘保证，替换阶段才不会用到未落盘的内容
+                    AtomicFile.WriteAllText(temp, SerializeFor(options, path));
 
                     // 读回校验：落到磁盘的文本必须能解析，坏 YAML 替换上去等于删掉用户配置
                     Deserializer.Deserialize<object>(File.ReadAllText(temp));
@@ -608,7 +611,7 @@ public sealed class YamlSettingsService : ISettingsService
             // 与既有「单个文件失败不影响其他文件」的保存语义保持一致
             if (failedFiles.Count > 0)
             {
-                RollbackReplacedFiles(replaced);
+                failedBackups = RollbackReplacedFiles(replaced);
             }
         }
         finally
@@ -620,14 +623,23 @@ public sealed class YamlSettingsService : ISettingsService
 
             foreach (var item in replaced)
             {
-                TryDeleteFile(item.Backup);
+                // 回滚成功的备份已经没用了；回滚失败的必须留在原地
+                if (item.Backup is null || !failedBackups.Contains(item.Backup))
+                {
+                    TryDeleteFile(item.Backup);
+                }
             }
         }
     }
 
-    /// <summary>把已替换的文件恢复成写入前的内容；本次新建的文件保留不动。</summary>
-    private void RollbackReplacedFiles(List<(string Path, string? Backup)> replaced)
+    /// <summary>
+    /// 把已替换的文件恢复成写入前的内容；本次新建的文件保留不动。
+    /// 返回未能回滚的备份路径：这些备份必须留在磁盘上，删掉就再也回不到旧配置。
+    /// </summary>
+    private HashSet<string> RollbackReplacedFiles(List<(string Path, string? Backup)> replaced)
     {
+        var failedBackups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         for (int i = replaced.Count - 1; i >= 0; i--)
         {
             (string path, string? backup) = replaced[i];
@@ -642,9 +654,12 @@ public sealed class YamlSettingsService : ISettingsService
             }
             catch (Exception ex)
             {
-                _log.Warn($"回滚配置文件失败（{Path.GetFileName(path)}）：{ex.Message}", "配置");
+                failedBackups.Add(backup);
+                _log.Warn($"回滚配置文件失败（{Path.GetFileName(path)}），已保留备份 {backup}：{ex.Message}", "配置");
             }
         }
+
+        return failedBackups;
     }
 
     /// <summary>删除临时或备份文件；删不掉不影响保存结果。</summary>

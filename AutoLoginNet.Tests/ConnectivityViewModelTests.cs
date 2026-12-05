@@ -61,6 +61,21 @@ public sealed class ConnectivityViewModelTests
     }
 
     [TestMethod]
+    public async Task MarkOnline_WhenCampusProbeTimedOut_MarksCampusReachable()
+    {
+        // 校园探针超时会被判定为不在校园网；登录成功说明认证服务器实际可达
+        var viewModel = new ConnectivityViewModel(new StubDetector(required: false, online: true));
+        await viewModel.RefreshAsync();
+        Assert.IsTrue(viewModel.Snapshot!.IsOutsideCampus);
+
+        viewModel.MarkOnline();
+
+        Assert.IsTrue(viewModel.Snapshot!.Campus.Reachable);
+        Assert.AreEqual("登录成功", viewModel.Snapshot.Campus.Detail);
+        Assert.IsFalse(viewModel.Snapshot.IsOutsideCampus, "否则环境守卫会继续暂停 hosts 与 SNI 修复");
+    }
+
+    [TestMethod]
     public async Task RefreshAsync_WhenDetectorThrows_ClearsBusyFlag()
     {
         var detector = new StubDetector(required: true, online: false) { Throw = true };

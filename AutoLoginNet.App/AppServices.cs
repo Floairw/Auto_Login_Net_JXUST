@@ -172,7 +172,7 @@ public sealed class AppServices : IAppServices, IDisposable
         Connectivity = new ConnectivityViewModel(NetworkDetector);
 
         // 不在校园网（外网可达、认证服务器不可达）时暂停两个 hosts 功能，回到校园网后恢复
-        _campusGuard = new CampusEnvironmentGuard(Connectivity, HostsFile, SniFix, Log);
+        _campusGuard = new CampusEnvironmentGuard(Connectivity, NetworkDetector, HostsFile, SniFix, UiSettings, Log);
 
         Log.Info(
             $"应用启动 v{AppVersion.Value}，认证服务器 {Options.Auth.Host}:{Options.Auth.Port}",
@@ -363,7 +363,9 @@ public sealed class AppServices : IAppServices, IDisposable
         // Connectivity 与 Diagnostics 在组合根构造时就捕获了 detector，
         // 重建实例会让它们一直持有已释放的旧 HttpClient（改完超时后网络检测恒定失败）。
         _probe.UpdateHttpClient(HttpClient);
-        old.Dispose();
+
+        // 在飞探测可能还握着旧实例：延迟释放，避免替换瞬间拿到已释放的 HttpClient
+        _ = DisposeHttpClientLaterAsync(old);
 
         Authenticator = new DrComAuthenticator(Options, HttpClient, Log);
         LoginService = new LoginService(Authenticator, NetworkDetector, CredentialStore, Log);
@@ -491,6 +493,13 @@ public sealed class AppServices : IAppServices, IDisposable
 
         SafeDispose(HttpClient);
         SafeDispose(_updateHttp);
+    }
+
+    /// <summary>延迟释放被替换的 HttpClient，给在飞请求留出收尾时间。</summary>
+    private static async Task DisposeHttpClientLaterAsync(HttpClient client)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        client.Dispose();
     }
 
     private static void SafeDispose(IDisposable disposable)

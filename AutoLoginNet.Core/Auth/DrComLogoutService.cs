@@ -48,7 +48,10 @@ public sealed class DrComLogoutService : ILogoutService
             _log.Debug($"注销请求：{uri}", "注销");
             _log.Info($"向 {uri.Host}:{uri.Port} 提交注销请求", "注销");
 
-            using var response = await _http.GetAsync(uri, cancellationToken).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+
+            // ResponseHeadersRead：正文交给 ResponseBodyReader 按 64 KB 上限读取，避免整段缓冲
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, cancellationToken).ConfigureAwait(false);
             if (truncated)
             {

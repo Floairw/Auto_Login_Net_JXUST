@@ -673,11 +673,6 @@ public sealed class DashboardViewModel : ObservableObject
 
             return attempt.Result;
         }
-        catch (OperationCanceledException)
-        {
-            // 取消不是网络故障：交给上层收尾，不能落到下面的 NetworkFailure 再触发重试
-            throw;
-        }
         catch (Exception ex)
         {
             _core.Log.Error($"登录流程异常：{ex}", "登录");

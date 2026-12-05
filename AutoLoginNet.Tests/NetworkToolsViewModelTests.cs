@@ -81,6 +81,26 @@ public sealed class NetworkToolsViewModelTests
 
         Assert.AreEqual(0, hosts.ApplyCount, "hosts 功能关闭时不应写入托管块");
         Assert.AreEqual(0, hosts.RestoreCount);
+        Assert.IsNull(services.UiSettings.Current.CampusHostsPreferred, "功能关闭时不应记录偏好");
+    }
+
+    [TestMethod]
+    public async Task SetHostsEnabledAsync_OnSuccess_PersistsCampusHostsPreference()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir, hostsEnabled: true);
+        var viewModel = new NetworkToolsViewModel(services, services, services);
+
+        await viewModel.SetHostsEnabledAsync(true);
+        Assert.AreEqual(true, services.UiSettings.Current.CampusHostsPreferred);
+
+        await viewModel.SetHostsEnabledAsync(false);
+        Assert.AreEqual(false, services.UiSettings.Current.CampusHostsPreferred);
+
+        // 偏好必须落盘：重启后守卫仍按用户选择恢复
+        var reloaded = new UiSettingsStore(services.UiSettings.FilePath);
+        reloaded.Load();
+        Assert.AreEqual(false, reloaded.Current.CampusHostsPreferred);
     }
 
     [TestMethod]

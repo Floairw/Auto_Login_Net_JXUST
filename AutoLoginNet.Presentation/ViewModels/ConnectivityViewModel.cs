@@ -144,9 +144,16 @@ public sealed class ConnectivityViewModel : ObservableObject
         }
 
         // 认证成功即意味着外网可用：这里同时把外网标记为可达，
-        // 否则「已在线」与 CanLogout（依赖 IsOnline）会互相矛盾，注销按钮仍然点不了
+        // 否则「已在线」与 CanLogout（依赖 IsOnline）会互相矛盾，注销按钮仍然点不了。
+        // 校园探针可能刚好超时：登录成功也说明认证服务器可达，必须一并修正，
+        // 否则 IsOutsideCampus 仍为真，环境守卫会继续暂停 hosts 与 SNI 修复
         Snapshot = _snapshot with
         {
+            Campus = _snapshot.Campus with
+            {
+                Reachable = true,
+                Detail = "登录成功",
+            },
             External = _snapshot.External with
             {
                 Reachable = true,

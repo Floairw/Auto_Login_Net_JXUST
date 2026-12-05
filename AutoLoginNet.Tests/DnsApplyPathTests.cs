@@ -435,6 +435,27 @@ public sealed class WindowsDnsServiceRollbackTests
             "写入前会清空全部静态 DNS，第 3 条必须按 index=3 逐条写回，否则永久丢失");
         Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
     }
+
+    /// <summary>清空旧列表失败后只写首选：回读必须发现旧备选残留，不能只比对首选就报成功。</summary>
+    [TestMethod]
+    public async Task ApplyAsync_WhenStaleBackupSurvivesFailedClear_RestoresAndFails()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
+        // 清空旧列表被拒绝（退出码 0 但配置未变），随后写首选也只替换首项，旧备选仍会生效
+        fake.DhcpResetIgnored = true;
+        fake.StaticSetKeepsBackup = true;
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
+
+        Assert.IsFalse(ok, "期望没有备选时，回读发现旧备选残留必须判定失败");
+        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error), "未生效应记 Error 供界面提示");
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning), "判定失败后应恢复写入前的配置");
+        Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "应恢复原首选");
+        Assert.AreEqual("114.114.115.115", fake.StaticBackup, "应恢复原备选");
+    }
 }
 
 /// <summary>
@@ -464,6 +485,9 @@ internal sealed class FakeDnsCommandRunner
 
     /// <summary>添加备选被忽略时回读仍看到的旧备选地址；null 表示备选确实没写上。</summary>
     public string? StaleBackupOnIgnoredAdd { get; set; }
+
+    /// <summary>true 表示写入静态 DNS 时保留旧备选（真实 netsh 只替换首项，不清 index=2 及以后）。</summary>
+    public bool StaticSetKeepsBackup { get; set; }
 
     /// <summary>PowerShell 兜底路径的输出；null 表示执行失败（默认即失败）。</summary>
     public string? PowerShellOutput { get; set; }
@@ -542,8 +566,11 @@ internal sealed class FakeDnsCommandRunner
             }
 
             StaticPrimary = address;
-            _staticBackup = null;
-            _staticExtras.Clear();
+            if (!StaticSetKeepsBackup)
+            {
+                _staticBackup = null;
+                _staticExtras.Clear();
+            }
             return Task.FromResult(new ProcessOutcome(0, string.Empty, string.Empty));
         }
 

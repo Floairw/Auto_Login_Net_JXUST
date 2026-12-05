@@ -151,14 +151,17 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
             _outHandle = outHandle;
             _inHandle = inHandle;
             _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+            // 线程真正执行时才读 _cts 会与 StopAsync 置空/释放竞争：先把 token 取成局部变量
+            CancellationToken token = _cts.Token;
             _running = true;
 
-            _outThread = new Thread(() => RunOutboundLoop(_cts.Token))
+            _outThread = new Thread(() => RunOutboundLoop(token))
             {
                 IsBackground = true,
                 Name = "UuDisguise-Out",
             };
-            _inThread = new Thread(() => RunInboundLoop(_cts.Token))
+            _inThread = new Thread(() => RunInboundLoop(token))
             {
                 IsBackground = true,
                 Name = "UuDisguise-In",

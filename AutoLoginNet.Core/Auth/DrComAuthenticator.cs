@@ -58,9 +58,16 @@ public sealed class DrComAuthenticator : IAuthenticator
                 "登录");
             _log.Info($"向 {endpoint.Host}:{endpoint.Port} 提交认证请求（账号 {LogRedactor.RedactAccount(account)}）", "登录");
 
-            // 用 POST + 空 body：凭据全部在查询串中，这是门户唯一读取的位置
-            using var content = new FormUrlEncodedContent(Array.Empty<KeyValuePair<string, string>>());
-            using var response = await _http.PostAsync(uri, content, cancellationToken).ConfigureAwait(false);
+            // 用 POST + 空 body：凭据全部在查询串中，这是门户唯一读取的位置；
+            // content 由 request 持有，随 request 一起释放
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri)
+            {
+                Content = new FormUrlEncodedContent(Array.Empty<KeyValuePair<string, string>>()),
+            };
+
+            // ResponseHeadersRead：正文交给 ResponseBodyReader 按 64 KB 上限读取，
+            // 默认的 ResponseContentRead 会先整段缓冲，截断保护形同虚设
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, cancellationToken).ConfigureAwait(false);
             if (truncated)
             {

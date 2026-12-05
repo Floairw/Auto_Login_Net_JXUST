@@ -96,7 +96,9 @@ public sealed class JsonCredentialStore : ICredentialStore
         {
             // 内容未变时不重复写入：每次登录成功都会调用 Save，
             // 若每次都落盘会产生大量无意义的「凭据已保存」日志与磁盘写入。
+            // 但缓存还要确认文件仍在：凭据文件被外部删除后必须重新落盘。
             if (_lastSaved is { } last
+                && File.Exists(FilePath)
                 && string.Equals(last.UserName, trimmedUserName, StringComparison.Ordinal)
                 && string.Equals(last.Password, password, StringComparison.Ordinal)
                 && last.Operator == @operator)

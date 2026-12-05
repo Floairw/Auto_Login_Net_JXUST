@@ -57,11 +57,13 @@ public sealed partial class NetworkPage : Page
             {
                 // 页面加载期间开关处于抑制状态，加载完再按真实状态回写并放开事件
                 _suppressHostsToggle = true;
-                _suppressSniFixToggle = true;
+                _suppressSniUuToggle = true;
+                _suppressSniTencentHttpDnsToggle = true;
                 HostsToggle.IsOn = ViewModel.HostsIsOn;
                 WriteSniFixToggles();
                 _suppressHostsToggle = false;
-                _suppressSniFixToggle = false;
+                _suppressSniUuToggle = false;
+                _suppressSniTencentHttpDnsToggle = false;
             }
         });
     }
@@ -204,10 +206,15 @@ public sealed partial class NetworkPage : Page
     // ---------------- 游戏平台 SNI 修复 ----------------
 
     /// <summary>
-    /// 抑制标记。<c>IsOn</c> 是 OneWay 绑定，视图模型回读设置后回写开关会再次触发 Toggled，
-    /// 没有这个标志就会形成「回写 → 事件 → 再操作」的回环。
+    /// 两个开关各自的抑制标记。<c>IsOn</c> 是 OneWay 绑定，视图模型回读设置后回写开关会再次触发 Toggled，
+    /// 没有标志就会形成「回写 → 事件 → 再操作」的回环；共用标记则会吞掉另一个开关的快速点击。
     /// </summary>
-    private bool _suppressSniFixToggle = true;
+    private bool _suppressSniUuToggle = true;
+
+    private bool _suppressSniTencentHttpDnsToggle = true;
+
+    /// <summary>SNI 开关操作的排队闸：视图模型同一时间只接受一次网络写入。</summary>
+    private readonly SemaphoreSlim _sniFixGate = new(1, 1);
 
     private void SniUu_Toggled(object sender, RoutedEventArgs e)
         => AsyncEventHandler.Fire("设置 SNI 修复分组时出错", "SNI修复", () => OnSniFixToggleAsync(sender, null));
@@ -225,29 +232,55 @@ public sealed partial class NetworkPage : Page
     /// <param name="group">传 null 表示 UU 合并开关（加速器 + 远程一起改）。</param>
     private async Task OnSniFixToggleAsync(object sender, SniFixGroup? group)
     {
-        if (_suppressSniFixToggle || sender is not ToggleSwitch toggle)
+        if (IsSniFixToggleSuppressed(group) || sender is not ToggleSwitch toggle)
         {
             return;
         }
 
+        // 先记下用户意图：排队期间上一次操作结束会回写开关，可能把它改回旧值
+        bool isOn = toggle.IsOn;
         App.Services?.Busy.SetBusy(true);
-        _suppressSniFixToggle = true;
+        SetSniFixToggleSuppressed(group, true);
         try
         {
-            if (group is { } target)
+            // 两个开关各自独立，但视图模型同一时间只接受一次网络写入：排队而不是丢弃后一次点击
+            await _sniFixGate.WaitAsync();
+            try
             {
-                await ViewModel.SetSniFixGroupAsync(target, toggle.IsOn);
+                if (group is { } target)
+                {
+                    await ViewModel.SetSniFixGroupAsync(target, isOn);
+                }
+                else
+                {
+                    await ViewModel.SetSniFixUuAsync(isOn);
+                }
             }
-            else
+            finally
             {
-                await ViewModel.SetSniFixUuAsync(toggle.IsOn);
+                _sniFixGate.Release();
             }
         }
         finally
         {
             WriteSniFixToggles();
-            _suppressSniFixToggle = false;
+            SetSniFixToggleSuppressed(group, false);
             App.Services?.Busy.SetBusy(false);
+        }
+    }
+
+    private bool IsSniFixToggleSuppressed(SniFixGroup? group)
+        => group is null ? _suppressSniUuToggle : _suppressSniTencentHttpDnsToggle;
+
+    private void SetSniFixToggleSuppressed(SniFixGroup? group, bool value)
+    {
+        if (group is null)
+        {
+            _suppressSniUuToggle = value;
+        }
+        else
+        {
+            _suppressSniTencentHttpDnsToggle = value;
         }
     }
 
@@ -264,7 +297,11 @@ public sealed partial class NetworkPage : Page
     /// <summary>把两个开关回写为设置里的真实状态（写入 hosts 失败时尤其重要）。</summary>
     private void WriteSniFixToggles()
     {
-        _suppressSniFixToggle = true;
+        // 保留外层临时的抑制状态：调用方可能正在处理其中一个开关
+        bool suppressUu = _suppressSniUuToggle;
+        bool suppressTencent = _suppressSniTencentHttpDnsToggle;
+        _suppressSniUuToggle = true;
+        _suppressSniTencentHttpDnsToggle = true;
         try
         {
             SniUuToggle.IsOn = ViewModel.SniFixUu;
@@ -272,7 +309,8 @@ public sealed partial class NetworkPage : Page
         }
         finally
         {
-            _suppressSniFixToggle = false;
+            _suppressSniUuToggle = suppressUu;
+            _suppressSniTencentHttpDnsToggle = suppressTencent;
         }
     }
 }

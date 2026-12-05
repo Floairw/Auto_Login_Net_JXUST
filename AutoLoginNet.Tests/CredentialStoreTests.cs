@@ -144,6 +144,20 @@ public sealed class JsonCredentialStoreTests
     }
 
     [TestMethod]
+    public void Save_WhenFileDeletedExternally_RecreatesFile()
+    {
+        using var dir = new TempDirectory();
+        string path = dir.File("credentials.json");
+        var store = new JsonCredentialStore(path, new FakeCredentialProtector(), new RecordingLogService());
+        store.Save("u", "p", OperatorKind.Campus);
+
+        // 文件被外部清理后，相同内容不能再被判重跳过
+        File.Delete(path);
+        Assert.IsTrue(store.Save("u", "p", OperatorKind.Campus), "文件不存在时保存必须真正落盘");
+        Assert.IsTrue(File.Exists(path));
+    }
+
+    [TestMethod]
     public void Save_LeavesNoTemporaryFileBehind()
     {
         using var dir = new TempDirectory();

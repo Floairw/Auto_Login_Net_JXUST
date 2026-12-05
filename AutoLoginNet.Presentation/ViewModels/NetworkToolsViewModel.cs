@@ -756,6 +756,13 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         // 反过来会把刚写入失败的原因覆盖掉
         await RefreshHostsAsync();
         HostsStatus = result.Message;
+
+        if (result.Success)
+        {
+            // 记录用户真实选择：回到校园网后环境守卫按它恢复，而不是沿用离开前的状态
+            _ui.UiSettings.Current.CampusHostsPreferred = enable;
+            _ui.UiSettings.Save();
+        }
     }
 
     /// <summary>最近一次 hosts 备份的说明（用于确认对话框）；没有备份时返回 null。</summary>

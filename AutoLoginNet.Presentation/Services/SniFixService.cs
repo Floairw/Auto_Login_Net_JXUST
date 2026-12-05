@@ -8,8 +8,8 @@ namespace AutoLoginNet.Presentation.Services;
 /// <summary>
 /// 游戏平台 SNI 修复的本机服务：按开关维护「TLS 分片代理 + UU 协议伪装」的生命周期。
 /// <para>
-/// 职责边界：只负责「按启用分组启动/重启/停止本机代理」与读取设置；
-/// hosts 托管块由调用方直接写入（应用清单为 requireAdministrator，进程始终以管理员身份运行）。
+/// 职责边界：按分组启动/重启/停止本机代理，并在需要时把 hosts 托管块与代理状态一起改写；
+/// 写入走调用方传入的 IHostsFileService（应用清单为 requireAdministrator，进程始终以管理员身份运行）。
 /// </para>
 /// <para>
 /// 两层是互补的：TLS 分片代理处理 443 上的 SNI 阻断；UU 协议伪装处理 8764/8080 等
@@ -149,6 +149,39 @@ public sealed class SniFixService : IAsyncDisposable
     }
 
     /// <summary>
+    /// 按分组一次性完成「启停代理 + 写入/移除 hosts 托管块」，供界面开关与校园网守卫共用。
+    /// <para>
+    /// 两步必须落在同一把闸内：分步执行时界面与守卫会交错，出现「代理已停、hosts 块还在」的
+    /// 中间态，这些域名会指向没人监听的端口。顺序也不能反——先拉起代理，再让域名指向它；
+    /// 代理启动失败会直接抛出，此时 hosts 保持原样，由调用方提示用户。
+    /// </para>
+    /// </summary>
+    /// <param name="hosts">hosts 文件服务。</param>
+    /// <param name="groups">本次要接管的分组；为空表示停止代理并移除托管块。</param>
+    /// <returns>托管块的写入/移除结果。</returns>
+    public async Task<HostsApplyResult> ApplyGroupsAsync(IHostsFileService hosts, IReadOnlyList<SniFixGroup> groups)
+    {
+        ArgumentNullException.ThrowIfNull(hosts);
+        ArgumentNullException.ThrowIfNull(groups);
+
+        // 总开关关闭时按「没有分组」处理：此时代理不会启动，写 hosts 只会把域名指向空端口
+        IReadOnlyList<SniFixGroup> effective = FeatureEnabled ? groups : Array.Empty<SniFixGroup>();
+
+        return await RunExclusiveAsync(async () =>
+        {
+            if (effective.Count == 0)
+            {
+                _activeGroups = Array.Empty<SniFixGroup>();
+                await StopProxyCoreAsync().ConfigureAwait(false);
+                return await hosts.RemoveBlockAsync(HostsBlocks.SniFix).ConfigureAwait(false);
+            }
+
+            await EnsureProxyCoreAsync(effective).ConfigureAwait(false);
+            return await hosts.ApplyBlockAsync(HostsBlocks.SniFix, BuildEntries(effective)).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// 启动时把 hosts 托管块与当前分组设置对齐。
     /// <para>
     /// 退出时会移除托管块（代理跟着进程活，进程没了代理就没了），所以每次启动都必须
@@ -236,6 +269,20 @@ public sealed class SniFixService : IAsyncDisposable
         try
         {
             await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>带返回值的版本：门面方法要把 hosts 结果交回调用方。</summary>
+    private async Task<T> RunExclusiveAsync<T>(Func<Task<T>> action)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await action().ConfigureAwait(false);
         }
         finally
         {

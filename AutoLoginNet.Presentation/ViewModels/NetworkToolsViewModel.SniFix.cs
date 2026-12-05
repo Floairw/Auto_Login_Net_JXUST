@@ -90,10 +90,10 @@ public sealed partial class NetworkToolsViewModel
     }
 
     /// <summary>
-    /// 开关某个分组：先改设置，再按新分组让代理重启，最后重写 hosts 托管块。
+    /// 开关某个分组：先改设置，再交给 SniFixService 在同一把闸内按新分组启停代理并重写 hosts 托管块。
     /// <para>
     /// 顺序不能反：hosts 指向本机后，域名只会连到代理；代理没起来时接管反而是断网。
-    /// 因此代理启动失败时不再写 hosts，并把失败原因显示在界面上。
+    /// 因此服务在代理启动失败时不写 hosts，失败原因显示在界面上。
     /// </para>
     /// </summary>
     public Task SetSniFixGroupAsync(SniFixGroup group, bool enabled)
@@ -146,7 +146,10 @@ public sealed partial class NetworkToolsViewModel
         await CommitSniFixSettingsAsync();
     }
 
-    /// <summary>设置改完之后：按新分组重启代理并重写 hosts 托管块。</summary>
+    /// <summary>
+    /// 设置改完之后：交给服务在同一把闸内启停代理并重写 hosts 托管块，
+    /// 避免与校园网守卫交错出「代理已停、hosts 块还在」的中间态。
+    /// </summary>
     private async Task CommitSniFixSettingsAsync()
     {
         // 配置读取失败时保存会被拒绝：开关只在本次运行内生效，重启后回到原值，
@@ -166,17 +169,11 @@ public sealed partial class NetworkToolsViewModel
 
         IReadOnlyList<SniFixGroup> groups = _core.SniFix.EnabledGroups;
         string? proxyError = null;
+        HostsApplyResult? result = null;
 
         try
         {
-            if (groups.Count == 0)
-            {
-                await _core.SniFix.StopAsync();
-            }
-            else
-            {
-                await _core.SniFix.EnsureProxyAsync(groups);
-            }
+            result = await _core.SniFix.ApplyGroupsAsync(_core.HostsFile, groups);
         }
         catch (Exception ex)
         {
@@ -191,9 +188,8 @@ public sealed partial class NetworkToolsViewModel
             return;
         }
 
-        HostsApplyResult result = await ApplySniFixHostsAsync(groups);
         await RefreshSniFixAsync();
-        if (!result.Success)
+        if (result is not null && !result.Success)
         {
             SniFixStatus = result.Message;
         }
@@ -202,16 +198,6 @@ public sealed partial class NetworkToolsViewModel
         {
             SniFixStatus = $"{SniFixStatus}（开关未能写入配置文件：{save.ErrorMessage}，重启后会恢复原值）";
         }
-    }
-
-    /// <summary>写入（或移除）SNI 修复托管块；应用清单为 requireAdministrator，直接写即可。</summary>
-    private async Task<HostsApplyResult> ApplySniFixHostsAsync(IReadOnlyList<SniFixGroup> groups)
-    {
-        IReadOnlyList<HostsEntry> entries = _core.SniFix.BuildEntries(groups);
-
-        return groups.Count == 0
-            ? await _core.HostsFile.RemoveBlockAsync(HostsBlocks.SniFix)
-            : await _core.HostsFile.ApplyBlockAsync(HostsBlocks.SniFix, entries);
     }
 
     /// <summary>

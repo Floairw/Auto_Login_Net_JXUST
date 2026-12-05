@@ -197,13 +197,15 @@ public sealed class WindowsDnsService : IDnsService
                 || await TryApplyWithPowerShellAsync(adapter, dns, cancellationToken).ConfigureAwait(false))
             {
                 // 回读确认，避免「命令成功但设置未生效」的假成功。
-                // 必须同时校验：静态配置、首选一致、配置了备选时备选也一致；
-                // 只比对首选时，备选写失败或旧备选残留都会被当成成功。
+                // 必须同时校验：静态配置、首选一致、备选与期望一致；
+                // 期望没有备选时也要确认当前没有残留备选——清空旧列表失败留下的旧备选同样会生效。
                 DnsPair? applied = await GetCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
                 if (applied is DnsPair current
                     && current.IsStatic
                     && AddressesMatch(current.Primary, dns.Primary)
-                    && (string.IsNullOrWhiteSpace(dns.Backup) || AddressesMatch(current.Backup, dns.Backup)))
+                    && (string.IsNullOrWhiteSpace(dns.Backup)
+                        ? string.IsNullOrWhiteSpace(current.Backup)
+                        : AddressesMatch(current.Backup, dns.Backup)))
                 {
                     _log.Info($"已将 {adapter.Display} 的 DNS 设置为 {current.AddressText}", "DNS");
                     return true;
