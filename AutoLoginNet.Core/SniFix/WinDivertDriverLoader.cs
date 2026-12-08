@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using AutoLoginNet.Diagnostics;
+using AutoLoginNet.Processes;
 
 namespace AutoLoginNet.SniFix;
 
@@ -85,7 +85,7 @@ public static class WinDivertDriverLoader
         binaryPath = null;
 
         // 非零退出码或 1060（指定的服务未安装）都说明取不到配置
-        if (!RunScCore($"qc {ServiceName}", out string output)
+        if (!RunScCore(new[] { "qc", ServiceName }, out string output)
             || output.Contains("1060", StringComparison.Ordinal))
         {
             return false;
@@ -130,103 +130,22 @@ public static class WinDivertDriverLoader
 
     /// <summary>执行 sc 命令，成功返回 true。</summary>
     private static bool RunSc(params string[] arguments)
-        => RunScCore(string.Join(' ', arguments), out _);
+        => RunScCore(arguments, out _);
 
     /// <summary>sc 命令超时。</summary>
     private const int ScTimeoutMs = 3000;
 
-    /// <summary>sc 进程被终止后等待读流收尾的上限：管道已随进程关闭，不必久等。</summary>
-    private const int KilledDrainTimeoutMs = 500;
-
     /// <summary>
     /// 执行 sc.exe，<paramref name="output"/> 为合并后的 stdout + stderr。
     /// <para>
-    /// 两路输出必须并行异步读取：只重定向不读，子进程写满 4KB 管道缓冲后会永久挂住；
-    /// 而先 <c>ReadToEnd</c> 再 <c>WaitForExit</c> 会让超时形同虚设——sc 卡住时调用线程一起卡住。
+    /// 超时、终止与读流收尾统一交给 <see cref="ProcessRunner.Run"/> 处理，
+    /// 这里只把两路输出拼起来并按退出码判定成败。
     /// </para>
     /// </summary>
-    private static bool RunScCore(string arguments, out string output)
+    private static bool RunScCore(IReadOnlyList<string> arguments, out string output)
     {
-        output = string.Empty;
-
-        try
-        {
-            var startInfo = new ProcessStartInfo("sc.exe", arguments)
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-
-            using var process = Process.Start(startInfo);
-            if (process is null)
-            {
-                return false;
-            }
-
-            Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-            Task<string> stderr = process.StandardError.ReadToEndAsync();
-
-            if (!process.WaitForExit(ScTimeoutMs))
-            {
-                TryKill(process);
-
-                // 进程已终止，但两路读流任务可能仍在跑：必须等它们收尾再返回，
-                // 否则 using 释放 Process 后读任务上的异常无人观察。
-                WaitReadTasks(KilledDrainTimeoutMs, stdout, stderr);
-                return false;
-            }
-
-            // 进程已退出、管道写端已关闭，读取任务会很快结束；仍设上限防止异常情况下卡住
-            WaitReadTasks(ScTimeoutMs, stdout, stderr);
-
-            output = (stdout.IsCompletedSuccessfully ? stdout.Result : string.Empty)
-                + (stderr.IsCompletedSuccessfully ? stderr.Result : string.Empty);
-            return process.ExitCode == 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    /// <summary>等待读流任务收尾；读取失败按空输出处理，异常在这里观察掉，不再上抛。</summary>
-    private static void WaitReadTasks(int timeoutMs, params Task<string>[] readers)
-    {
-        try
-        {
-            Task.WaitAll(readers, timeoutMs);
-        }
-        catch (AggregateException)
-        {
-            // 读取失败按空输出处理，不影响退出码判定
-        }
-
-        // 统一挂一个只观察异常的续体：哪怕读任务在等待超时之后才以异常结束，也不会成为未观察异常
-        foreach (Task<string> reader in readers)
-        {
-            _ = reader.ContinueWith(
-                static task => { _ = task.Exception; },
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-        }
-    }
-
-    /// <summary>超时后终止 sc 进程；进程可能已自行退出，失败无影响。</summary>
-    private static void TryKill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch
-        {
-            // 忽略终止失败
-        }
+        ProcessOutcome outcome = ProcessRunner.Run("sc.exe", arguments, ScTimeoutMs);
+        output = outcome.StdOut + outcome.StdErr;
+        return outcome.Succeeded;
     }
 }

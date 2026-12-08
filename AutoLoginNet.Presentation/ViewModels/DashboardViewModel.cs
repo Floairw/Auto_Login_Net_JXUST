@@ -1,10 +1,18 @@
-using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Auth;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
 
 using AutoLoginNet.Presentation.Services;
+
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+// 基类在 Mvvm 命名空间，是对工具包 ObservableObject 的薄封装。
+// 不直接 using 该命名空间：它会与工具包的 ObservableObject 同名二义（CS0104），
+// 且该命名空间里的自研 RelayCommand 类还会与 [RelayCommand] 特性同名，
+// 因此这里用别名只引入基类。
+using ObservableObject = AutoLoginNet.Presentation.Mvvm.ObservableObject;
 
 namespace AutoLoginNet.Presentation.ViewModels;
 
@@ -34,39 +42,12 @@ public enum LoginStage
 /// 首页视图模型：把「检测网络 → 提交认证 → 反馈结果」组织成一次可观察的操作，
 /// 并统一维护账号/密码/运营商表单状态。
 /// </summary>
-public sealed class DashboardViewModel : ObservableObject
+public sealed partial class DashboardViewModel : ObservableObject
 {
     private readonly ICoreServices _core;
     private readonly IAuthServices _auth;
     private readonly IUiServices _ui;
     private readonly ConnectivityViewModel _connectivity;
-
-    private string _userName = string.Empty;
-    private string _password = string.Empty;
-    private OperatorKind _operator = OperatorKind.Campus;
-    private bool _rememberCredential = true;
-    private bool _hasSavedCredential;
-    private bool _skipNetworkCheck;
-    private LoginStage _stage = LoginStage.Idle;
-    private LoginResult? _lastResult;
-    private string _statusTitle = "准备就绪";
-    private string _statusMessage = "填写账号密码后点击「立即登录」，或直接检测当前网络状态。";
-    private bool _hasSavedPassword;
-    private bool _autoStartEnabled;
-    private bool _autoLoginOnStartup;
-    private bool _startMinimizedToTray;
-    private bool _autoLoginTriggered;
-    private bool _hasStatusResult;
-
-    /// <summary>
-    /// 会话时长的刷新由页面用 DispatcherTimer 驱动：视图模型不持有 UI 计时器，
-    /// 构造时也就能脱离 WinUI 宿主（便于单元测试）。
-    /// </summary>
-    private string _sessionStatusText = "未登录";
-    private string _sessionAccountText = "—";
-    private string _sessionServerText = "—";
-    private string _sessionSinceText = "—";
-    private string _sessionDurationText = "—";
 
     public DashboardViewModel(
         IAuthServices auth,
@@ -79,6 +60,7 @@ public sealed class DashboardViewModel : ObservableObject
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _connectivity = connectivity ?? throw new ArgumentNullException(nameof(connectivity));
 
+        // 这里直接写字段而不是走属性：构造时恢复配置不应该触发保存设置的钩子
         _rememberCredential = _ui.UiSettings.Current.RememberCredential;
 
         // 这两个开关的状态在启动时恢复，因此「跳过网络检测」不需要每次重新勾选
@@ -92,17 +74,8 @@ public sealed class DashboardViewModel : ObservableObject
             OnPropertyChanged(nameof(CanLogout));
         };
 
-        // 命令要先于 LoadSavedCredential：后者可能改变 Stage，而 Stage 的 setter 会刷新命令可用状态
-        DetectCommand = new AsyncRelayCommand(
-            DetectAsync,
-            () => CanDetect,
-            ex => _core.Log.Error($"检测网络时出错：{ex}", "网络"));
-
-        LoginCommand = new AsyncRelayCommand(
-            () => LoginAsync(),
-            () => CanLogin,
-            ex => _core.Log.Error($"登录时出错：{ex}", "登录"));
-
+        // DetectCommand / LoginCommand 由 [RelayCommand] 源生成器按需创建，
+        // 不再需要「先建命令再回填表单」的顺序，钩子里首次访问命令时才会实例化。
         LoadSavedCredential();
         RefreshSessionProperties();
     }
@@ -113,48 +86,36 @@ public sealed class DashboardViewModel : ObservableObject
     /// 是否已有可展示的操作结果。注销成功后 <see cref="Stage"/> 会回到 Idle，
     /// 只看 Stage 会让提示条当场消失，用户看不到「已注销」的结论。
     /// </summary>
-    public bool HasStatusResult
-    {
-        get => _hasStatusResult;
-        private set => SetProperty(ref _hasStatusResult, value);
-    }
+    [ObservableProperty]
+    private bool _hasStatusResult;
 
     /// <summary>会话状态文本：在线 / 离线 / 未登录。</summary>
-    public string SessionStatusText
-    {
-        get => _sessionStatusText;
-        private set => SetProperty(ref _sessionStatusText, value);
-    }
+    [ObservableProperty]
+    private string _sessionStatusText = "未登录";
 
     /// <summary>账号（脱敏）与运营商。</summary>
-    public string SessionAccountText
-    {
-        get => _sessionAccountText;
-        private set => SetProperty(ref _sessionAccountText, value);
-    }
+    [ObservableProperty]
+    private string _sessionAccountText = "—";
 
     /// <summary>本次会话使用的认证服务器。</summary>
-    public string SessionServerText
-    {
-        get => _sessionServerText;
-        private set => SetProperty(ref _sessionServerText, value);
-    }
+    [ObservableProperty]
+    private string _sessionServerText = "—";
 
     /// <summary>本次会话的登录时刻。</summary>
-    public string SessionSinceText
-    {
-        get => _sessionSinceText;
-        private set => SetProperty(ref _sessionSinceText, value);
-    }
+    [ObservableProperty]
+    private string _sessionSinceText = "—";
 
     /// <summary>本次会话的在线时长。</summary>
-    public string SessionDurationText
-    {
-        get => _sessionDurationText;
-        private set => SetProperty(ref _sessionDurationText, value);
-    }
+    [ObservableProperty]
+    private string _sessionDurationText = "—";
 
-    /// <summary>刷新会话状态显示；由页面的计时器每 30 秒调用一次。</summary>
+    /// <summary>
+    /// 刷新会话状态显示；由页面的计时器每 30 秒调用一次。
+    /// <para>
+    /// 会话时长的刷新由页面用 DispatcherTimer 驱动：视图模型不持有 UI 计时器，
+    /// 构造时也就能脱离 WinUI 宿主（便于单元测试）。
+    /// </para>
+    /// </summary>
     public void RefreshSessionNow() => RefreshSessionProperties();
 
     private void RefreshSessionProperties()
@@ -189,20 +150,17 @@ public sealed class DashboardViewModel : ObservableObject
     // ---------------- 开机自启 ----------------
 
     /// <summary>是否已启用开机自启。</summary>
-    public bool AutoStartEnabled
+    [ObservableProperty]
+    private bool _autoStartEnabled;
+
+    /// <summary>开机自启状态变化后同步刷新依赖它的一行说明。</summary>
+    partial void OnAutoStartEnabledChanged(bool value)
     {
-        get => _autoStartEnabled;
-        private set
-        {
-            if (SetProperty(ref _autoStartEnabled, value))
-            {
-                OnPropertyChanged(nameof(AutoStartStateText));
-            }
-        }
+        OnPropertyChanged(nameof(AutoStartStateText));
     }
 
     /// <summary>开机自启状态的一行说明。</summary>
-    public string AutoStartStateText => _autoStartEnabled
+    public string AutoStartStateText => AutoStartEnabled
         ? "已注册「登录时」触发的高优先级计划任务"
         : "未注册计划任务，开机后需要手动登录";
 
@@ -247,190 +205,149 @@ public sealed class DashboardViewModel : ObservableObject
             : _core.AutoStart.LastError ?? "未知错误";
     }
 
-    public string UserName
-    {
-        get => _userName;
-        set
-        {
-            if (SetProperty(ref _userName, value))
-            {
-                OnPropertyChanged(nameof(CanLogin));
+    // ---------------- 账号与表单 ----------------
 
-                // 登录按钮只绑了 Command、没绑 IsEnabled：CanExecute 变化必须通知命令，否则填好账号按钮仍是灰的
-                LoginCommand?.RaiseCanExecuteChanged();
-            }
-        }
+    [ObservableProperty]
+    private string _userName = string.Empty;
+
+    /// <summary>账号变化后刷新「能否登录」与登录命令的可用状态。</summary>
+    partial void OnUserNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanLogin));
+
+        // 登录按钮只绑了 Command、没绑 IsEnabled：CanExecute 变化必须通知命令，否则填好账号按钮仍是灰的
+        LoginCommand.NotifyCanExecuteChanged();
     }
 
-    public string Password
+    [ObservableProperty]
+    private string _password = string.Empty;
+
+    /// <summary>密码变化后同样要刷新「能否登录」与登录命令。</summary>
+    partial void OnPasswordChanged(string value)
     {
-        get => _password;
-        set
-        {
-            if (SetProperty(ref _password, value))
-            {
-                OnPropertyChanged(nameof(CanLogin));
-                LoginCommand?.RaiseCanExecuteChanged();
-            }
-        }
+        OnPropertyChanged(nameof(CanLogin));
+        LoginCommand.NotifyCanExecuteChanged();
     }
 
-    public OperatorKind Operator
+    [ObservableProperty]
+    private OperatorKind _operator = OperatorKind.Campus;
+
+    /// <summary>运营商属于会被记住的用户偏好，切换后立即落盘。</summary>
+    partial void OnOperatorChanged(OperatorKind value)
     {
-        get => _operator;
-        set
-        {
-            if (SetProperty(ref _operator, value))
-            {
-                _ui.UiSettings.Current.Operator = value.ToString();
-                _ui.UiSettings.Save();
-            }
-        }
+        _ui.UiSettings.Current.Operator = value.ToString();
+        _ui.UiSettings.Save();
     }
 
-    public bool RememberCredential
+    [ObservableProperty]
+    private bool _rememberCredential = true;
+
+    partial void OnRememberCredentialChanged(bool value)
     {
-        get => _rememberCredential;
-        set
-        {
-            if (SetProperty(ref _rememberCredential, value))
-            {
-                _ui.UiSettings.Current.RememberCredential = value;
-                _ui.UiSettings.Save();
-            }
-        }
+        _ui.UiSettings.Current.RememberCredential = value;
+        _ui.UiSettings.Save();
     }
 
     /// <summary>
     /// 跳过网络检测直接认证（网络探测被拦截时的逃生通道）。
     /// 该选择会被记住，下次启动仍然生效。
     /// </summary>
-    public bool SkipNetworkCheck
+    [ObservableProperty]
+    private bool _skipNetworkCheck;
+
+    partial void OnSkipNetworkCheckChanged(bool value)
     {
-        get => _skipNetworkCheck;
-        set
-        {
-            if (SetProperty(ref _skipNetworkCheck, value))
-            {
-                _ui.UiSettings.Current.SkipNetworkCheck = value;
-                _ui.UiSettings.Save();
-            }
-        }
+        _ui.UiSettings.Current.SkipNetworkCheck = value;
+        _ui.UiSettings.Save();
     }
 
     /// <summary>
     /// 启动时自动登录。勾选后每次打开程序都会直接用已保存的凭据登录。
     /// </summary>
-    public bool AutoLoginOnStartup
+    [ObservableProperty]
+    private bool _autoLoginOnStartup;
+
+    partial void OnAutoLoginOnStartupChanged(bool value)
     {
-        get => _autoLoginOnStartup;
-        set
-        {
-            if (SetProperty(ref _autoLoginOnStartup, value))
-            {
-                _ui.UiSettings.Current.AutoLoginOnStartup = value;
-                _ui.UiSettings.Save();
-            }
-        }
+        _ui.UiSettings.Current.AutoLoginOnStartup = value;
+        _ui.UiSettings.Save();
     }
 
     /// <summary>
     /// 开机自启时把窗口收进系统托盘（认证结果照常记录，只是不弹窗口）。
     /// 与「启动时自动登录」独立：前者是计划任务触发的静默登录，后者是手动打开程序时的行为。
     /// </summary>
-    public bool StartMinimizedToTray
+    [ObservableProperty]
+    private bool _startMinimizedToTray;
+
+    partial void OnStartMinimizedToTrayChanged(bool value)
     {
-        get => _startMinimizedToTray;
-        set
-        {
-            if (SetProperty(ref _startMinimizedToTray, value))
-            {
-                _ui.UiSettings.Current.StartMinimizedToTray = value;
-                _ui.UiSettings.Save();
-            }
-        }
+        _ui.UiSettings.Current.StartMinimizedToTray = value;
+        _ui.UiSettings.Save();
     }
 
     /// <summary>
     /// 本次启动是否应当自动登录：用户已开启该选项，且本机确实保存了可用凭据。
     /// </summary>
-    public bool ShouldAutoLoginOnStartup => _autoLoginOnStartup && HasSavedCredential;
+    public bool ShouldAutoLoginOnStartup => AutoLoginOnStartup && HasSavedCredential;
 
-    public LoginStage Stage
+    [ObservableProperty]
+    private LoginStage _stage = LoginStage.Idle;
+
+    /// <summary>
+    /// 阶段变化会牵动忙碌态、按钮文案与命令可用性，
+    /// 这里等价复刻原 setter 中的批量通知与命令刷新。
+    /// </summary>
+    partial void OnStageChanged(LoginStage value)
     {
-        get => _stage;
-        private set
-        {
-            if (SetProperty(ref _stage, value))
-            {
-                OnPropertiesChanged(
-                    nameof(IsBusy),
-                    nameof(LoginButtonText),
-                    nameof(LogoutButtonText),
-                    nameof(CanLogin),
-                    nameof(CanDetect),
-                    nameof(CanLogout));
+        OnPropertiesChanged(
+            nameof(IsBusy),
+            nameof(LoginButtonText),
+            nameof(LogoutButtonText),
+            nameof(CanLogin),
+            nameof(CanDetect),
+            nameof(CanLogout));
 
-                DetectCommand?.RaiseCanExecuteChanged();
-                LoginCommand?.RaiseCanExecuteChanged();
-            }
-        }
+        DetectCommand.NotifyCanExecuteChanged();
+        LoginCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>检测网络环境。</summary>
-    public AsyncRelayCommand DetectCommand { get; }
+    // DetectCommand / LoginCommand 由 [RelayCommand] 源生成器生成：
+    // 命令名 = 方法名去掉 Async 后缀 + Command，与原属性名保持一致。
 
-    /// <summary>立即登录。</summary>
-    public AsyncRelayCommand LoginCommand { get; }
+    [ObservableProperty]
+    private LoginResult? _lastResult;
 
-    public LoginResult? LastResult
+    /// <summary>登录结果变化后同步刷新依赖它的只读计算属性。</summary>
+    partial void OnLastResultChanged(LoginResult? value)
     {
-        get => _lastResult;
-        private set
-        {
-            if (SetProperty(ref _lastResult, value))
-            {
-                OnPropertiesChanged(nameof(HasResult), nameof(RawResponse), nameof(HasRawResponse));
-            }
-        }
+        OnPropertiesChanged(nameof(HasResult), nameof(RawResponse), nameof(HasRawResponse));
     }
 
-    public string StatusTitle
-    {
-        get => _statusTitle;
-        private set => SetProperty(ref _statusTitle, value);
-    }
+    [ObservableProperty]
+    private string _statusTitle = "准备就绪";
 
-    public string StatusMessage
-    {
-        get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
-    }
+    [ObservableProperty]
+    private string _statusMessage = "填写账号密码后点击「立即登录」，或直接检测当前网络状态。";
 
-    public bool HasSavedCredential
-    {
-        get => _hasSavedCredential;
-        private set => SetProperty(ref _hasSavedCredential, value);
-    }
+    [ObservableProperty]
+    private bool _hasSavedCredential;
 
-    public bool HasSavedPassword
-    {
-        get => _hasSavedPassword;
-        private set => SetProperty(ref _hasSavedPassword, value);
-    }
+    [ObservableProperty]
+    private bool _hasSavedPassword;
 
-    public bool HasResult => _lastResult is not null;
+    public bool HasResult => LastResult is not null;
 
-    public string RawResponse => _lastResult?.RawResponse ?? string.Empty;
+    public string RawResponse => LastResult?.RawResponse ?? string.Empty;
 
-    public bool HasRawResponse => !string.IsNullOrWhiteSpace(_lastResult?.RawResponse);
+    public bool HasRawResponse => !string.IsNullOrWhiteSpace(LastResult?.RawResponse);
 
-    public bool IsBusy => _stage is LoginStage.Detecting or LoginStage.Authenticating or LoginStage.LoggingOut;
+    public bool IsBusy => Stage is LoginStage.Detecting or LoginStage.Authenticating or LoginStage.LoggingOut;
 
     /// <summary>是否可以发起登录；按钮可用性由命令的 CanExecute 驱动。</summary>
     public bool CanLogin => !IsBusy
-        && !string.IsNullOrWhiteSpace(_userName)
-        && !string.IsNullOrEmpty(_password);
+        && !string.IsNullOrWhiteSpace(UserName)
+        && !string.IsNullOrEmpty(Password);
 
     /// <summary>是否可以重新检测网络。</summary>
     public bool CanDetect => !IsBusy;
@@ -445,7 +362,7 @@ public sealed class DashboardViewModel : ObservableObject
     /// </summary>
     public bool CanLogout => !IsBusy && (_connectivity.IsOnline || !_connectivity.HasResult);
 
-    public string LoginButtonText => _stage switch
+    public string LoginButtonText => Stage switch
     {
         LoginStage.Detecting => "正在检测网络…",
         LoginStage.Authenticating => "正在认证…",
@@ -456,7 +373,7 @@ public sealed class DashboardViewModel : ObservableObject
     };
 
     /// <summary>注销按钮文案。</summary>
-    public string LogoutButtonText => _stage == LoginStage.LoggingOut ? "正在注销…" : "注销（断开认证）";
+    public string LogoutButtonText => Stage == LoginStage.LoggingOut ? "正在注销…" : "注销（断开认证）";
 
     /// <summary>读取已保存的凭据并填充表单。</summary>
     public void LoadSavedCredential()
@@ -466,7 +383,10 @@ public sealed class DashboardViewModel : ObservableObject
 
         if (saved is null)
         {
+            // 直接写字段并手动通知：这里只是回填界面，不应该触发「保存设置」的钩子
+#pragma warning disable MVVMTK0034 // 回填界面时直写字段，避免触发保存钩子
             _operator = ParseOperator(_ui.UiSettings.Current.Operator);
+#pragma warning restore MVVMTK0034
             OnPropertyChanged(nameof(Operator));
             return;
         }
@@ -478,8 +398,14 @@ public sealed class DashboardViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 本次启动是否已经发起过自动登录；同一实例内只允许一次。
+    /// </summary>
+    [ObservableProperty]
+    private bool _autoLoginTriggered;
+
+    /// <summary>
     /// 在页面首次显示时按需自动登录。
-    /// 先用 <c>_autoLoginTriggered</c> 拦截同一实例内的重复调用，
+    /// 先用 <c>AutoLoginTriggered</c> 拦截同一实例内的重复调用，
     /// 再向 <see cref="ICoreServices.TryClaimStartupAutoLogin"/> 认领本次运行唯一的自动登录机会——
     /// 后者才是真正的防线：返回首页时页面与视图模型都可能被重建，
     /// 仅靠实例字段会导致反复自动登录（从而反复保存凭据、反复认证）。
@@ -487,7 +413,7 @@ public sealed class DashboardViewModel : ObservableObject
     /// <returns>是否真的发起了自动登录。</returns>
     public async Task<bool> TryAutoLoginOnStartupAsync()
     {
-        if (_autoLoginTriggered)
+        if (AutoLoginTriggered)
         {
             return false;
         }
@@ -496,7 +422,7 @@ public sealed class DashboardViewModel : ObservableObject
         bool? startupOutcome = _core.StartupLoginSucceeded;
         if (startupOutcome.HasValue)
         {
-            _autoLoginTriggered = true;
+            AutoLoginTriggered = true;
             ApplyStartupLoginOutcome(startupOutcome.Value);
             return true;
         }
@@ -506,7 +432,7 @@ public sealed class DashboardViewModel : ObservableObject
             return false;
         }
 
-        _autoLoginTriggered = true;
+        AutoLoginTriggered = true;
 
         if (!_core.TryClaimStartupAutoLogin())
         {
@@ -558,6 +484,7 @@ public sealed class DashboardViewModel : ObservableObject
     }
 
     /// <summary>检测网络环境。</summary>
+    [RelayCommand(CanExecute = nameof(CanDetect))]
     public async Task DetectAsync()
     {
         Stage = LoginStage.Detecting;
@@ -573,6 +500,11 @@ public sealed class DashboardViewModel : ObservableObject
                 _ => "无法确定网络环境",
             };
             StatusMessage = snapshot.Conclusion;
+        }
+        catch (Exception ex)
+        {
+            // 原命令 onError 的文案：检测失败只记日志，不把异常抛回界面线程
+            _core.Log.Error($"检测网络时出错：{ex}", "网络");
         }
         finally
         {
@@ -639,6 +571,27 @@ public sealed class DashboardViewModel : ObservableObject
             {
                 Stage = LoginStage.Idle;
             }
+        }
+    }
+
+    /// <summary>
+    /// 登录命令入口。
+    /// <para>
+    /// <see cref="LoginAsync"/> 带可选参数 <c>isAutomatic</c>，直接标注 [RelayCommand] 会生成
+    /// 泛型命令，无参调用时 CanExecute 恒为 false，且原命令本身也不接收参数；
+    /// 因此用这个无参包装方法承接命令，并保留原 onError 的记录语义。
+    /// </para>
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanLogin))]
+    private async Task Login()
+    {
+        try
+        {
+            await LoginAsync();
+        }
+        catch (Exception ex)
+        {
+            _core.Log.Error($"登录时出错：{ex}", "登录");
         }
     }
 

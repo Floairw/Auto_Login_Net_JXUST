@@ -2,6 +2,8 @@ using AutoLoginNet.Auth;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Network;
 using AutoLoginNet.Services;
+using AutoLoginNet.Processes;
+using ProcessRunner = AutoLoginNet.Windows.ProcessRunner;
 using AutoLoginNet.Windows;
 
 namespace AutoLoginNet.Tests;

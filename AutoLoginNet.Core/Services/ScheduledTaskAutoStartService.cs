@@ -1,5 +1,5 @@
 using AutoLoginNet.Diagnostics;
-using System.Diagnostics;
+using AutoLoginNet.Processes;
 
 namespace AutoLoginNet.Services;
 
@@ -125,66 +125,17 @@ public sealed class ScheduledTaskAutoStartService : IAutoStartService
         return exitCode == 1 ? false : null;
     }
 
+    /// <summary>schtasks 命令超时。</summary>
+    private const int SchTasksTimeoutMs = 10000;
+
+    /// <summary>异步执行 schtasks.exe，返回退出码；超时或无法启动时为 -1。</summary>
     private static async Task<int> RunSchTasksAsync(CancellationToken cancellationToken, params string[] args)
-        => await Task.Run(() => RunSchTasks(args), cancellationToken).ConfigureAwait(false);
+        => (await ProcessRunner.RunAsync("schtasks.exe", args, SchTasksTimeoutMs, cancellationToken)
+            .ConfigureAwait(false)).ExitCode;
 
+    /// <summary>同步执行 schtasks.exe，返回退出码；超时或无法启动时为 -1。</summary>
     private static int RunSchTasks(params string[] args)
-    {
-        try
-        {
-            var startInfo = new ProcessStartInfo("schtasks.exe")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            foreach (string arg in args)
-            {
-                startInfo.ArgumentList.Add(arg);
-            }
-
-            using var process = Process.Start(startInfo);
-            if (process is null)
-            {
-                return -1;
-            }
-
-            // 两个流并行读取：先读 stdout 再读 stderr 时，若 stderr 的写入量超过管道缓冲，
-            // 子进程会阻塞在写 stderr 上，而父进程还在等 stdout 结束，互相等待。
-            Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-            Task<string> stderr = process.StandardError.ReadToEndAsync();
-
-            if (!process.WaitForExit(10000))
-            {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch
-                {
-                    // 忽略终止失败
-                }
-                return -1;
-            }
-
-            // 进程已退出，输出流即将结束；给一点时间收尾，读取失败不影响退出码
-            try
-            {
-                Task.WaitAll(new[] { stdout, stderr }, 5000);
-            }
-            catch
-            {
-                // 输出读取失败不影响退出码
-            }
-
-            return process.ExitCode;
-        }
-        catch
-        {
-            return -1;
-        }
-    }
+        => ProcessRunner.Run("schtasks.exe", args, SchTasksTimeoutMs).ExitCode;
 
     private AutoStartMarker? ReadMarker()
     {

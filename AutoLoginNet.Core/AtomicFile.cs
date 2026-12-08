@@ -3,7 +3,8 @@ using System.Text;
 namespace AutoLoginNet;
 
 /// <summary>原子写文件：先写同目录临时文件再替换，避免中途崩溃留下半截内容。</summary>
-internal static class AtomicFile
+/// <remarks>公开给展示层复用：界面保存配置与快照时同样要求「要么旧内容、要么新内容」。</remarks>
+public static class AtomicFile
 {
     /// <summary>不带 BOM 的 UTF-8：与 File.WriteAllText 的默认编码一致。</summary>
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);

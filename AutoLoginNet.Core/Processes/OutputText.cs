@@ -1,4 +1,4 @@
-namespace AutoLoginNet.Windows;
+namespace AutoLoginNet.Processes;
 
 /// <summary>把外部命令的输出整理成适合写日志的一行。</summary>
 internal static class OutputText

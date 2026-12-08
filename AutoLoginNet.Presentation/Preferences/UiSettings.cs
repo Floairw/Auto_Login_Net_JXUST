@@ -89,13 +89,9 @@ public sealed class UiSettingsStore
     {
         try
         {
-            string? directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(Current, Options));
+            // 原子写：先写同目录临时文件再替换，掉电或崩溃不会留下半截 JSON；
+            // 上级目录的创建也由它负责，这里不必再单独 CreateDirectory
+            AutoLoginNet.AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(Current, Options));
         }
         catch (Exception ex)
         {

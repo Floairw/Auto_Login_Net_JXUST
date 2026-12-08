@@ -2,42 +2,38 @@ using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Diagnostics;
 using System.Collections.ObjectModel;
 
+using CommunityToolkit.Mvvm.ComponentModel;
+// 基类与工具包同名：显式别名，避免 CS0104 二义性
+using ObservableObject = AutoLoginNet.Presentation.Mvvm.ObservableObject;
+using CommunityToolkit.Mvvm.Input;
+
 using AutoLoginNet.Presentation.Services;
 
 namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>日志页过滤器。</summary>
-public sealed class LogFilter : ObservableObject
+public sealed partial class LogFilter : ObservableObject
 {
+    [ObservableProperty]
     private string _keyword = string.Empty;
-    private LogLevel? _minimumLevel;
-
-    public string Keyword
-    {
-        get => _keyword;
-        set => SetProperty(ref _keyword, value);
-    }
 
     /// <summary>最低级别；null 表示不过滤。</summary>
-    public LogLevel? MinimumLevel
-    {
-        get => _minimumLevel;
-        set => SetProperty(ref _minimumLevel, value);
-    }
+    [ObservableProperty]
+    private LogLevel? _minimumLevel;
 
     public bool Matches(LogEntry entry)
     {
-        if (_minimumLevel is { } minimum && entry.Level < minimum)
+        if (MinimumLevel is { } minimum && entry.Level < minimum)
         {
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(_keyword))
+        if (string.IsNullOrWhiteSpace(Keyword))
         {
             return true;
         }
 
-        string keyword = _keyword.Trim();
+        string keyword = Keyword.Trim();
         return entry.Message.Contains(keyword, StringComparison.OrdinalIgnoreCase)
             || entry.Category.Contains(keyword, StringComparison.OrdinalIgnoreCase);
     }
@@ -48,12 +44,12 @@ public sealed class LogFilter : ObservableObject
 /// <para>
 /// 性能设计：日志写入来自任意线程且可能非常密集，因此
 /// 1) 追加走「快照 + 尾部增量」，绝大多数情况是 O(1)，只有丢弃旧记录时才重建；
-/// 2) 界面刷新在同一批消息内只做一次（<see cref="DispatcherQueue.TryEnqueue"/> 合并），
+/// 2) 界面刷新在同一批消息内只做一次（<see cref="IUiDispatcher.TryEnqueue"/> 合并），
 ///    不会出现「一条日志一次集合变更事件」导致的卡顿；
 /// 3) 状态栏文本按需刷新，避免每条日志都做字符串拼接。
 /// </para>
 /// </summary>
-public sealed class LogsViewModel : ObservableObject
+public sealed partial class LogsViewModel : ObservableObject
 {
     private const int MaxBuffered = 4000;
     private const int MaxVisible = 2000;
@@ -71,7 +67,10 @@ public sealed class LogsViewModel : ObservableObject
     private int _appendsSinceStatusUpdate;
 
     private string _statusText = "—";
+
+    [ObservableProperty]
     private bool _autoScroll = true;
+
     private bool _isPinnedToBottom = true;
 
     public LogsViewModel(ICoreServices core, IUiServices ui)
@@ -84,23 +83,8 @@ public sealed class LogsViewModel : ObservableObject
         Filter.PropertyChanged += (_, _) => Rebuild();
 
         _core.Log.EntryWritten += OnEntryWritten;
-
-        RefreshCommand = new AsyncRelayCommand(
-            RefreshAsync,
-            null,
-            ex => _core.Log.Error($"刷新日志失败：{ex}", "日志"));
-
-        ClearCommand = new AsyncRelayCommand(
-            ClearAsync,
-            null,
-            ex => _core.Log.Error($"清空日志失败：{ex}", "日志"));
+        // RefreshCommand / ClearCommand 由 [RelayCommand] 源生成器生成，不再手工实例化。
     }
-
-    /// <summary>重新读取磁盘日志。</summary>
-    public AsyncRelayCommand RefreshCommand { get; }
-
-    /// <summary>清空日志（确认流程在 ClearAsync 内部）。</summary>
-    public AsyncRelayCommand ClearCommand { get; }
 
     /// <summary>一批新记录已推送到界面后触发，供界面执行自动滚动。</summary>
     public event EventHandler? Flushed;
@@ -124,12 +108,6 @@ public sealed class LogsViewModel : ObservableObject
         private set => SetProperty(ref _statusText, value);
     }
 
-    public bool AutoScroll
-    {
-        get => _autoScroll;
-        set => SetProperty(ref _autoScroll, value);
-    }
-
     public bool IsEmpty => Entries.Count == 0;
 
     /// <summary>
@@ -143,7 +121,7 @@ public sealed class LogsViewModel : ObservableObject
     }
 
     /// <summary>是否应当自动滚动到底部。</summary>
-    public bool ShouldAutoScroll => _autoScroll && _isPinnedToBottom;
+    public bool ShouldAutoScroll => AutoScroll && _isPinnedToBottom;
 
     /// <summary>
     /// 从磁盘加载历史日志（含上次运行留下的记录），并与内存中的实时记录合并。
@@ -156,24 +134,32 @@ public sealed class LogsViewModel : ObservableObject
     /// 因此磁盘读取与合并放到后台线程；await 默认回到 UI 上下文，之后才更新集合与属性。
     /// </para>
     /// </summary>
+    [RelayCommand]
     public async Task RefreshAsync()
     {
-        // 磁盘读取最耗时，整体丢到后台线程执行；await 结束后已回到 UI 线程，
-        // 此时再改 _all 和 ObservableCollection 才是安全的。
-        IReadOnlyList<LogEntry> loaded = await Task.Run(() =>
+        try
         {
-            IReadOnlyList<LogEntry> fromDisk = _core.Log.ReadFromDisk(MaxVisible);
-            IReadOnlyList<LogEntry> buffered = _core.Log.GetRecent();
-            return Merge(fromDisk, buffered);
-        });
+            // 磁盘读取最耗时，整体丢到后台线程执行；await 结束后已回到 UI 线程，
+            // 此时再改 _all 和 ObservableCollection 才是安全的。
+            IReadOnlyList<LogEntry> loaded = await Task.Run(() =>
+            {
+                IReadOnlyList<LogEntry> fromDisk = _core.Log.ReadFromDisk(MaxVisible);
+                IReadOnlyList<LogEntry> buffered = _core.Log.GetRecent();
+                return Merge(fromDisk, buffered);
+            });
 
-        lock (_sync)
-        {
-            _all.Clear();
-            _all.AddRange(loaded);
+            lock (_sync)
+            {
+                _all.Clear();
+                _all.AddRange(loaded);
+            }
+
+            Rebuild();
         }
-
-        Rebuild();
+        catch (Exception ex)
+        {
+            _core.Log.Error($"刷新日志失败：{ex}", "日志");
+        }
     }
 
     /// <summary>
@@ -232,30 +218,38 @@ public sealed class LogsViewModel : ObservableObject
         QueueFlush();
     }
 
-    /// <summary>清空内存与磁盘日志（确认流程由调用方负责）。</summary>
+    /// <summary>清空内存与磁盘日志（确认流程在命令内部）。</summary>
+    [RelayCommand]
     public async Task ClearAsync()
     {
-        bool confirmed = await _ui.Dialog.ConfirmAsync(
-            "清空日志",
-            "将删除内存缓存与磁盘上的全部日志文件，确定继续吗？",
-            "清空");
-
-        if (!confirmed)
+        try
         {
-            return;
+            bool confirmed = await _ui.Dialog.ConfirmAsync(
+                "清空日志",
+                "将删除内存缓存与磁盘上的全部日志文件，确定继续吗？",
+                "清空");
+
+            if (!confirmed)
+            {
+                return;
+            }
+
+            _core.Log.Clear();
+
+            lock (_sync)
+            {
+                _all.Clear();
+            }
+
+            Entries.Clear();
+            _snapshot = Array.Empty<LogEntry>();
+            _renderedCount = 0;
+            UpdateStatus();
         }
-
-        _core.Log.Clear();
-
-        lock (_sync)
+        catch (Exception ex)
         {
-            _all.Clear();
+            _core.Log.Error($"清空日志失败：{ex}", "日志");
         }
-
-        Entries.Clear();
-        _snapshot = Array.Empty<LogEntry>();
-        _renderedCount = 0;
-        UpdateStatus();
     }
 
     private void OnEntryWritten(object? sender, LogEntry entry) => Append(entry);

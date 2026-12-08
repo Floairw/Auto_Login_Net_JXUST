@@ -1,9 +1,16 @@
-using AutoLoginNet.Presentation.Mvvm;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.Network;
 using System.Collections.ObjectModel;
 
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
 using AutoLoginNet.Presentation.Services;
+
+// 项目基类与 CommunityToolkit 的 ObservableObject 同名：显式指向项目基类，避免二义性。
+using ObservableObject = AutoLoginNet.Presentation.Mvvm.ObservableObject;
+// 全局忙碌条包装已抽到 Mvvm/UiOperationScope：用别名引入，避免整包导入 Mvvm 后与工具包同名类型冲突。
+using UiOperationScope = AutoLoginNet.Presentation.Mvvm.UiOperationScope;
 
 namespace AutoLoginNet.Presentation.ViewModels;
 
@@ -32,10 +39,18 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     private string _dnsStatus = "点击「测试全部」，将自动选出延迟最低的首选与备选 DNS。";
     private string _adapterPriorityStatus = "尚未设置系统首选网卡：系统按默认跃点自动选路。";
     private DnsPair? _recommended;
+
+    [ObservableProperty]
     private string _pingTarget;
+
     private string _pingResult = "尚未测试";
+
+    [ObservableProperty]
     private bool _isMeasuring;
+
+    [ObservableProperty]
     private bool _isPinging;
+
     private HostsState _hostsState = HostsState.Unknown;
     private int _hostsAlreadyMapped;
     private string _hostsStatus = "正在读取 hosts 状态…";
@@ -63,57 +78,26 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             DnsCandidates.Add(new DnsCandidateEntry(provider));
         }
 
-        _pingTarget = _core.Options.Tools.PingTargets.FirstOrDefault() ?? "baidu.com";
+        PingTarget = _core.Options.Tools.PingTargets.FirstOrDefault() ?? "baidu.com";
 
-        // 改系统设置的按钮走命令：执行期自锁 + 统一的确认、忙碌条与错误日志
-        MeasureCommand = new AsyncRelayCommand(
-            MeasureAsync,
-            () => CanMeasure,
-            LogCommandError("测试 DNS 延迟"));
-
-        ApplyRecommendedCommand = new AsyncRelayCommand(
-            () => RunWithBusyAsync(ApplyRecommendedAsync),
-            () => CanApply,
-            LogCommandError("应用推荐 DNS"));
-
-        SetAutomaticCommand = new AsyncRelayCommand(
-            () => RunWithBusyAsync(SetAutomaticAsync),
-            null,
-            LogCommandError("恢复自动 DNS"));
-
+        // 命令改由 [RelayCommand] 源生成器生成，不再在构造函数里手工实例化。
+        // 「设为系统首选网卡」「恢复系统自动跃点」执行的是带确认对话框的流程，
+        // 而生成器要求命令名与执行方法同名，会与现有不带确认的公共方法冲突，
+        // 因此这两个命令保留手工实例化：执行期自锁与异常记日志仍按原样保证。
         SetSystemPreferredCommand = new AsyncRelayCommand(
-            SetSystemPreferredWithConfirmAsync,
-            () => _adapter.HasValue,
-            LogCommandError("设置系统首选网卡"));
+            () => ExecuteLoggedAsync(SetSystemPreferredWithConfirmAsync, LogCommandError("设置系统首选网卡")),
+            () => _adapter.HasValue);
 
         RestoreAdapterPriorityCommand = new AsyncRelayCommand(
-            RestoreAdapterPriorityWithConfirmAsync,
-            () => _priorityLauncher.HasSnapshot,
-            LogCommandError("恢复系统自动跃点"));
-
-        RestoreHostsBackupCommand = new AsyncRelayCommand(
-            RestoreHostsBackupWithConfirmAsync,
-            null,
-            LogCommandError("还原 hosts 备份"));
+            () => ExecuteLoggedAsync(RestoreAdapterPriorityWithConfirmAsync, LogCommandError("恢复系统自动跃点")),
+            () => _priorityLauncher.HasSnapshot);
     }
 
-    /// <summary>测试全部候选 DNS 并给出推荐。</summary>
-    public AsyncRelayCommand MeasureCommand { get; }
-
-    /// <summary>应用推荐 DNS。</summary>
-    public AsyncRelayCommand ApplyRecommendedCommand { get; }
-
-    /// <summary>把 DNS 改回自动获取。</summary>
-    public AsyncRelayCommand SetAutomaticCommand { get; }
-
     /// <summary>把当前网卡设为系统首选（含确认）。</summary>
-    public AsyncRelayCommand SetSystemPreferredCommand { get; }
+    public IAsyncRelayCommand SetSystemPreferredCommand { get; }
 
     /// <summary>恢复系统自动跃点（含确认）。</summary>
-    public AsyncRelayCommand RestoreAdapterPriorityCommand { get; }
-
-    /// <summary>从最近一次 hosts 备份还原（含确认）。</summary>
-    public AsyncRelayCommand RestoreHostsBackupCommand { get; }
+    public IAsyncRelayCommand RestoreAdapterPriorityCommand { get; }
 
     public ObservableCollection<DnsCandidateEntry> DnsCandidates { get; } = new();
 
@@ -159,54 +143,38 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// </summary>
     public bool CanRestoreAdapterPriority => _network.AdapterPriority.HasSnapshot;
 
-    public bool IsMeasuring
+    /// <summary>测量状态变化后刷新按钮可用性与相关属性。</summary>
+    partial void OnIsMeasuringChanged(bool value)
     {
-        get => _isMeasuring;
-        private set
-        {
-            if (SetProperty(ref _isMeasuring, value))
-            {
-                OnPropertiesChanged(nameof(CanMeasure), nameof(CanApply), nameof(CanResetDns));
-                RaiseNetworkCommandsCanExecute();
-            }
-        }
+        OnPropertiesChanged(nameof(CanMeasure), nameof(CanApply), nameof(CanResetDns));
+        RaiseNetworkCommandsCanExecute();
     }
 
     /// <summary>是否可以开始 DNS 延迟测试（直接绑定到按钮）：必须先解析到上网网卡。</summary>
-    public bool CanMeasure => _adapter.HasValue && !_isMeasuring;
+    public bool CanMeasure => _adapter.HasValue && !IsMeasuring;
 
     /// <summary>是否可以「改为自动获取」：同样只对当前上网网卡生效。</summary>
-    public bool CanResetDns => _adapter.HasValue && !_isMeasuring;
+    public bool CanResetDns => _adapter.HasValue && !IsMeasuring;
 
     /// <summary>是否已选出可应用的推荐 DNS。</summary>
-    public bool CanApply => _recommended.HasValue && !_isMeasuring;
+    public bool CanApply => _recommended.HasValue && !IsMeasuring;
 
-    /// <summary>Ping 是否正在执行：期间禁止再次发起，避免连点后结果被最后完成的那个覆盖。</summary>
-    public bool IsPinging
+    /// <summary>
+    /// Ping 是否正在执行：期间禁止再次发起，避免连点后结果被最后完成的那个覆盖。
+    /// 状态变化后刷新「连通性测试」按钮可用性。
+    /// </summary>
+    partial void OnIsPingingChanged(bool value)
     {
-        get => _isPinging;
-        private set
-        {
-            if (SetProperty(ref _isPinging, value))
-            {
-                OnPropertyChanged(nameof(CanPing));
-            }
-        }
+        OnPropertyChanged(nameof(CanPing));
     }
 
     /// <summary>是否可以执行连通性测试。</summary>
-    public bool CanPing => !string.IsNullOrWhiteSpace(_pingTarget) && !_isMeasuring && !_isPinging;
+    public bool CanPing => !string.IsNullOrWhiteSpace(PingTarget) && !IsMeasuring && !IsPinging;
 
-    public string PingTarget
+    /// <summary>测试目标变化后刷新「连通性测试」按钮可用性。</summary>
+    partial void OnPingTargetChanged(string value)
     {
-        get => _pingTarget;
-        set
-        {
-            if (SetProperty(ref _pingTarget, value))
-            {
-                OnPropertyChanged(nameof(CanPing));
-            }
-        }
+        OnPropertyChanged(nameof(CanPing));
     }
 
     public string PingResult
@@ -348,50 +316,59 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// 测试全部候选 DNS 的解析延迟，并给出推荐组合。
     /// <para>探测包绑定「上网网卡」选中的那张网卡的地址发出，测到的是这张网卡的真实解析延迟。</para>
     /// </summary>
+    [RelayCommand(CanExecute = nameof(CanMeasure))]
     public async Task MeasureAsync()
     {
-        AdapterInfo? adapter = await EnsureAdapterAsync();
-        if (adapter is not { } target)
-        {
-            DnsStatus = AdapterUnavailableText();
-            return;
-        }
-
-        IsMeasuring = true;
-        DnsStatus = $"正在从「{target.Name}」（{target.IPv4Address}）测试 {DnsCandidates.Count * 2} 个 DNS 的解析延迟…";
-
         try
         {
-            foreach (DnsCandidateEntry candidate in DnsCandidates)
+            AdapterInfo? adapter = await EnsureAdapterAsync();
+            if (adapter is not { } target)
             {
-                candidate.Reset();
+                DnsStatus = AdapterUnavailableText();
+                return;
             }
 
-            var tasks = new List<Task>();
-            foreach (DnsCandidateEntry candidate in DnsCandidates)
+            IsMeasuring = true;
+            DnsStatus = $"正在从「{target.Name}」（{target.IPv4Address}）测试 {DnsCandidates.Count * 2} 个 DNS 的解析延迟…";
+
+            try
             {
-                tasks.Add(MeasureSlotAsync(candidate.Primary, target.IPv4Address));
-                tasks.Add(MeasureSlotAsync(candidate.Backup, target.IPv4Address));
+                foreach (DnsCandidateEntry candidate in DnsCandidates)
+                {
+                    candidate.Reset();
+                }
+
+                var tasks = new List<Task>();
+                foreach (DnsCandidateEntry candidate in DnsCandidates)
+                {
+                    tasks.Add(MeasureSlotAsync(candidate.Primary, target.IPv4Address));
+                    tasks.Add(MeasureSlotAsync(candidate.Backup, target.IPv4Address));
+                }
+
+                await Task.WhenAll(tasks);
+
+                DnsPair? recommended = BuildRecommendation();
+                _recommended = recommended;
+
+                DnsStatus = $"（经由「{target.Name}」）{BuildMeasureSummary(recommended)}";
+
+                OnPropertyChanged(nameof(CanApply));
+                RaiseNetworkCommandsCanExecute();
             }
-
-            await Task.WhenAll(tasks);
-
-            DnsPair? recommended = BuildRecommendation();
-            _recommended = recommended;
-
-            DnsStatus = $"（经由「{target.Name}」）{BuildMeasureSummary(recommended)}";
-
-            OnPropertyChanged(nameof(CanApply));
-            RaiseNetworkCommandsCanExecute();
+            catch (Exception ex)
+            {
+                DnsStatus = $"测试失败：{ex.Message}";
+                _core.Log.Error($"DNS 延迟测试失败：{ex.Message}", "DNS");
+            }
+            finally
+            {
+                IsMeasuring = false;
+            }
         }
         catch (Exception ex)
         {
-            DnsStatus = $"测试失败：{ex.Message}";
-            _core.Log.Error($"DNS 延迟测试失败：{ex.Message}", "DNS");
-        }
-        finally
-        {
-            IsMeasuring = false;
+            // 原命令 onError 的日志：异常不能漏到界面线程
+            _core.Log.Error($"测试 DNS 延迟时出错：{ex}", "网络");
         }
     }
 
@@ -434,8 +411,19 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     /// <summary>把推荐的 DNS 应用到网卡。</summary>
-    public Task ApplyRecommendedAsync()
-        => RunExclusiveAsync(ApplyRecommendedCoreAsync, message => DnsStatus = message);
+    [RelayCommand(CanExecute = nameof(CanApply))]
+    public async Task ApplyRecommendedAsync()
+    {
+        try
+        {
+            // 忙碌条原先包在命令的 execute 委托里；命令改由本方法生成后，包进方法体保持同样的界面效果。
+            await UiOperationScope.RunWithBusyAsync(_ui.Busy, () => RunExclusiveAsync(ApplyRecommendedCoreAsync, message => DnsStatus = message));
+        }
+        catch (Exception ex)
+        {
+            _core.Log.Error($"应用推荐 DNS时出错：{ex}", "网络");
+        }
+    }
 
     private async Task ApplyRecommendedCoreAsync()
     {
@@ -459,8 +447,19 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     /// <summary>把 DNS 改回自动获取。</summary>
-    public Task SetAutomaticAsync()
-        => RunExclusiveAsync(SetAutomaticCoreAsync, message => DnsStatus = message);
+    [RelayCommand]
+    public async Task SetAutomaticAsync()
+    {
+        try
+        {
+            // 同上：忙碌条原先在命令委托里，现在本方法就是命令的执行体。
+            await UiOperationScope.RunWithBusyAsync(_ui.Busy, () => RunExclusiveAsync(SetAutomaticCoreAsync, message => DnsStatus = message));
+        }
+        catch (Exception ex)
+        {
+            _core.Log.Error($"恢复自动 DNS时出错：{ex}", "网络");
+        }
+    }
 
     private async Task SetAutomaticCoreAsync()
     {
@@ -478,6 +477,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
     // ---------------- 系统首选网卡（IPv4 接口跃点 + 默认路由跃点） ----------------
 
+    // 不带确认对话框的程序化入口：命令 SetSystemPreferredCommand 在确认后才调用这里。
     /// <summary>
     /// 把当前上网网卡设为系统首选：该网卡 IPv4 接口跃点改为 10、默认路由跃点改为 0，
     /// 其余网卡的接口跃点与其默认路由跃点都改为 9000。
@@ -511,6 +511,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         RaiseNetworkCommandsCanExecute();
     }
 
+    // 不带确认对话框的程序化入口：命令 RestoreAdapterPriorityCommand 在确认后才调用这里。
     /// <summary>按应用前快照恢复原跃点；没有快照时说明原因而不是静默返回。</summary>
     public Task RestoreAdapterPriorityAsync()
         => RunExclusiveAsync(RestoreAdapterPriorityCoreAsync, message => AdapterPriorityStatus = message);
@@ -533,31 +534,30 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         RaiseNetworkCommandsCanExecute();
     }
 
-    /// <summary>带全局忙碌条地执行一次操作。</summary>
-    private async Task RunWithBusyAsync(Func<Task> action)
-    {
-        _ui.Busy.SetBusy(true);
-        try
-        {
-            await action();
-        }
-        finally
-        {
-            _ui.Busy.SetBusy(false);
-        }
-    }
-
     /// <summary>命令可用性变了要主动通知：否则测完 DNS 或设置跃点后按钮仍不可点。</summary>
     private void RaiseNetworkCommandsCanExecute()
     {
-        MeasureCommand.RaiseCanExecuteChanged();
-        ApplyRecommendedCommand.RaiseCanExecuteChanged();
-        SetSystemPreferredCommand.RaiseCanExecuteChanged();
-        RestoreAdapterPriorityCommand.RaiseCanExecuteChanged();
+        MeasureCommand.NotifyCanExecuteChanged();
+        ApplyRecommendedCommand.NotifyCanExecuteChanged();
+        SetSystemPreferredCommand.NotifyCanExecuteChanged();
+        RestoreAdapterPriorityCommand.NotifyCanExecuteChanged();
     }
 
     private Action<Exception> LogCommandError(string operation)
         => ex => _core.Log.Error($"{operation}时出错：{ex}", "网络");
+
+    /// <summary>手工命令的执行包装：把异常记进日志，避免 async void 把异常抛到界面线程。</summary>
+    private async Task ExecuteLoggedAsync(Func<Task> action, Action<Exception> onError)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            onError(ex);
+        }
+    }
 
     private async Task SetSystemPreferredWithConfirmAsync()
     {
@@ -574,7 +574,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        await RunWithBusyAsync(SetSystemPreferredAsync);
+        await UiOperationScope.RunWithBusyAsync(_ui.Busy, SetSystemPreferredAsync);
     }
 
     private async Task RestoreAdapterPriorityWithConfirmAsync()
@@ -590,33 +590,42 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             return;
         }
 
-        await RunWithBusyAsync(RestoreAdapterPriorityAsync);
+        await UiOperationScope.RunWithBusyAsync(_ui.Busy, RestoreAdapterPriorityAsync);
     }
 
-    private async Task RestoreHostsBackupWithConfirmAsync()
+    /// <summary>从最近一次 hosts 备份还原（含确认）。</summary>
+    [RelayCommand]
+    public async Task RestoreHostsBackupAsync()
     {
-        string? backup = DescribeLatestHostsBackup();
-        if (backup is null)
+        try
         {
-            // 状态文本先写：对话框不可用（窗口未就绪/已有对话框）时用户仍能看到原因
-            HostsStatus = "没有可用的 hosts 备份：备份只在写入托管块且内容发生变化时自动生成。";
-            await _ui.Dialog.ShowMessageAsync(
-                "没有可用的 hosts 备份",
-                "备份只在写入托管块且内容发生变化时自动生成；如果从未开启过「校内域名解析」，就没有可还原的内容。");
-            return;
+            string? backup = DescribeLatestHostsBackup();
+            if (backup is null)
+            {
+                // 状态文本先写：对话框不可用（窗口未就绪/已有对话框）时用户仍能看到原因
+                HostsStatus = "没有可用的 hosts 备份：备份只在写入托管块且内容发生变化时自动生成。";
+                await _ui.Dialog.ShowMessageAsync(
+                    "没有可用的 hosts 备份",
+                    "备份只在写入托管块且内容发生变化时自动生成；如果从未开启过「校内域名解析」，就没有可还原的内容。");
+                return;
+            }
+
+            bool confirmed = await _ui.Dialog.ConfirmAsync(
+                "从备份还原 hosts",
+                $"将把 hosts 恢复为备份 {backup} 的内容。\n\n还原前会把当前 hosts 另存为备份，操作可撤销。确定继续吗？",
+                "还原");
+
+            if (!confirmed)
+            {
+                return;
+            }
+
+            await UiOperationScope.RunWithBusyAsync(_ui.Busy, async () => await RestoreLatestHostsBackupAsync());
         }
-
-        bool confirmed = await _ui.Dialog.ConfirmAsync(
-            "从备份还原 hosts",
-            $"将把 hosts 恢复为备份 {backup} 的内容。\n\n还原前会把当前 hosts 另存为备份，操作可撤销。确定继续吗？",
-            "还原");
-
-        if (!confirmed)
+        catch (Exception ex)
         {
-            return;
+            _core.Log.Error($"还原 hosts 备份时出错：{ex}", "网络");
         }
-
-        await RunWithBusyAsync(async () => await RestoreLatestHostsBackupAsync());
     }
 
     /// <summary>互斥执行一次网络写入；已有操作在进行时只更新状态文本，不排队。</summary>

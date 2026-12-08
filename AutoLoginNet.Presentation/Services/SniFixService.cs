@@ -22,6 +22,9 @@ namespace AutoLoginNet.Presentation.Services;
 /// </summary>
 public sealed class SniFixService : IAsyncDisposable
 {
+    /// <summary>退出路径等待 hosts 清理的上限：ProcessExit 的时间预算有限，超时就放弃本次移除。</summary>
+    private static readonly TimeSpan ExitCleanupTimeout = TimeSpan.FromSeconds(2);
+
     private readonly AppOptions _options;
     private readonly ILogService _log;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -251,10 +254,42 @@ public sealed class SniFixService : IAsyncDisposable
     }
 
     /// <summary>
-    /// <see cref="RemoveHostsBlockAsync"/> 的同步兜底：只给 ProcessExit 这类无法 await 的收尾用。
+    /// <see cref="RemoveHostsBlockAsync"/> 的同步有界兜底：只给 ProcessExit 这类无法 await 的收尾用。
+    /// <para>
+    /// 底层移除要排队等 hosts 写锁，锁被占着时没有超时；同步阻塞在这里会把进程卡死在退出阶段。
+    /// 因此把移除交给线程池执行，最多等 2 秒：超时只写一条 Warn 就返回，残留的托管块
+    /// 由下次启动的 <see cref="ReconcileHostsAsync"/> 重新对齐。
+    /// </para>
     /// </summary>
+    /// <param name="hosts">hosts 文件服务。</param>
     public void RemoveHostsBlockOnExit(IHostsFileService hosts)
-        => RemoveHostsBlockAsync(hosts).GetAwaiter().GetResult();
+    {
+        ArgumentNullException.ThrowIfNull(hosts);
+
+        Task removal;
+        try
+        {
+            removal = Task.Run(() => RemoveHostsBlockAsync(hosts));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"退出时无法启动 hosts 托管块移除：{ex.Message}", "SNI修复");
+            return;
+        }
+
+        try
+        {
+            if (!removal.Wait(ExitCleanupTimeout))
+            {
+                _log.Warn("退出时等待 hosts 托管块移除超过 2 秒，已放弃本次移除；下次启动会重新对齐托管块", "SNI修复");
+            }
+        }
+        catch (Exception ex)
+        {
+            // 超时或异常都不该让退出流程再抛出去
+            _log.Warn($"退出时移除 hosts 托管块未完成：{ex.Message}", "SNI修复");
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {

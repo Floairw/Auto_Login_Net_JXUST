@@ -16,6 +16,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 视图模型基类、源生成器与命令：由社区工具包提供，替代自研的 INotifyPropertyChanged/命令样板 -->
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\AutoLoginNet.Core\AutoLoginNet.Core.csproj" />
   </ItemGroup>
 
