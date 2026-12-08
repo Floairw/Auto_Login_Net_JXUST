@@ -137,14 +137,14 @@ DNS 优选、上网网卡、系统首选网卡、校内域名解析、游戏平�
 ## 项目结构
 
 ```
-AutoLoginNet.Core      # 领域逻辑（net10.0，无 Windows 依赖，可跨平台测试）
+AutoLoginNet.Core      # 领域逻辑（net10.0，不绑定 Windows TFM，可在任意平台编译与跑测试）
 ├─ Auth/               # Dr.COM ePortal 认证、注销与响应解析
 ├─ Configuration/      # 配置模型、校验与 YAML 读写
 ├─ Credentials/        # 凭据存储（加密算法通过接口注入）
 ├─ Diagnostics/        # 日志、脱敏与开发者日志过滤
 ├─ Hosts/              # hosts 托管块解析与生成
 ├─ Network/            # 网络探测、认证需求判定、DNS/跃点数据模型
-├─ Services/           # 登录编排、开机自启、Ping、静默登录
+├─ Services/           # 登录编排、开机自启（schtasks，仅 Windows 可运行）、Ping、静默登录
 └─ SniFix/             # TLS 分片代理、WinDivert 协议伪装、UDP DNS 解析（仅 Windows 可运行）
 
 AutoLoginNet.Presentation # 与 WinUI 无关的展示层（net10.0，只引用 Core）
@@ -169,7 +169,7 @@ AutoLoginNet.App       # WinUI 3 界面（net10.0-windows10.0.19041.0）
 ├─ UiSupport/          # 值转换器、异步事件兜底、对话框串行闸
 └─ WinDivert/          # WinDivert.dll / WinDivert64.sys（协议伪装层依赖）
 
-AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，537 个用例）
+AutoLoginNet.Tests     # 单元测试（MSTest 4 + Microsoft.Testing.Platform，552 个用例）
 
 Setup/                 # 打包与安装脚本 + WiX 工程（见 docs/DEPLOYMENT.md）
 
