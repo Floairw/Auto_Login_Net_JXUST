@@ -35,6 +35,9 @@ public interface ICoreServices
 
     ConfigHotReloadService ConfigWatcher { get; }
 
+    /// <summary>进程退出时取消：在飞的登录/注销/下载应尽快结束。</summary>
+    CancellationToken LifetimeToken { get; }
+
     /// <summary>当前可执行文件路径（注册开机自启用）。</summary>
     string ExecutablePath { get; }
 

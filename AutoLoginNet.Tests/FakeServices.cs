@@ -121,6 +121,9 @@ internal sealed class FakeCoreServices : ICoreServices
 
     public string AutoStartArgument { get; set; } = "--autostart";
 
+    /// <summary>进程级取消标记：测试里等价于「进程一直存活」，不会取消。</summary>
+    public CancellationToken LifetimeToken => CancellationToken.None;
+
     public bool? StartupLoginSucceeded { get; private set; }
 
     public event EventHandler<IReadOnlyList<string>>? ConfigChangedExternally
@@ -368,6 +371,8 @@ internal sealed class FakeServices : IAppServices
         get => Core.AutoStartArgument;
         set => Core.AutoStartArgument = value;
     }
+
+    public CancellationToken LifetimeToken => Core.LifetimeToken;
 
     public bool? StartupLoginSucceeded => Core.StartupLoginSucceeded;
 

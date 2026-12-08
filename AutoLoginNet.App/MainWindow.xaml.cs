@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using AutoLoginNet.Hosts;
-using AutoLoginNet.Network;
 using Windows.Graphics;
 
 using AutoLoginNet.Presentation.Services;
@@ -18,7 +17,7 @@ using AutoLoginNet.Presentation.Services;
 namespace AutoLoginNet.App;
 
 /// <summary>应用主窗口：NavigationView 外壳 + 页面导航。</summary>
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : Window, ITrayShellHost
 {
     private const uint WM_SYSCOMMAND = 0x0112;
     private const uint SC_MINIMIZE = 0xF020;
@@ -37,27 +36,6 @@ public sealed partial class MainWindow : Window
     /// <summary>托盘图标；<c>--autostart</c> 路径也会创建（登录后常驻托盘，不弹窗口）。</summary>
     private readonly TrayIcon? _tray;
 
-    /// <summary>切换上网网卡（保存偏好 + 同步系统跃点）：与网络工具页走同一个服务。</summary>
-    private readonly AdapterSwitchService _adapterSwitchService;
-
-    /// <summary>
-    /// 把托盘图标设为任务栏常驻的重试间隔。系统是懒创建 NotifyIconSettings 条目的
-    /// （用户第一次打开「^」之后才出现），所以只能轮询。
-    /// </summary>
-    private static readonly TimeSpan TrayPromotionRetryInterval = TimeSpan.FromSeconds(15);
-
-    /// <summary>15 秒一轮的重试最多盯 10 分钟，之后改成 30 分钟一轮（用户可能过很久才点开「^」）。</summary>
-    private const int TrayPromotionQuickAttempts = 40;
-
-    /// <summary>勤快期之后的轮询间隔：每次只是读一遍注册表，但没必要每 5 分钟一次。</summary>
-    private static readonly TimeSpan TrayPromotionSlowInterval = TimeSpan.FromMinutes(30);
-
-    /// <summary>「图标在哪」的提示每次运行只弹一次（进程内只有一个主窗口，实例字段即可）。</summary>
-    private bool _trayHintShown;
-
-    /// <summary>提示对话框正在显示（防止连点最小化按钮弹出多个）。</summary>
-    private bool _trayHintPending;
-
     private bool _hiddenToTray;
     private bool _exiting;
 
@@ -67,8 +45,6 @@ public sealed partial class MainWindow : Window
     private SubclassProc? _subclassProc;
     private bool _activateRetryHooked;
     private DispatcherQueueTimer? _trayPromotionTimer;
-    private int _trayPromotionAttempts;
-    private bool _trayPromotionSettled;
 
     /// <param name="enableTray">是否创建托盘图标。</param>
     /// <param name="startHidden">是否启动即藏进托盘（开机自启且勾选了「最小化到托盘」时使用）。</param>
@@ -83,14 +59,18 @@ public sealed partial class MainWindow : Window
         Theme = new ThemeService(RootGrid);
         Theme.Apply(ThemeService.Parse(App.Services.UiSettings.Current.Theme));
 
+        // 外壳状态集中在视图模型：导航键、侧栏文字、忙碌态与托盘网卡菜单数据
+        Shell = new ShellViewModel(
+            App.Services,
+            App.Services.Connectivity,
+            new AdapterSwitchService(App.Services, App.Services, App.Services),
+            this);
+
         // 侧栏状态与首页共享同一个连接状态模型（进程级实例，见 AppServices.Connectivity）
-        Connectivity = App.Services.Connectivity;
-        Connectivity.StatusChanged += (_, text) => PaneStatusText.Text = text;
+        Shell.PaneStatusChanged += (_, text) => PaneStatusText.Text = text;
 
         Nav.SelectedItem = Nav.MenuItems[0];
         Navigate("dashboard");
-
-        _adapterSwitchService = new AdapterSwitchService(App.Services, App.Services, App.Services);
 
         // 托盘：左键/双击还原窗口，右键菜单可还原、切换上网网卡或退出
         _tray = enableTray
@@ -124,12 +104,18 @@ public sealed partial class MainWindow : Window
     /// <summary>托盘图标实例；托盘不可用时为 null。通知服务通过它弹气泡。</summary>
     internal TrayIcon? Tray => _tray;
 
+    /// <summary>外壳视图模型：导航、侧栏状态、忙碌态与托盘网卡菜单数据。</summary>
+    public ShellViewModel Shell { get; }
+
     /// <summary>全局网络连接状态（首页与侧栏共用）。</summary>
-    public ConnectivityViewModel Connectivity { get; }
+    public ConnectivityViewModel Connectivity => Shell.Connectivity;
 
     /// <summary>显示/隐藏全局忙碌指示条。</summary>
     public void SetBusy(bool busy)
-        => BusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+    {
+        Shell.IsBusy = busy;
+        BusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     /// <summary>
     /// 把窗口显示出来并置于最前。
@@ -195,93 +181,28 @@ public sealed partial class MainWindow : Window
         Log("已最小化到系统托盘");
     }
 
-    /// <summary>
-    /// 每次运行第一次最小化时，若图标还没确认显示在任务栏上，藏起来就等于「程序消失了」，
-    /// 所以这次先弹一个说明框（藏在托盘里的窗口没法弹自己的对话框），用户确认后再收进托盘。
-    /// </summary>
-    private bool ShouldHintBeforeHiding()
+    /// <summary>托盘宿主实现：状态由外壳视图模型维护，这里只执行 Win32/WinUI 操作。</summary>
+    bool ITrayShellHost.IsTrayAvailable => _tray is not null && _tray.IsAvailable;
+
+    TrayPromotionOutcome ITrayShellHost.TryPromoteToTaskbar() => _tray?.TryPromoteToTaskbar() switch
     {
-        if (_trayHintShown || _trayHintPending || _tray is null || !_tray.IsAvailable)
-        {
-            return false;
-        }
+        TrayPromotionState.Promoted => TrayPromotionOutcome.Promoted,
+        TrayPromotionState.Hidden => TrayPromotionOutcome.Hidden,
+        _ => TrayPromotionOutcome.NotListed,
+    };
 
-        // 顺手再试一次：用户可能刚点开过「^」，系统这时才建出设置条目
-        if (PromoteTrayIcon() == TrayPromotionState.Promoted)
-        {
-            // 图标已经显示在任务栏上，不需要再解释
-            return false;
-        }
+    void ITrayShellHost.HideToTray() => HideToTray();
 
-        _trayHintShown = true;
-        _trayHintPending = true;
-        return true;
-    }
-
-    /// <summary>弹一次「图标在右下角」的说明，确认后再把窗口收进托盘。</summary>
-    private async Task ShowTrayHintThenHideAsync()
-    {
-        try
-        {
-            await ShellHelper.ShowMessageAsync(
-                RootGrid.XamlRoot,
-                "已最小化到系统托盘",
-                "程序图标在任务栏右下角的通知区域；如果没看到，请点「^」展开，"
-                + "或在「设置 → 个性化 → 任务栏 → 其他系统托盘图标」里把本程序打开。\n\n"
-                + "点「确定」后窗口就收进托盘，之后每次最小化都直接进托盘。");
-
-            Log("已在首次最小化时提示托盘图标的位置");
-        }
-        catch (Exception ex)
-        {
-            Log($"托盘提示对话框打开失败：{ex.Message}");
-        }
-        finally
-        {
-            _trayHintPending = false;
-            HideToTray();
-        }
-    }
-
-    /// <summary>
-    /// 让托盘图标尽量显示在任务栏上；返回尝试后的状态。
-    /// <para>
-    /// 定时器只在「系统还没记录过本图标」（<see cref="TrayPromotionState.NotListed"/>）时保留，
-    /// 一旦确认显示或确认用户自己关掉过就停掉，避免无谓地读注册表。
-    /// </para>
-    /// </summary>
-    private TrayPromotionState PromoteTrayIcon()
-    {
-        if (_tray is null)
-        {
-            return TrayPromotionState.NotListed;
-        }
-
-        TrayPromotionState state = _tray.TryPromoteToTaskbar();
-
-        if (state == TrayPromotionState.Promoted && !_trayPromotionSettled)
-        {
-            _trayPromotionSettled = true;
-            Log("已把托盘图标设为任务栏常驻显示（Windows 11 默认会把它折叠进右下角的「^」）");
-        }
-        else if (state == TrayPromotionState.Hidden && !_trayPromotionSettled)
-        {
-            // 值为 0 表示用户自己关掉过，尊重用户的系统设置
-            _trayPromotionSettled = true;
-            Log("托盘图标当前折叠在任务栏「^」里（用户关闭过常驻显示），不再自动改动");
-        }
-
-        return state;
-    }
+    Task ITrayShellHost.ShowTrayHintAsync() => ShellHelper.ShowMessageAsync(
+        RootGrid.XamlRoot,
+        "已最小化到系统托盘",
+        "程序图标在任务栏右下角的通知区域；如果没看到，请点「^」展开，"
+        + "或在「设置 → 个性化 → 任务栏 → 其他系统托盘图标」里把本程序打开。\n\n"
+        + "点「确定」后窗口就收进托盘，之后每次最小化都直接进托盘。");
 
     private void StartTrayPromotionRetry()
     {
-        if (_tray is null)
-        {
-            return;
-        }
-
-        if (PromoteTrayIcon() != TrayPromotionState.NotListed)
+        if (_tray is null || !Shell.BeginPromotionRetry())
         {
             return;
         }
@@ -292,7 +213,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        timer.Interval = TrayPromotionRetryInterval;
+        timer.Interval = Shell.TrayPromotionInterval;
         timer.IsRepeating = true;
         timer.Tick += OnTrayPromotionTick;
         _trayPromotionTimer = timer;
@@ -301,18 +222,15 @@ public sealed partial class MainWindow : Window
 
     private void OnTrayPromotionTick(DispatcherQueueTimer sender, object args)
     {
-        _trayPromotionAttempts++;
-
-        if (PromoteTrayIcon() != TrayPromotionState.NotListed)
+        if (!Shell.OnTrayPromotionTick(out bool intervalChanged))
         {
             StopTrayPromotionRetry();
             return;
         }
 
-        // 前 10 分钟勤快点；用户可能很久之后才第一次点开「^」，之后降到 30 分钟一次
-        if (_trayPromotionAttempts == TrayPromotionQuickAttempts)
+        if (intervalChanged)
         {
-            sender.Interval = TrayPromotionSlowInterval;
+            sender.Interval = Shell.TrayPromotionInterval;
         }
     }
 
@@ -359,7 +277,7 @@ public sealed partial class MainWindow : Window
             AppWindow.Show();
 
             // 用户很可能就是「找不到图标」才点托盘还原的，顺便再试一次常驻显示
-            PromoteTrayIcon();
+            Shell.PromoteTrayIcon();
 
             if (AppWindow.Presenter is OverlappedPresenter presenter
                 && presenter.State == OverlappedPresenterState.Minimized)
@@ -385,10 +303,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>跳转到指定页面。</summary>
+    /// <summary>跳转到指定页面：页面键交给外壳视图模型，页面类型仍由窗口映射。</summary>
     public void Navigate(string key)
     {
-        if (_routes.TryGetValue(key, out Type? pageType) && ContentFrame.CurrentSourcePageType != pageType)
+        if (Shell.NavigateTo(key)
+            && _routes.TryGetValue(key, out Type? pageType)
+            && ContentFrame.CurrentSourcePageType != pageType)
         {
             ContentFrame.Navigate(pageType);
         }
@@ -485,9 +405,9 @@ public sealed partial class MainWindow : Window
         if (msg == WM_SYSCOMMAND && (uint)(wParam.ToInt64() & 0xFFF0) == SC_MINIMIZE)
         {
             // 第一次最小化且图标还没确认显示在任务栏上：先说明图标在哪，确认后再藏
-            if (ShouldHintBeforeHiding())
+            if (Shell.ShouldHintBeforeHiding())
             {
-                _ = ShowTrayHintThenHideAsync();
+                _ = Shell.ShowTrayHintThenHideAsync();
                 return 0;
             }
 
@@ -566,61 +486,37 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args) => DisposeTray();
 
-    /// <summary>托盘右键菜单「上网网卡」的候选列表（枚举网卡很轻，直接在弹菜单时取）。</summary>
+    /// <summary>托盘右键菜单「上网网卡」的候选列表（打开菜单时按需刷新）。</summary>
     private TrayAdapterMenu BuildTrayAdapterMenu()
     {
-        var items = new List<TrayAdapterItem>();
+        Shell.RefreshTrayAdapters();
 
-        foreach (AdapterInfo adapter in _adapterSwitchService.ListAdapters())
-        {
-            string label = adapter.Display;
-            if (label.Length > 48)
-            {
-                label = label[..47] + "…";
-            }
+        List<TrayAdapterItem> items = Shell.TrayAdapters
+            .Select(adapter => new TrayAdapterItem(adapter.Name, ShellViewModel.FormatAdapterLabel(adapter.Display)))
+            .ToList();
 
-            items.Add(new TrayAdapterItem(adapter.Name, label));
-        }
-
-        return new TrayAdapterMenu(items, _adapterSwitchService.PreferredName);
+        return new TrayAdapterMenu(items, Shell.PreferredAdapterName);
     }
 
     /// <summary>
-    /// 托盘菜单切换上网网卡。
-    /// <para>
-    /// 与网络工具页的「上网网卡」下拉框走同一个 <see cref="AdapterSwitchService"/>：
-    /// 保存偏好、按目标同步系统跃点、把结论收敛成一句给用户看的话，两处不再各写一套。
-    /// </para>
-    /// <para>
-    /// 失败必须给出可见反馈——否则用户会以为已经切过去了，而认证其实仍走旧网卡；
-    /// 窗口正藏在托盘里时先还原，否则对话框根本看不见。
-    /// 上一次切换还没完成时不弹失败提示，只记日志。
-    /// </para>
+    /// 托盘菜单切换上网网卡：切换与异常收敛都在外壳视图模型里完成，
+    /// 这里只负责日志与失败提示（窗口藏在托盘里时提示前会先还原）。
     /// </summary>
     private async void OnTrayAdapterSelected(string? name)
     {
-        try
+        AdapterSwitchResult result = await Shell.SwitchAdapterAsync(name);
+
+        if (result.Busy)
         {
-            AdapterSwitchResult result = await _adapterSwitchService.SwitchAsync(name);
-
-            if (result.Busy)
-            {
-                Log("托盘切换上网网卡：上一次切换尚未完成，已忽略本次选择");
-                return;
-            }
-
-            Log($"托盘切换上网网卡：{result.Message}");
-
-            if (!result.Success)
-            {
-                await ShowTrayAdapterMessageAsync("切换上网网卡失败", result.Message);
-            }
+            Log("托盘切换上网网卡：上一次切换尚未完成，已忽略本次选择");
+            return;
         }
-        catch (Exception ex)
+
+        Log($"托盘切换上网网卡：{result.Message}");
+
+        if (!result.Success)
         {
-            // 服务已把所有失败收敛成结果，这里只兜底 async void 链路上意外漏出的异常
-            Log($"托盘切换上网网卡异常：{ex}");
-            await ShowTrayAdapterMessageAsync("切换上网网卡失败", ex.Message);
+            await ShowTrayAdapterMessageAsync("切换上网网卡失败", result.Message);
         }
     }
 

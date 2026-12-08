@@ -352,7 +352,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             UpdateStatus = "正在检查更新…";
             try
             {
-                UpdateCheckResult result = await _update.UpdateChecker.CheckAsync();
+                // 传入进程级取消标记：退出时在飞的检查立刻结束
+                UpdateCheckResult result = await _update.UpdateChecker.CheckAsync(_core.LifetimeToken);
                 UpdateStatus = result.Message;
                 HasUpdate = result.Succeeded && result.HasUpdate;
 
@@ -362,6 +363,12 @@ public sealed partial class SettingsViewModel : ObservableObject
                 _downloadSizeBytes = result.DownloadSizeBytes;
                 _downloadDigest = result.DownloadDigest;
                 HasInstallableUpdate = result.Succeeded && result.HasUpdate && !string.IsNullOrWhiteSpace(result.DownloadUrl);
+            }
+            catch (OperationCanceledException) when (_core.LifetimeToken.IsCancellationRequested)
+            {
+                // 进程退出：取消不算检查失败，只记一条信息日志
+                _core.Log.Info("检查更新已取消", "更新");
+                UpdateStatus = "检查更新已取消。";
             }
             catch (Exception ex)
             {
@@ -407,10 +414,18 @@ public sealed partial class SettingsViewModel : ObservableObject
                 AppPaths.UpdateDirectory,
                 _downloadSizeBytes,
                 _downloadDigest,
-                progress);
+                progress,
+                _core.LifetimeToken);
 
             UpdateStatus = result.Message;
             return result.Succeeded ? result.FilePath : null;
+        }
+        catch (OperationCanceledException) when (_core.LifetimeToken.IsCancellationRequested)
+        {
+            // 进程退出：取消不算下载失败，下载器自身会清掉 .part 临时文件
+            _core.Log.Info("下载安装包已取消", "更新");
+            UpdateStatus = "下载已取消。";
+            return null;
         }
         catch (Exception ex)
         {

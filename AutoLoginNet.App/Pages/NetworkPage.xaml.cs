@@ -12,7 +12,8 @@ public sealed partial class NetworkPage : Page
 {
     public NetworkPage()
     {
-        ViewModel = new NetworkToolsViewModel(App.Services, App.Services, App.Services);
+        // 视图模型交给工厂创建，页面不再自己拼装服务参数
+        ViewModel = App.Services.ViewModels.CreateNetworkTools();
         InitializeComponent();
 
         PingTargetCombo.ItemsSource = ViewModel.PingTargets;

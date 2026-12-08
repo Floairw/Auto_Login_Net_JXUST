@@ -24,7 +24,8 @@ public sealed partial class DashboardPage : Page
         // 回退成 new 一份会让侧栏订阅的实例永远不被首页的检测结果刷新。
         Connectivity = App.Services.Connectivity;
 
-        ViewModel = new DashboardViewModel(App.Services, App.Services, App.Services, Connectivity);
+        // 视图模型交给工厂创建：依赖由工厂按构造函数签名拆分传入，页面不再拼装参数
+        ViewModel = App.Services.ViewModels.CreateDashboard();
 
         InitializeComponent();
 

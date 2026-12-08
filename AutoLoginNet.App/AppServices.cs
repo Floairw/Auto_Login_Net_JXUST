@@ -36,6 +36,9 @@ public sealed class AppServices : IAppServices, IDisposable
     /// <summary>「本次运行是否已经发起过启动时自动登录」的会话级标记。</summary>
     private int _autoLoginClaimed;
 
+    /// <summary>进程级取消源：进程退出时取消，通知在飞的登录、注销与下载尽快结束。</summary>
+    private readonly CancellationTokenSource _lifetimeCts = new();
+
     /// <param name="enableHotReload">
     /// 命令行模式传 false：一次性的命令不需要监听配置变化，
     /// 也能避免与正在运行的图形实例重复监听同一批文件。
@@ -174,6 +177,10 @@ public sealed class AppServices : IAppServices, IDisposable
         // 不在校园网（外网可达、认证服务器不可达）时暂停两个 hosts 功能，回到校园网后恢复
         _campusGuard = new CampusEnvironmentGuard(Connectivity, NetworkDetector, HostsFile, SniFix, UiSettings, Log);
 
+        // 视图模型工厂放在组合根末尾：此时服务与共享的 Connectivity 都已就绪，
+        // 页面构造时直接取用，不再重复传参
+        ViewModels = new ViewModelFactory(this, Connectivity);
+
         Log.Info(
             $"应用启动 v{AppVersion.Value}，认证服务器 {Options.Auth.Host}:{Options.Auth.Port}",
             "应用");
@@ -275,6 +282,14 @@ public sealed class AppServices : IAppServices, IDisposable
     public ConnectivityViewModel Connectivity { get; }
 
     /// <summary>
+    /// 视图模型工厂：页面通过它创建视图模型，不再各自 <c>new</c>，也不必逐个搬运服务。
+    /// <para>
+    /// 共享实例（例如 <see cref="Connectivity"/>）由工厂注入同一份，页面不会拿到副本。
+    /// </para>
+    /// </summary>
+    public IViewModelFactory ViewModels { get; }
+
+    /// <summary>
     /// 开机自启路径的静默登录结果：true 成功、false 失败、null 表示本进程没有走过静默登录。
     /// <para>
     /// 界面据此还原「已在线」状态——否则用户打开自启实例后，注销按钮会因为「还没检测过网络环境」而不可用。
@@ -287,6 +302,9 @@ public sealed class AppServices : IAppServices, IDisposable
     /// 避免后台高频事件（例如日志写入）直接冲击 UI 线程。
     /// </summary>
     public IUiDispatcher Dispatcher => _dispatcher;
+
+    /// <summary>进程退出时取消：在飞的登录/注销/下载应尽快结束。</summary>
+    public CancellationToken LifetimeToken => _lifetimeCts.Token;
 
     /// <summary>当前可执行文件路径，供视图模型组装开机自启命令。</summary>
     public string ExecutablePath => ShellHelper.ExecutablePath;
@@ -478,6 +496,9 @@ public sealed class AppServices : IAppServices, IDisposable
     /// </summary>
     public void Dispose()
     {
+        // 先取消进程级标记：在飞的登录、注销与下载立刻收到通知，之后再开始清理服务
+        CancelLifetimeToken();
+
         _campusGuard.Dispose();
 
         try
@@ -501,6 +522,32 @@ public sealed class AppServices : IAppServices, IDisposable
 
         SafeDispose(HttpClient);
         SafeDispose(_updateHttp);
+
+        // 令牌源放到最后释放：清理期间其他服务仍可能读取 LifetimeToken
+        SafeDispose(_lifetimeCts);
+    }
+
+    /// <summary>
+    /// 取消进程级标记。
+    /// <para>
+    /// 同一实例被重复 Dispose 时令牌源已释放，此时取消会抛 <see cref="ObjectDisposedException"/>；
+    /// 已注册的取消回调抛异常则被包装成 <see cref="AggregateException"/>。两种情况都不应阻止退出。
+    /// </para>
+    /// </summary>
+    private void CancelLifetimeToken()
+    {
+        try
+        {
+            _lifetimeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 重复 Dispose：取消已经发生过了
+        }
+        catch (AggregateException)
+        {
+            // 某个取消回调抛了异常，取消本身已经生效
+        }
     }
 
     /// <summary>延迟释放被替换的 HttpClient，给在飞请求留出收尾时间。</summary>

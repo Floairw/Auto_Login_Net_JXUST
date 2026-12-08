@@ -15,7 +15,8 @@ public sealed partial class SettingsPage : Page
 
     public SettingsPage()
     {
-        ViewModel = new SettingsViewModel(App.Services, App.Services, App.Services);
+        // 视图模型交给工厂创建，页面不再自己拼装服务参数
+        ViewModel = App.Services.ViewModels.CreateSettings();
 
         // 设置页与其它页一样缓存实例：否则每进一次就新建一个 VM，
         // 它对配置变更事件的订阅会一直累积

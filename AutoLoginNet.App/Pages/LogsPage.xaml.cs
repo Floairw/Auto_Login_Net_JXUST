@@ -18,7 +18,8 @@ public sealed partial class LogsPage : Page
 
     public LogsPage()
     {
-        ViewModel = new LogsViewModel(App.Services, App.Services);
+        // 视图模型交给工厂创建，页面不再自己拼装服务参数
+        ViewModel = App.Services.ViewModels.CreateLogs();
         InitializeComponent();
 
         LevelCombo.ItemsSource = new List<string> { "全部", "调试及以上", "信息及以上", "警告及以上", "仅错误" };

@@ -161,7 +161,10 @@ public static class StartupRouter
                 services.Log,
                 services.Options.Startup);
 
-            SilentLoginOutcome outcome = await runner.RunAsync(credential).ConfigureAwait(false);
+            // 传入进程级取消标记：进程退出时不再空等网络就绪与重试间隔
+            SilentLoginOutcome outcome = await runner
+                .RunAsync(credential, services.LifetimeToken)
+                .ConfigureAwait(false);
             return outcome.ExitCode;
         }
         catch (Exception ex)

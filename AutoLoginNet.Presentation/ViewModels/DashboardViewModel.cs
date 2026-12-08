@@ -521,12 +521,21 @@ public sealed partial class DashboardViewModel : ObservableObject
     /// 是否为启动时的自动登录。自动登录在后台发生，成功也要通知；
     /// 手动登录成功时界面本身已经显示结果，不再弹气泡打扰。
     /// </param>
-    public async Task LoginAsync(bool isAutomatic = false)
+    /// <param name="cancellationToken">
+    /// 本次登录的取消标记。未传入可取消的标记时跟随进程级标记 <see cref="ICoreServices.LifetimeToken"/>，
+    /// 进程退出即中止剩余的重试等待与在飞请求。
+    /// </param>
+    public async Task LoginAsync(bool isAutomatic = false, CancellationToken cancellationToken = default)
     {
         if (!CanLogin)
         {
             return;
         }
+
+        // 没传可取消的标记时退回进程级标记：退出时在飞的登录不再继续等待
+        CancellationToken token = cancellationToken.CanBeCanceled
+            ? cancellationToken
+            : _core.LifetimeToken;
 
         int maxRetries = _core.Options.Startup.LoginRetryCount;
         int retryDelayMs = _core.Options.Startup.LoginRetryDelaySeconds * 1000;
@@ -540,10 +549,10 @@ public sealed partial class DashboardViewModel : ObservableObject
                     Stage = LoginStage.Authenticating;
                     StatusTitle = $"正在重试（{attempt}/{maxRetries}）…";
                     StatusMessage = $"上一次连接认证服务器失败，{retryDelayMs / 1000} 秒后重试。";
-                    await Task.Delay(retryDelayMs);
+                    await Task.Delay(retryDelayMs, token);
                 }
 
-                LoginResult result = await AttemptLoginOnceAsync();
+                LoginResult result = await AttemptLoginOnceAsync(token);
 
                 if (!result.IsTransient)
                 {
@@ -563,6 +572,14 @@ public sealed partial class DashboardViewModel : ObservableObject
                     return;
                 }
             }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // 进程退出或调用方取消：不算登录失败，不写失败结果，也不弹失败气泡
+            _core.Log.Info("登录已取消", "登录");
+            Stage = LoginStage.Idle;
+            StatusTitle = "登录已取消";
+            StatusMessage = "本次登录已被取消，未提交完整认证请求。";
         }
         finally
         {
@@ -596,7 +613,8 @@ public sealed partial class DashboardViewModel : ObservableObject
     }
 
     /// <summary>执行一次「检测网络（可选）+ 提交认证」。</summary>
-    private async Task<LoginResult> AttemptLoginOnceAsync()
+    /// <param name="cancellationToken">取消标记：网络检测与认证请求都跟随它中止。</param>
+    private async Task<LoginResult> AttemptLoginOnceAsync(CancellationToken cancellationToken)
     {
         if (!SkipNetworkCheck)
         {
@@ -604,7 +622,7 @@ public sealed partial class DashboardViewModel : ObservableObject
             StatusTitle = "正在检测网络环境…";
             StatusMessage = "登录前确认当前网络是否需要认证。";
 
-            NetworkSnapshot snapshot = await _connectivity.RefreshAsync();
+            NetworkSnapshot snapshot = await _connectivity.RefreshAsync(cancellationToken);
             if (snapshot.Requirement == AuthRequirement.Unknown)
             {
                 StatusMessage = "网络状态未知，仍将尝试认证。";
@@ -622,9 +640,15 @@ public sealed partial class DashboardViewModel : ObservableObject
                 Password,
                 Operator,
                 SkipNetworkCheck,
-                persistCredential: RememberCredential);
+                persistCredential: RememberCredential,
+                cancellationToken: cancellationToken);
 
             return attempt.Result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 取消不是网络故障：抛回 LoginAsync，由它统一按「已取消」收尾
+            throw;
         }
         catch (Exception ex)
         {
@@ -652,12 +676,20 @@ public sealed partial class DashboardViewModel : ObservableObject
     }
 
     /// <summary>注销（断开校园网在线认证）。</summary>
-    public async Task LogoutAsync()
+    /// <param name="cancellationToken">
+    /// 取消标记。未传入可取消的标记时跟随进程级标记 <see cref="ICoreServices.LifetimeToken"/>。
+    /// </param>
+    public async Task LogoutAsync(CancellationToken cancellationToken = default)
     {
         if (!CanLogout)
         {
             return;
         }
+
+        // 与登录一致：没有可取消的标记时跟随进程退出
+        CancellationToken token = cancellationToken.CanBeCanceled
+            ? cancellationToken
+            : _core.LifetimeToken;
 
         Stage = LoginStage.LoggingOut;
         StatusTitle = "正在注销…";
@@ -665,7 +697,7 @@ public sealed partial class DashboardViewModel : ObservableObject
 
         try
         {
-            LogoutResult result = await _auth.LogoutService.LogoutAsync();
+            LogoutResult result = await _auth.LogoutService.LogoutAsync(token);
 
             Stage = result.IsSuccess ? LoginStage.Idle : LoginStage.Failed;
             StatusTitle = result.Title;
@@ -695,6 +727,14 @@ public sealed partial class DashboardViewModel : ObservableObject
                     result.IsSuccess ? NotificationLevel.Info : NotificationLevel.Warning);
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // 进程退出或调用方取消：不算注销失败，不写失败结果，也不弹失败气泡
+            _core.Log.Info("注销已取消", "注销");
+            Stage = LoginStage.Idle;
+            StatusTitle = "注销已取消";
+            StatusMessage = "本次注销已被取消，服务器上的会话可能仍然在线。";
+        }
         catch (Exception ex)
         {
             _core.Log.Error($"注销流程异常：{ex}", "注销");
@@ -711,8 +751,11 @@ public sealed partial class DashboardViewModel : ObservableObject
                 Stage = LoginStage.Idle;
             }
 
-            // 注销会改变连通性，立刻回读一次真实状态
-            await _connectivity.RefreshAsync();
+            // 注销会改变连通性，立刻回读一次真实状态；进程退出时不再发起这一探测
+            if (!token.IsCancellationRequested)
+            {
+                await _connectivity.RefreshAsync();
+            }
         }
     }
 
