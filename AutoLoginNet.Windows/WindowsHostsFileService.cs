@@ -342,6 +342,16 @@ public sealed class WindowsHostsFileService : IHostsFileService
         IReadOnlyList<HostsEntry> entries,
         CancellationToken cancellationToken = default)
     {
+        // 条目会原样写进系统 hosts，而本进程以管理员身份运行：含换行的域名或注释会把一行拆成多行，
+        // 等于让配置文件向系统 hosts 注入任意规则。写入前逐条把关，不合格就整体拒绝，不做部分写入。
+        if (!entries.All(entry => entry is not null && entry.IsSafeToWrite))
+        {
+            const string message = "hosts 规则里存在非法条目（地址不是合法 IP，或域名/注释含换行等空白字符），"
+                + "为安全起见未做任何修改；请在「设置 → 校内域名解析」中修正后重试";
+            _log.Error($"写入 hosts 托管块失败：{message}", "HOSTS");
+            return Task.FromResult(HostsApplyResult.Failure(message));
+        }
+
         return WriteAsync(
             original => HostsFile.ApplyBlock(original, block, entries),
             action: "写入",

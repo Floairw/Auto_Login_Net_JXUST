@@ -38,6 +38,23 @@ public static class ShellHelper
     /// <summary>在默认浏览器中打开链接。</summary>
     public static void OpenUrl(string url)
     {
+        // 只放行 http/https：url 可能来自配置文件（tools.yaml 的两个测速地址），而本进程以
+        // requireAdministrator 运行。交给 Shell 执行时 file://、UNC 路径或可执行文件路径都会被
+        // 直接启动，等于把配置里的一个字符串变成管理员权限的任意代码执行。
+        if (!IsHttpUrl(url))
+        {
+            try
+            {
+                App.Services?.Log.Warn($"已拒绝打开非 http(s) 链接：{url}", "界面");
+            }
+            catch
+            {
+                // 日志还没就绪（极早期启动）时忽略
+            }
+
+            return;
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
@@ -46,6 +63,17 @@ public static class ShellHelper
         {
             // 忽略打开失败
         }
+    }
+
+    /// <summary>是否为绝对 http/https 地址；本地路径、UNC 与其他协议一律拒绝。</summary>
+    private static bool IsHttpUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            return false;
+        }
+
+        return uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;
     }
 
     /// <summary>用系统默认方式运行文件（MSI 安装包会弹出安装向导）。</summary>

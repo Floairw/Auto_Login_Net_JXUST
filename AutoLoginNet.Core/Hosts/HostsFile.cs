@@ -8,8 +8,27 @@ namespace AutoLoginNet.Hosts;
 /// <param name="Comment">行尾注释，例如「官网」。</param>
 public sealed record HostsEntry(string IpAddress, string HostName, string Comment = "")
 {
+    /// <summary>域名里不允许出现的字符：空白会把一行拆成多个字段，注释符会让映射失效。</summary>
+    private static readonly char[] ForbiddenInHostName = ['\r', '\n', '\t', ' ', '#'];
+
+    /// <summary>注释里不允许出现的字符：只有换行会越出行边界。</summary>
+    private static readonly char[] ForbiddenInComment = ['\r', '\n'];
+
     /// <summary>是否为合法的 IPv4 / IPv6 地址。</summary>
     public bool IsValidIp => IPAddress.TryParse(IpAddress, out _);
+
+    /// <summary>
+    /// 是否可以安全写进 hosts 文件：地址必须是合法 IP，域名不得含空白或注释符，注释不得含换行。
+    /// <para>
+    /// 写入的是系统 hosts 文件、进程以管理员身份运行，而条目来自配置文件：
+    /// 未把关的换行会把一行拆成多行，等于让配置里的一个字符串向系统 hosts 注入任意规则。
+    /// </para>
+    /// </summary>
+    public bool IsSafeToWrite
+        => IsValidIp
+            && !string.IsNullOrWhiteSpace(HostName)
+            && HostName.AsSpan().IndexOfAny(ForbiddenInHostName) < 0
+            && (Comment is null || Comment.AsSpan().IndexOfAny(ForbiddenInComment) < 0);
 
     /// <summary>
     /// 渲染为 hosts 文件中的一行。
