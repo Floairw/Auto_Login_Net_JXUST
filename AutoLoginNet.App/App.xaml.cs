@@ -41,7 +41,17 @@ public partial class App : Application
         {
             // 命令在后台线程执行：这里阻塞等待结果，不能占用 UI 线程的同步上下文。
             // 命令行模式不启动配置监听、用独立日志文件，避免与正在运行的图形实例互相干扰
-            Services = new AppServices(enableHotReload: false, logFileName: "autologin-cli.log");
+            try
+            {
+                Services = new AppServices(enableHotReload: false, logFileName: "autologin-cli.log");
+            }
+            catch (Exception ex)
+            {
+                BootstrapFailure.ReportCli(ex, "命令行模式构造服务集合");
+                Environment.Exit(1);
+                return;
+            }
+
             int exitCode = Task.Run(() => CommandLine.RunAsync(commandLineMode, Services)).GetAwaiter().GetResult();
             Services.Dispose();
             Environment.Exit(exitCode);
@@ -70,7 +80,11 @@ public partial class App : Application
         }
 
         // 正常启动：构造服务并显示主窗口
-        Services = new AppServices();
+        if (!TryCreateServices("构造服务集合"))
+        {
+            return;
+        }
+
         HookHostsExitCleanup();
         StartDataCleanup();
 
@@ -110,6 +124,31 @@ public partial class App : Application
                 // 置前失败（例如系统前台锁）不影响已有窗口继续使用
             }
         });
+    }
+
+    /// <summary>
+    /// 构造全局服务集合；失败时走兜底上报并终止进程。
+    /// <para>
+    /// 构造失败通常是配置文件损坏——此刻日志服务尚未就绪，异常若直接逸出
+    /// <c>async void OnLaunched</c>，只会经由 <see cref="LogFatal"/> 的 <c>Services?.Log</c>
+    /// 静默跳过，用户看到的现象是「双击没反应」且日志里什么都没有。
+    /// </para>
+    /// </summary>
+    /// <returns>构造成功返回 true；失败时已上报并终止进程，返回 false。</returns>
+    private bool TryCreateServices(string stage)
+    {
+        try
+        {
+            Services = new AppServices();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            BootstrapFailure.ReportInteractive(ex, stage);
+            Exit();
+            Environment.Exit(1);
+            return false;
+        }
     }
 
     /// <summary>
@@ -168,7 +207,11 @@ public partial class App : Application
     /// </summary>
     private async Task RunAutoStartWithInterfaceAsync()
     {
-        Services = new AppServices();
+        if (!TryCreateServices("自启模式构造服务集合"))
+        {
+            return;
+        }
+
         HookHostsExitCleanup();
         StartDataCleanup();
         _ = Services.SniFix.ReconcileHostsAsync(Services.HostsFile);
@@ -222,16 +265,7 @@ public partial class App : Application
 
     /// <summary>把未处理异常写入日志，避免应用静默崩溃且不留线索。</summary>
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
-    {
-        try
-        {
-            Services?.Log.Error($"未处理异常：{e.Exception}", "应用");
-        }
-        catch
-        {
-            // 日志不可用时忽略
-        }
-    }
+        => LogFatal(e.Exception, "界面线程");
 
     /// <summary>后台线程的未处理异常：进程即将终止，只能尽量留下日志。</summary>
     private void OnDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
@@ -246,13 +280,23 @@ public partial class App : Application
 
     private static void LogFatal(Exception? exception, string source)
     {
+        string message = $"未处理异常（{source}）：{exception}";
+
         try
         {
-            Services?.Log.Error($"未处理异常（{source}）：{exception}", "应用");
+            if (Services is null)
+            {
+                // 日志服务尚未就绪（启动阶段就崩了）：只能直接落盘，否则进程无声消失。
+                BootstrapFailure.TryAppendLog(message);
+                return;
+            }
+
+            Services.Log.Error(message, "应用");
         }
         catch
         {
-            // 日志不可用时忽略
+            // 日志服务本身不可用时退到兜底日志
+            BootstrapFailure.TryAppendLog(message);
         }
     }
 }
