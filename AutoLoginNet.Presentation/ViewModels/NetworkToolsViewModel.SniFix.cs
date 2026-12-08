@@ -225,8 +225,36 @@ public sealed partial class NetworkToolsViewModel
             ? $" 首个问题：{item.Name}——{item.Detail}"
             : string.Empty;
 
+        // 自检结果必须写入日志：界面状态会被下一次操作覆盖，日志是事后排障的唯一依据。
+        foreach (SniCheckItem check in report.Items)
+        {
+            string line = $"SNI 自检·{check.Name}：{DescribeSniCheckStatus(check.Status)}——{check.Detail}";
+            switch (check.Status)
+            {
+                case SniCheckStatus.Error:
+                    _core.Log.Error(line, "SNI修复");
+                    break;
+                case SniCheckStatus.Warning:
+                    _core.Log.Warn(line, "SNI修复");
+                    break;
+                default:
+                    _core.Log.Info(line, "SNI修复");
+                    break;
+            }
+        }
+
+        _core.Log.Info($"SNI 修复自检完成：{report.Summary}", "SNI修复");
+
         SniFixStatus = $"自检：{report.Summary}。{firstError}";
     }
+
+    /// <summary>把自检状态映射成日志里的中文结论。</summary>
+    private static string DescribeSniCheckStatus(SniCheckStatus status) => status switch
+    {
+        SniCheckStatus.Ok => "通过",
+        SniCheckStatus.Warning => "警告",
+        _ => "错误",
+    };
 
     /// <summary>探测分片代理端口是否真的在监听。</summary>
     private static async Task<bool> ProbeProxyPortAsync(string address, int port, CancellationToken cancellationToken)

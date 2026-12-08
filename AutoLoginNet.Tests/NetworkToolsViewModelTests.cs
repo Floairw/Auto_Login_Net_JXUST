@@ -131,6 +131,25 @@ public sealed class NetworkToolsViewModelTests
         Assert.IsTrue(viewModel.CanPing);
     }
 
+    [TestMethod]
+    public async Task RunSniSelfCheckAsync_WritesEachItemAndSummaryToLog()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir, hostsEnabled: true);
+        var log = (RecordingLogService)services.Log;
+        var viewModel = new NetworkToolsViewModel(services, services, services);
+
+        await viewModel.RunSniSelfCheckAsync();
+
+        Assert.IsTrue(
+            log.Entries.Any(e => e.Message.Contains("SNI 自检·", StringComparison.Ordinal)),
+            "自检的每个检查项都应写入日志");
+        Assert.IsTrue(
+            log.Entries.Any(e => e.Message.Contains("SNI 修复自检完成", StringComparison.Ordinal)),
+            "自检总结应写入日志");
+        Assert.IsTrue(viewModel.SniFixStatus.StartsWith("自检：", StringComparison.Ordinal));
+    }
+
     /// <summary>Ping 挂起直到测试放行：用于验证执行期间的互斥。</summary>
     private sealed class BlockingPingService : IPingService
     {
