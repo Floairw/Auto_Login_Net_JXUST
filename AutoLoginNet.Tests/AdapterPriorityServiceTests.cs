@@ -808,7 +808,8 @@ public sealed class AdapterPriorityServiceTests
         Assert.AreEqual(9000, fixture.Netsh.RouteMetricOf("以太网"), "断开网卡的路由保持当前值");
         Assert.AreEqual(25, fixture.Netsh.RouteMetricOf("以太网 2"));
         Assert.AreEqual(0, fixture.Netsh.RouteMetricOf("WLAN"), "已连接网卡的旧值必须原样写回");
-        Assert.IsFalse(fixture.Store.Exists);
+        Assert.IsTrue(fixture.Store.Exists, "断开网卡的路由还没恢复，记录必须留着，等它重新接入");
+        StringAssert.Contains(outcome.Message, "未能恢复");
         Assert.IsTrue(fixture.Log.Contains("跳过 1 条断开网卡的默认路由", LogLevel.Info));
     }
 
@@ -857,7 +858,9 @@ public sealed class AdapterPriorityServiceTests
         Assert.IsTrue(outcome.Success, outcome.Message);
         StringAssert.Contains(outcome.Message, "1 张", "只恢复还存在的网卡，并在消息里说明数量");
         Assert.AreEqual(25, fixture.Netsh.MetricOf("以太网 2"));
-        Assert.IsFalse(fixture.Store.Exists);
+        // 接口跃点是持久设置：「旧网卡」可能带着被改过的跃点重新出现，记录删了就再也回不去
+        Assert.IsTrue(fixture.Store.Exists, "消失的网卡还没恢复，记录必须留着");
+        StringAssert.Contains(outcome.Message, "未能恢复");
     }
 
     [TestMethod]

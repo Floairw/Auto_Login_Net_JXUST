@@ -490,9 +490,11 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
 
         if (plan.Changes.Length == 0 && routePlan.Changes.Length == 0)
         {
-            // 记录里的值已经都对上了，说明用户或系统已经手动恢复过；清掉记录即可，不再写系统。
-            _store.Delete();
-            string message = "各网卡的接口跃点与默认路由跃点已与恢复记录一致，无需修改（已清除恢复记录）";
+            // 记录里能被计划覆盖的值都已经对上了，说明用户或系统已经手动恢复过；不再写系统。
+            string kept = SettleSnapshot(snapshot, states, writableRoutes);
+            string message = kept.Length == 0
+                ? "各网卡的接口跃点与默认路由跃点已与恢复记录一致，无需修改（已清除恢复记录）"
+                : $"各网卡的接口跃点与默认路由跃点已与恢复记录一致，无需修改；{kept}";
             _log.Info(message, LogCategory);
             return AdapterPriorityOutcome.Done(message);
         }
@@ -545,17 +547,72 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
             throw;
         }
 
-        // 只有全部恢复并回读通过才删除记录：失败时保留，用户重试或手动处理都还有依据。
-        _store.Delete();
+        // 只有全部恢复并回读通过才收尾记录：失败时保留，用户重试或手动处理都还有依据。
+        string keptText = SettleSnapshot(snapshot, states, writableRoutes);
         string routeText = routePlan.Changes.Length == 0
             ? string.Empty
             : $"、{routePlan.Changes.Length} 条默认路由跃点";
         string done =
             $"已恢复 {plan.Changes.Length} 张网卡的原始 IPv4 跃点{routeText}" +
             $"（首选网卡「{snapshot.PreferredName}」），系统恢复自动选路";
+        if (keptText.Length > 0)
+        {
+            done += $"；{keptText}";
+        }
+
         _log.Info(done, LogCategory);
         await TryFlushDestinationCacheAsync(cancellationToken).ConfigureAwait(false);
         return AdapterPriorityOutcome.Done(done, plan.Changes);
+    }
+
+    /// <summary>
+    /// 恢复完成后收尾恢复记录：计划覆盖到的条目已经回到原值，整条记录可以删；
+    /// 当前系统里看不到的条目必须留下。
+    /// <para>
+    /// 接口跃点是持久设置：一张记录在案、此刻却不存在的网卡（拔掉的 USB 网卡）可能带着被改过的
+    /// 跃点重新出现，删掉记录就再也回不去了。断开网卡的默认路由同理——它重新连接后由系统重新生成，
+    /// 那时才有机会写回原跃点。
+    /// </para>
+    /// <para>
+    /// 有未恢复条目时整条记录原样保留、不做裁剪：已恢复的条目再次恢复时值相同，不会重复改动；
+    /// 裁剪掉全部网卡会让下一次恢复直接撞上「恢复记录为空」。
+    /// </para>
+    /// </summary>
+    /// <returns>未恢复条目的说明；全部结清（记录已删除）时为空串。</returns>
+    private string SettleSnapshot(
+        AdapterPrioritySnapshot snapshot,
+        IReadOnlyList<AdapterMetricState> states,
+        IReadOnlyList<AdapterRouteState> writableRoutes)
+    {
+        int missingAdapters = snapshot.Adapters.Count(recorded => !states.Any(state =>
+            string.Equals(state.Name, recorded.Name, StringComparison.OrdinalIgnoreCase)));
+
+        int pendingRoutes = snapshot.RoutesOrEmpty.Count(recorded => !writableRoutes.Any(route =>
+            string.Equals(route.AdapterName, recorded.AdapterName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(route.NextHop, recorded.NextHop, StringComparison.OrdinalIgnoreCase)));
+
+        if (missingAdapters == 0 && pendingRoutes == 0)
+        {
+            _store.Delete();
+            return string.Empty;
+        }
+
+        var parts = new List<string>(2);
+        if (missingAdapters > 0)
+        {
+            parts.Add($"{missingAdapters} 张当前不存在的网卡");
+        }
+
+        if (pendingRoutes > 0)
+        {
+            parts.Add($"{pendingRoutes} 条当前不可写的默认路由");
+        }
+
+        string message =
+            $"记录里仍有 {string.Join("、", parts)} 未能恢复，已保留恢复记录，" +
+            "等它们重新接入后再点一次「恢复系统自动跃点」";
+        _log.Warn(message, LogCategory);
+        return message;
     }
 
     /// <summary>解析 <c>netsh interface ipv4|ipv6 show interfaces</c> 的表格（实现见 <see cref="NetshOutputParser"/>）。</summary>
