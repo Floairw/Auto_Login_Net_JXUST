@@ -87,6 +87,16 @@ public sealed class WindowsDnsService : IDnsService
     /// <summary>候选 DNS 提供商；由构造注入，未注入时使用配置层内置列表。</summary>
     public IReadOnlyList<DnsProvider> Providers { get; }
 
+    /// <summary>
+    /// 写闸：自动登录路径与界面开关是两个入口，改的是同一张网卡的 DNS。
+    /// <para>
+    /// 非阻塞获取，占用时直接返回失败。交错写入的代价很具体：一路的 <c>source=dhcp</c>
+    /// 可能落在另一路的 <c>set static</c> 与回读校验之间，而回滚用的还是竞态前的探测值，
+    /// 结果是网卡停在半改状态且无法复原。
+    /// </para>
+    /// </summary>
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
+
     /// <summary>把注入的候选固定成快照；null 或空列表回退到配置层内置的 5 个公共 DNS。</summary>
     private static IReadOnlyList<DnsProvider> ResolveProviders(IEnumerable<DnsProvider>? providers)
     {
@@ -140,6 +150,27 @@ public sealed class WindowsDnsService : IDnsService
         AdapterInfo adapter,
         DnsPair dns,
         CancellationToken cancellationToken = default)
+    {
+        if (!_writeGate.Wait(0))
+        {
+            _log.Warn($"DNS 正在被另一处修改，本次写入已跳过（{adapter.Display}）", "DNS");
+            return false;
+        }
+
+        try
+        {
+            return await ApplyCoreAsync(adapter, dns, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    private async Task<bool> ApplyCoreAsync(
+        AdapterInfo adapter,
+        DnsPair dns,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(dns.Primary))
         {
@@ -266,9 +297,10 @@ public sealed class WindowsDnsService : IDnsService
         }
         else
         {
-            // 写入前没有静态配置：恢复到「自动获取」即为原状态
+            // 写入前没有静态配置：恢复到「自动获取」即为原状态。
+            // 走不取闸的核心方法：本方法由 ApplyCoreAsync 调用，那一层已经持有写闸。
             description = "自动获取";
-            restored = await ResetToAutomaticAsync(adapter, cancellationToken).ConfigureAwait(false);
+            restored = await ResetToAutomaticCoreAsync(adapter, cancellationToken).ConfigureAwait(false);
         }
 
         if (restored)
@@ -282,6 +314,24 @@ public sealed class WindowsDnsService : IDnsService
     }
 
     public async Task<bool> ResetToAutomaticAsync(AdapterInfo adapter, CancellationToken cancellationToken = default)
+    {
+        if (!_writeGate.Wait(0))
+        {
+            _log.Warn($"DNS 正在被另一处修改，本次改为自动获取已跳过（{adapter.Display}）", "DNS");
+            return false;
+        }
+
+        try
+        {
+            return await ResetToAutomaticCoreAsync(adapter, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    private async Task<bool> ResetToAutomaticCoreAsync(AdapterInfo adapter, CancellationToken cancellationToken)
     {
         var netsh = await _runNetshAsync(
             "netsh.exe",

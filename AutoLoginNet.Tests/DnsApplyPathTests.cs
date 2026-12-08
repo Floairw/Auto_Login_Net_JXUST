@@ -234,6 +234,37 @@ public sealed class WindowsDnsServiceRollbackTests
     }
 
     [TestMethod]
+    public async Task ApplyAsync_WhileAnotherWriteIsInFlight_IsRejectedInsteadOfInterleaving()
+    {
+        // 写闸回归：自动登录路径与界面开关是两个入口，改的是同一张网卡。
+        // 交错时一路的 source=dhcp 会落在另一路的 set static 与回读校验之间，
+        // 而回滚用的还是竞态前的探测值，网卡会停在半改状态且无法复原。
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
+
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        fake.BlockOnStaticSet = () =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        // 放到后台线程：闸门内的阻塞若落在测试线程上，entered 就永远等不到
+        Task<bool> inFlight = Task.Run(() => service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty)));
+        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)), "第一次写入应已进入 set static");
+
+        bool second = await service.ResetToAutomaticAsync(Adapter);
+        Assert.IsFalse(second, "写闸被占用时第二次写入必须直接失败，不能排队或交错");
+
+        release.Set();
+        Assert.IsTrue(await inFlight, "第一次写入应正常完成");
+    }
+
+    [TestMethod]
     public async Task ApplyAsync_WhenPreviousWasAutomatic_RestoresDhcpOnFailure()
     {
         var log = new RecordingLogService();
@@ -504,6 +535,9 @@ internal sealed class FakeDnsCommandRunner
     /// <summary>返回 true 表示这次写入静态 DNS 时抛出取消异常（模拟写入过程中被取消）。</summary>
     public Func<string, bool>? CancelOnStaticSet { get; set; }
 
+    /// <summary>写入静态 DNS 时阻塞到测试显式放行，用来构造「另一次写入正在飞行」的窗口。</summary>
+    public Action? BlockOnStaticSet { get; set; }
+
     public string? StaticPrimary { get; private set; }
 
     public string? StaticBackup => _staticBackup;
@@ -551,6 +585,7 @@ internal sealed class FakeDnsCommandRunner
         if (args.Length == 9 && args[2] == "set" && args[5] == "source=static")
         {
             string address = args[6]["address=".Length..];
+            BlockOnStaticSet?.Invoke();
             if (CancelOnStaticSet?.Invoke(address) == true)
             {
                 throw new OperationCanceledException("写入过程中被取消");
