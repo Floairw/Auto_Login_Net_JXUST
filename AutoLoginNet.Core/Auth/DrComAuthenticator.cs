@@ -41,12 +41,26 @@ public sealed class DrComAuthenticator : IAuthenticator
             };
         }
 
-        Uri endpoint = _options.BuildLoginUri();
-        string query = _options.BuildLoginQuery(account, password);
+        Uri endpoint;
+        Uri uri;
+        try
+        {
+            endpoint = _options.BuildLoginUri();
+            string query = _options.BuildLoginQuery(account, password);
 
-        // 直接拼接而不是用 UriBuilder.Query：后者会对已编码内容再次转义，
-        // 把 %20 变成裸空格，从而破坏参数值（曾被单测抓出）。
-        var uri = new Uri($"{endpoint.GetLeftPart(UriPartial.Path)}?{query}");
+            // 直接拼接而不是用 UriBuilder.Query：后者会对已编码内容再次转义，
+            // 把 %20 变成裸空格，从而破坏参数值（曾被单测抓出）。
+            uri = new Uri($"{endpoint.GetLeftPart(UriPartial.Path)}?{query}");
+        }
+        catch (UriFormatException ex)
+        {
+            // 服务器地址来自可编辑的 YAML：畸形地址不能让异常逃出本方法，
+            // 否则调用方拿到的是崩溃而不是一条能显示给用户的结论。
+            _log.Error($"认证服务器地址无效：{ex.Message}", "登录");
+            return LoginResult.NetworkFailure(
+                $"认证服务器地址无效，请在「设置」里检查服务器地址与登录路径：{ex.Message}",
+                TimeSpan.Zero);
+        }
 
         var stopwatch = Stopwatch.StartNew();
 

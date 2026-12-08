@@ -40,7 +40,20 @@ public sealed class DrComLogoutService : ILogoutService
 
     public async Task<LogoutResult> LogoutAsync(CancellationToken cancellationToken = default)
     {
-        Uri uri = BuildLogoutUri();
+        Uri uri;
+        try
+        {
+            uri = BuildLogoutUri();
+        }
+        catch (UriFormatException ex)
+        {
+            // 服务器地址来自可编辑的 YAML：畸形地址不能让异常逃出本方法
+            _log.Error($"认证服务器地址无效：{ex.Message}", "注销");
+            return LogoutResult.NetworkFailure(
+                $"认证服务器地址无效，请在「设置」里检查服务器地址：{ex.Message}",
+                TimeSpan.Zero);
+        }
+
         var stopwatch = Stopwatch.StartNew();
 
         try

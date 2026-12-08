@@ -32,6 +32,15 @@ public sealed class UdpAddressResolver : IDnsAResolver
     /// <summary>默认缓存上限（秒）。</summary>
     public const int DefaultCacheSeconds = 300;
 
+    /// <summary>
+    /// 缓存条目数上限。
+    /// <para>
+    /// 缓存的键来自客户端 ClientHello 里的 SNI：未登记域名走「按域名自己解析后原样透传」，
+    /// 域名完全由连接方决定。不设上限的话，随机子域就能把这份缓存无限撑大。
+    /// </para>
+    /// </summary>
+    public const int MaxCacheEntries = 256;
+
     // 查询 ID 用原子自增：并发解析时两个请求拿到同一个 ID，应答会被误判为无效。
     private static int _queryId = Random.Shared.Next(1, ushort.MaxValue);
 
@@ -290,7 +299,30 @@ public sealed class UdpAddressResolver : IDnsAResolver
             return;
         }
 
+        if (_cache.Count >= MaxCacheEntries && !_cache.ContainsKey(name))
+        {
+            EvictForCapacity();
+        }
+
         _cache[name] = new CacheEntry(address, DateTimeOffset.UtcNow.AddSeconds(effectiveSeconds));
+    }
+
+    /// <summary>腾出容量：先清掉已过期的条目，仍然超限就整份清空（缓存丢了只是多解析几次）。</summary>
+    private void EvictForCapacity()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach (KeyValuePair<string, CacheEntry> pair in _cache)
+        {
+            if (pair.Value.ExpiresAt <= now)
+            {
+                _cache.TryRemove(pair.Key, out _);
+            }
+        }
+
+        if (_cache.Count >= MaxCacheEntries)
+        {
+            _cache.Clear();
+        }
     }
 
     private static ushort NextQueryId()

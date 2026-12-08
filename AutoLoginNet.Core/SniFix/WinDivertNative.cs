@@ -18,8 +18,15 @@ internal static class WinDivertNative
     /// <summary>打开失败时返回的句柄值。</summary>
     public static readonly IntPtr InvalidHandle = new(-1);
 
-    /// <summary>包地址结构的字节数，与 WinDivert 2.2 的 WINDIVERT_ADDRESS 一致。</summary>
-    public const int AddressSize = 32;
+    /// <summary>
+    /// 包地址结构的字节数，与 WinDivert 2.2 的 <c>WINDIVERT_ADDRESS</c> 一致：
+    /// 8（Timestamp）+ 4（标志位域）+ 4（Reserved2）+ 64（层数据联合体）。
+    /// <para>
+    /// 必须按整个结构体分配：WinDivert 收到的是 <c>WINDIVERT_ADDRESS*</c>，没有长度参数，
+    /// 它按自己那边的 sizeof 写回；按网络层实际用到的 24 字节分配会越界写坏原生堆。
+    /// </para>
+    /// </summary>
+    public const int AddressSize = 80;
 
     [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
     public static extern IntPtr WinDivertOpen(
@@ -52,25 +59,30 @@ internal static class WinDivertNative
 
     /// <summary>
     /// 报文地址。字段顺序必须与 WinDivert 的定义一致：
-    /// Timestamp、64 位标志位（含 Layer/Event/方向/校验和标志）、IfIdx、SubIfIdx、Reserved2。
+    /// Timestamp、32 位标志位域、Reserved2、层数据联合体（网络层是 IfIdx + SubIfIdx）。
+    /// <para>
+    /// 标志位域在原生侧是 <c>UINT32</c> 位域：Layer:8、Event:8、Sniffed/Outbound/Loopback/
+    /// Impostor/IPv6/IPChecksum/TCPChecksum/UDPChecksum 各 1 位、Reserved1:8，正好占满一个
+    /// 32 位单元；后面的 <c>UINT32 Reserved2</c> 是普通字段，不属于位域。
+    /// </para>
     /// </summary>
     [StructLayout(LayoutKind.Sequential, Size = AddressSize)]
     internal struct Address
     {
         /// <summary>标志位：IP 校验和需要重算。</summary>
-        public const ulong FlagIpChecksum = 1UL << 21;
+        public const uint FlagIpChecksum = 1U << 21;
 
         /// <summary>标志位：TCP 校验和需要重算。</summary>
-        public const ulong FlagTcpChecksum = 1UL << 22;
+        public const uint FlagTcpChecksum = 1U << 22;
 
         /// <summary>标志位：UDP 校验和需要重算。</summary>
-        public const ulong FlagUdpChecksum = 1UL << 23;
+        public const uint FlagUdpChecksum = 1U << 23;
 
         public long Timestamp;
-        public ulong Flags;
+        public uint Flags;
+        public uint Reserved2;
         public uint IfIndex;
         public uint SubIfIndex;
-        public uint Reserved;
 
         public static Address Read(IntPtr pointer) => Marshal.PtrToStructure<Address>(pointer);
 

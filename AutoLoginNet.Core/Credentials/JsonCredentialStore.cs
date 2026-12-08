@@ -1,5 +1,7 @@
 using AutoLoginNet.Auth;
 using AutoLoginNet.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace AutoLoginNet.Credentials;
@@ -17,10 +19,16 @@ public sealed class JsonCredentialStore : ICredentialStore
     private readonly object _sync = new();
 
     /// <summary>
-    /// 上一次写入磁盘的明文三元组（账号、明文密码、运营商）。
-    /// 只存在于内存中，仅用于判断「内容未变则不必重复落盘」，不会持久化。
+    /// 上一次写入磁盘的凭据指纹（账号、密码哈希、运营商）。
+    /// <para>
+    /// 只存哈希不存明文：这份缓存要活到进程退出，而进程以管理员身份运行，
+    /// 崩溃转储或内存读取会把明文口令一起带走。哈希带进程级随机盐，只用于判断「内容未变」，
+    /// 不承担口令校验职责。
+    /// </para>
     /// </summary>
-    private (string UserName, string Password, OperatorKind Operator)? _lastSaved;
+    private (string UserName, string PasswordHash, OperatorKind Operator)? _lastSaved;
+
+    private static readonly byte[] PasswordSalt = RandomNumberGenerator.GetBytes(16);
 
     public JsonCredentialStore(string filePath, ICredentialProtector protector, ILogService log)
     {
@@ -94,13 +102,15 @@ public sealed class JsonCredentialStore : ICredentialStore
         // 后写的覆盖先写的，_lastSaved 也可能与实际文件不一致。
         lock (_sync)
         {
+            string passwordHash = HashPassword(password);
+
             // 内容未变时不重复写入：每次登录成功都会调用 Save，
             // 若每次都落盘会产生大量无意义的「凭据已保存」日志与磁盘写入。
             // 但缓存还要确认文件仍在：凭据文件被外部删除后必须重新落盘。
             if (_lastSaved is { } last
                 && File.Exists(FilePath)
                 && string.Equals(last.UserName, trimmedUserName, StringComparison.Ordinal)
-                && string.Equals(last.Password, password, StringComparison.Ordinal)
+                && string.Equals(last.PasswordHash, passwordHash, StringComparison.Ordinal)
                 && last.Operator == @operator)
             {
                 return true;
@@ -119,7 +129,7 @@ public sealed class JsonCredentialStore : ICredentialStore
 
                 string json = JsonSerializer.Serialize(record, AppJsonContext.Default.CredentialRecord);
                 AtomicFile.WriteAllText(FilePath, json);
-                _lastSaved = (trimmedUserName, password, @operator);
+                _lastSaved = (trimmedUserName, passwordHash, @operator);
 
                 _log.Info($"凭据已保存（账号 {LogRedactor.RedactAccount(record.UserName)}，运营商 {@operator.ToDisplayName()}）", "凭据");
                 return true;
@@ -130,6 +140,15 @@ public sealed class JsonCredentialStore : ICredentialStore
                 return false;
             }
         }
+    }
+
+    private static string HashPassword(string password)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(password);
+        var salted = new byte[PasswordSalt.Length + bytes.Length];
+        PasswordSalt.CopyTo(salted, 0);
+        bytes.CopyTo(salted, PasswordSalt.Length);
+        return Convert.ToHexString(SHA256.HashData(salted));
     }
 
     public void Clear()
