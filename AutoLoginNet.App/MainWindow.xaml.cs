@@ -677,6 +677,20 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task ExitAsync()
     {
+        // 守卫必须先于 hosts 清理停下：它只要还活着，一次连通性刷新就可能触发 ResumeAsync
+        // 重新写入校内托管块并拉起代理，与下面的清理交错，程序退出后托管块会残留在系统 hosts 里。
+        if (App.Services is not null)
+        {
+            try
+            {
+                await App.Services.QuiesceForExitAsync();
+            }
+            catch (Exception ex)
+            {
+                App.Services.Log.Warn($"退出前停止校园网环境守卫失败：{ex.Message}", "网络");
+            }
+        }
+
         // hosts 被占用或安全软件锁定时，清理可能长时间不返回：最多等 5 秒，超时就跳过清理退出
         try
         {

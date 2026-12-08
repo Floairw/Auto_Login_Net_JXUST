@@ -37,6 +37,9 @@ internal sealed class CampusEnvironmentGuard : IDisposable
     /// <summary>暂停前的确认延迟：单次校园探针超时不能直接停掉 hosts 与代理。</summary>
     private static readonly TimeSpan SuspendConfirmDelay = TimeSpan.FromSeconds(2);
 
+    /// <summary>退出前等待在飞切换收尾的上限；超时就不再等，退出不能被卡住。</summary>
+    private static readonly TimeSpan QuiesceTimeout = TimeSpan.FromSeconds(2);
+
     private int _suspendVersion;
     private bool _suspended;
     private bool _campusWasApplied;
@@ -234,6 +237,28 @@ internal sealed class CampusEnvironmentGuard : IDisposable
         }
 
         _log.Info("已回到校园网，按当前开关状态恢复", "网络");
+    }
+
+    /// <summary>
+    /// 停止守卫并等待在飞的环境切换收尾。
+    /// <para>
+    /// 退出清理前必须先调用：守卫只要还活着，一次连通性刷新就可能触发
+    /// <see cref="ResumeAsync"/> 重新写入校内托管块并拉起代理，与正在进行的 hosts 清理交错，
+    /// 程序退出后托管块就残留在系统 hosts 里（相关域名指向没人监听的 127.0.0.2）。
+    /// </para>
+    /// </summary>
+    public async Task QuiesceAsync()
+    {
+        // 先置位并取消：新事件不再进入切换；已经在闸里的那一次由下面的等待收尾。
+        Dispose();
+
+        if (!await _gate.WaitAsync(QuiesceTimeout).ConfigureAwait(false))
+        {
+            _log.Warn("退出前等待校园网环境守卫收尾超时", "网络");
+            return;
+        }
+
+        _gate.Release();
     }
 
     public void Dispose()

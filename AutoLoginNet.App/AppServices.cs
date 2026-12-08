@@ -463,6 +463,14 @@ public sealed class AppServices : IAppServices, IDisposable
     }
 
     /// <summary>
+    /// 退出清理前让会在后台改动系统状态的组件先停下。
+    /// <para>
+    /// 只停守卫、不动其余服务：此时 hosts 清理还没开始，守卫若还活着就可能与清理交错。
+    /// </para>
+    /// </summary>
+    public Task QuiesceForExitAsync() => _campusGuard.QuiesceAsync();
+
+    /// <summary>
     /// 释放后台监听与 HTTP 连接池。
     /// <para>
     /// 图形界面用 <c>Environment.Exit</c> 结束、不依赖它；命令行模式与测试需要显式释放。

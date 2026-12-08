@@ -259,7 +259,11 @@ public sealed class SniFixService : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await StopAsync().ConfigureAwait(false);
-        _gate.Dispose();
+
+        // 刻意不释放闸：启动时 fire-and-forget 的 ReconcileHostsAsync 或排队中的开关
+        // 可能还挂在 WaitAsync 上，SemaphoreSlim 一旦 Dispose，它们会抛 ObjectDisposedException
+        // 并因为无人观察而变成静默失败。这里只走 WaitAsync、从不碰 AvailableWaitHandle，
+        // 没有非托管句柄需要回收，随进程结束由 GC 接管即可。
     }
 
     /// <summary>代理生命周期与 hosts 对齐共用一把闸：同一时刻只允许一个改动在跑。</summary>
