@@ -122,7 +122,7 @@ public sealed class WindowsDnsService : IDnsService
 
         if (!outcome.Succeeded)
         {
-            _log.Warn($"读取 DNS 失败（{adapter.Display}）：{OutputText.FirstLine(outcome.StdErr)}", "DNS");
+            _log.Warn($"读取 DNS 失败（{adapter.Display}）：{outcome.Diagnostic}", "DNS");
             return new DnsProbeResult(false, null, Array.Empty<string>());
         }
 
@@ -294,7 +294,7 @@ public sealed class WindowsDnsService : IDnsService
         if (!ok)
         {
             _log.Warn(
-                $"netsh 改为自动获取失败（{adapter.Display}）：{OutputText.FirstLine(netsh.StdErr)}，改用 PowerShell 重试",
+                $"netsh 改为自动获取失败（{adapter.Display}）：{netsh.Diagnostic}，改用 PowerShell 重试",
                 "DNS");
             ok = await ResetWithPowerShellAsync(adapter, cancellationToken).ConfigureAwait(false);
         }
@@ -348,7 +348,7 @@ public sealed class WindowsDnsService : IDnsService
         if (!clearStatic.Succeeded)
         {
             _log.Warn(
-                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{OutputText.FirstLine(clearStatic.StdErr)}，继续设置新 DNS",
+                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{clearStatic.Diagnostic}，继续设置新 DNS",
                 "DNS");
         }
 
@@ -365,7 +365,7 @@ public sealed class WindowsDnsService : IDnsService
         if (!setPrimary.Succeeded)
         {
             _log.Warn(
-                $"netsh 设置首选 DNS 失败（{adapter.Display}）：{OutputText.FirstLine(setPrimary.StdErr)}，改用 PowerShell 重试",
+                $"netsh 设置首选 DNS 失败（{adapter.Display}）：{setPrimary.Diagnostic}，改用 PowerShell 重试",
                 "DNS");
             return false;
         }
@@ -385,7 +385,7 @@ public sealed class WindowsDnsService : IDnsService
             if (!addBackup.Succeeded)
             {
                 // 不在这里判整体失败：ApplyAsync 的回读校验会同时比对首选与备选，不一致即回滚
-                _log.Warn($"添加备选 DNS 失败（{adapter.Display}）：{OutputText.FirstLine(addBackup.StdErr)}", "DNS");
+                _log.Warn($"添加备选 DNS 失败（{adapter.Display}）：{addBackup.Diagnostic}", "DNS");
             }
         }
 
@@ -419,7 +419,7 @@ public sealed class WindowsDnsService : IDnsService
         if (!clearStatic.Succeeded)
         {
             _log.Warn(
-                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{OutputText.FirstLine(clearStatic.StdErr)}，继续逐条恢复",
+                $"netsh 清理旧 DNS 列表失败（{adapter.Display}）：{clearStatic.Diagnostic}，继续逐条恢复",
                 "DNS");
         }
 
@@ -444,7 +444,7 @@ public sealed class WindowsDnsService : IDnsService
             {
                 allRestored = false;
                 _log.Warn(
-                    $"恢复第 {index + 1} 个 DNS 地址失败（{adapter.Display}，{address}）：{OutputText.FirstLine(outcome.StdErr)}",
+                    $"恢复第 {index + 1} 个 DNS 地址失败（{adapter.Display}，{address}）：{outcome.Diagnostic}",
                     "DNS");
             }
         }

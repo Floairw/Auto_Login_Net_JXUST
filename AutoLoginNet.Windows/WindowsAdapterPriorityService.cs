@@ -111,7 +111,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
 
         if (!ipv4.Succeeded)
         {
-            _log.Error($"读取网卡 IPv4 跃点失败：{OutputText.FirstLine(ipv4.StdErr)}", LogCategory);
+            _log.Error($"读取网卡 IPv4 跃点失败：{ipv4.Diagnostic}", LogCategory);
             return Array.Empty<AdapterMetricState>();
         }
 
@@ -134,7 +134,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
         }
         else
         {
-            _log.Warn($"读取网卡 IPv6 跃点失败（不影响 IPv4 设置）：{OutputText.FirstLine(ipv6.StdErr)}", LogCategory);
+            _log.Warn($"读取网卡 IPv6 跃点失败（不影响 IPv4 设置）：{ipv6.Diagnostic}", LogCategory);
         }
 
         var states = new AdapterMetricState[ipv4Rows.Count];
@@ -172,7 +172,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
 
         if (!routesShow.Succeeded)
         {
-            _log.Error($"读取系统 IPv4 默认路由失败：{OutputText.FirstLine(routesShow.StdErr)}", LogCategory);
+            _log.Error($"读取系统 IPv4 默认路由失败：{routesShow.Diagnostic}", LogCategory);
             return Array.Empty<AdapterRouteState>();
         }
 
@@ -190,7 +190,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
 
         if (!interfaces.Succeeded)
         {
-            _log.Error($"读取网卡接口表失败，无法确定默认路由属于哪张网卡：{OutputText.FirstLine(interfaces.StdErr)}", LogCategory);
+            _log.Error($"读取网卡接口表失败，无法确定默认路由属于哪张网卡：{interfaces.Diagnostic}", LogCategory);
             return Array.Empty<AdapterRouteState>();
         }
 
@@ -587,7 +587,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
         if (!outcome.Succeeded)
         {
             _log.Warn(
-                $"netsh 设置「{adapterName}」跃点为 {metric} 失败：{OutputText.FirstLine(outcome.StdErr)}",
+                $"netsh 设置「{adapterName}」跃点为 {metric} 失败：{outcome.Diagnostic}",
                 LogCategory);
         }
 
@@ -637,7 +637,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
         if (!outcome.Succeeded)
         {
             _log.Warn(
-                $"netsh 设置「{adapterName}」默认路由（网关 {nextHop}）跃点为 {metric} 失败：{OutputText.FirstLine(outcome.StdErr)}",
+                $"netsh 设置「{adapterName}」默认路由（网关 {nextHop}）跃点为 {metric} 失败：{outcome.Diagnostic}",
                 LogCategory);
         }
 
@@ -841,7 +841,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
             }
             else
             {
-                _log.Warn($"清空系统目标缓存失败（不影响跃点设置）：{OutputText.FirstLine(outcome.StdErr)}", LogCategory);
+                _log.Warn($"清空系统目标缓存失败（不影响跃点设置）：{outcome.Diagnostic}", LogCategory);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

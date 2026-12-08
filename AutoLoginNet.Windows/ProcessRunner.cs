@@ -10,6 +10,16 @@ namespace AutoLoginNet.Windows;
 public readonly record struct ProcessOutcome(int ExitCode, string StdOut, string StdErr)
 {
     public bool Succeeded => ExitCode == 0;
+
+    /// <summary>
+    /// 失败原因的一行摘要：优先取标准错误，为空时回退到标准输出。
+    /// <para>
+    /// 必须回退——netsh 把错误信息写在标准输出上（实测 <c>netsh interface ipv4 show bogus</c>
+    /// 退出码 1、stderr 为 0 字节），只看 stderr 会让每条失败日志都退化成「(无输出)」，
+    /// 排查时无从下手。
+    /// </para>
+    /// </summary>
+    public string Diagnostic => OutputText.FirstLine(string.IsNullOrWhiteSpace(StdErr) ? StdOut : StdErr);
 }
 
 /// <summary>
