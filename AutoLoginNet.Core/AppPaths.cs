@@ -32,6 +32,15 @@ public static class AppPaths
     /// <summary>备份目录：<c>{根目录}\Backup</c>。</summary>
     public static string BackupDirectory { get; } = Path.Combine(RootDirectory, "Backup");
 
+    /// <summary>
+    /// 更新安装包的下载目录：<c>{根目录}\Update</c>。
+    /// <para>
+    /// 不用 <c>%TEMP%</c>：那是同用户任意进程可写的地方，而本进程以管理员身份运行，
+    /// 校验通过的安装包在「校验完成」到「启动安装」之间被换掉就是一次本地提权。
+    /// </para>
+    /// </summary>
+    public static string UpdateDirectory { get; } = Path.Combine(RootDirectory, "Update");
+
     /// <summary>旧版数据目录（%AppData%\AutologinForDrcom）；只用于首次启动时迁移，迁移后不再读写。</summary>
     public static string LegacyDataDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),

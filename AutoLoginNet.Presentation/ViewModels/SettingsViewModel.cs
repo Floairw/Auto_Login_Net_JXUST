@@ -469,7 +469,7 @@ public sealed class SettingsViewModel : ObservableObject
             UpdateDownloadResult result = await _update.UpdateDownloader.DownloadAsync(
                 _downloadUrl,
                 _downloadFileName,
-                System.IO.Path.GetTempPath(),
+                AppPaths.UpdateDirectory,
                 _downloadSizeBytes,
                 _downloadDigest,
                 progress);

@@ -9,6 +9,9 @@ public sealed class UpdateCheckerTests
 {
     private const string CurrentVersion = "2.2.0.4.dev";
 
+    /// <summary>下载器只放行 GitHub 域名，用例里的合法地址统一用它。</summary>
+    private const string GitHubAssetUrl = "https://github.com/Floairw/Auto_Login_Net_JXUST/releases/download/v2.2.0.5/app.msi";
+
     // ---------------- 版本比较 ----------------
 
     [TestMethod]
@@ -315,7 +318,7 @@ public sealed class UpdateCheckerTests
         var downloader = new UpdateDownloader(http, new RecordingLogService());
 
         UpdateDownloadResult result = await downloader.DownloadAsync(
-            "https://example.com/app.msi", "app.msi", dir.Path, payload.Length, digest, null);
+            GitHubAssetUrl, "app.msi", dir.Path, payload.Length, digest, null);
 
         Assert.IsTrue(result.Succeeded, result.Message);
         Assert.IsNotNull(result.FilePath);
@@ -323,9 +326,71 @@ public sealed class UpdateCheckerTests
     }
 
     [TestMethod]
+    public async Task DownloadAsync_NonGitHubHost_FailsWithoutRequesting()
+    {
+        // 下载地址来自 API JSON：能伪造 JSON 的人同样能伪造摘要，来源必须限制在 GitHub 自己的域名下
+        using var dir = new TempDirectory();
+        int requestCount = 0;
+        using var http = new HttpClient(new StubHttpHandler(_ =>
+        {
+            requestCount++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent("payload"u8.ToArray()),
+            });
+        }));
+        var downloader = new UpdateDownloader(http, new RecordingLogService());
+
+        UpdateDownloadResult result = await downloader.DownloadAsync(
+            "https://example.com/app.msi", "app.msi", dir.Path, 7, "sha256:00", null);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(0, requestCount, "来源不合法时不应发起任何请求");
+    }
+
+    [TestMethod]
+    public async Task DownloadAsync_NonHttpsScheme_Fails()
+    {
+        using var dir = new TempDirectory();
+        using var http = new HttpClient(new StubHttpHandler(_ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+        var downloader = new UpdateDownloader(http, new RecordingLogService());
+
+        UpdateDownloadResult result = await downloader.DownloadAsync(
+            "http://github.com/app.msi", "app.msi", dir.Path, 0, "sha256:00", null);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.IsFalse(File.Exists(System.IO.Path.Combine(dir.Path, "app.msi")));
+    }
+
+    [TestMethod]
+    public async Task DownloadAsync_WithoutDigest_FailsWithoutRequesting()
+    {
+        // 摘要与大小、地址出自同一份 JSON：缺了它就没有任何完整性校验，只能拒绝
+        using var dir = new TempDirectory();
+        int requestCount = 0;
+        using var http = new HttpClient(new StubHttpHandler(_ =>
+        {
+            requestCount++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent("payload"u8.ToArray()),
+            });
+        }));
+        var downloader = new UpdateDownloader(http, new RecordingLogService());
+
+        UpdateDownloadResult result = await downloader.DownloadAsync(
+            GitHubAssetUrl, "app.msi", dir.Path, 7, null, null);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(0, requestCount, "没有摘要时不应发起任何请求");
+    }
+
+    [TestMethod]
     public async Task DownloadAsync_SizeMismatch_Fails()
     {
         byte[] payload = System.Text.Encoding.UTF8.GetBytes("fake installer bytes");
+        string digest = "sha256:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         using var dir = new TempDirectory();
         using var http = new HttpClient(new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -334,7 +399,7 @@ public sealed class UpdateCheckerTests
         var downloader = new UpdateDownloader(http, new RecordingLogService());
 
         UpdateDownloadResult result = await downloader.DownloadAsync(
-            "https://example.com/app.msi", "app.msi", dir.Path, payload.Length + 1, null, null);
+            GitHubAssetUrl, "app.msi", dir.Path, payload.Length + 1, digest, null);
 
         Assert.IsFalse(result.Succeeded);
         Assert.IsFalse(File.Exists(System.IO.Path.Combine(dir.Path, "app.msi")));
@@ -352,7 +417,7 @@ public sealed class UpdateCheckerTests
         var downloader = new UpdateDownloader(http, new RecordingLogService());
 
         UpdateDownloadResult result = await downloader.DownloadAsync(
-            "https://example.com/app.msi", "app.msi", dir.Path, payload.Length, "sha256:deadbeef", null);
+            GitHubAssetUrl, "app.msi", dir.Path, payload.Length, "sha256:deadbeef", null);
 
         Assert.IsFalse(result.Succeeded);
         Assert.IsFalse(File.Exists(System.IO.Path.Combine(dir.Path, "app.msi")));
@@ -366,7 +431,7 @@ public sealed class UpdateCheckerTests
         var downloader = new UpdateDownloader(http, new RecordingLogService());
 
         UpdateDownloadResult result = await downloader.DownloadAsync(
-            "https://example.com/app.msi", "app.msi", dir.Path, 0, null, null);
+            GitHubAssetUrl, "app.msi", dir.Path, 0, "sha256:00", null);
 
         Assert.IsFalse(result.Succeeded);
         Assert.IsTrue(result.Message.Contains("404", StringComparison.Ordinal));
