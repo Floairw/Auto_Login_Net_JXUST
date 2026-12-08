@@ -1,7 +1,6 @@
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Hosts;
-using AutoLoginNet.Tests.Infrastructure;
 using AutoLoginNet.Windows;
 using System.Text;
 
@@ -631,33 +630,65 @@ public sealed class WindowsHostsFileServiceTests
 
 
     [TestMethod]
-    public async Task Apply_WritesInPlace_WithoutReplacingTheFile()
+    public async Task Apply_ReplacesAtomically_WithoutTempFileNextToHosts()
     {
-        // 根因回归：旧实现「写 hosts.aln.tmp 再同目录改名替换」会被安全软件 HIPS 驱动
-        // 拦成 Access denied（火绒实测），宿主目录里改名这条路不可用。
-        // 原地改写不会改变文件身份；一旦有人改回「删除+改名」替换，这个断言会失败。
+        // 回归两条约束：
+        // 1) 同目录改名会被安全软件 HIPS 驱动拦成 Access denied（火绒实测），所以宿主目录里
+        //    不允许出现任何临时文件——临时文件必须落在备份目录。
+        // 2) 写入必须走「先写临时文件再改名覆盖」：原地截断写入在进程被杀或掉电时
+        //    会把系统 hosts 留成 0 字节，而程序刻意不做自动恢复。
         using var dir = new TempDirectory();
         string hostsPath = dir.File("hosts");
+        string backupDir = Path.Combine(dir.Path, "backup");
+        Directory.CreateDirectory(backupDir);
         await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
-
-        (ulong Volume, ulong Index)? before = FileIdentity.TryGet(hostsPath);
 
         var options = new AppOptions();
         options.Normalize();
-        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, backupDir);
 
         HostsApplyResult applied = await service.ApplyAsync();
         Assert.IsTrue(applied.Success, applied.Message);
 
-        (ulong Volume, ulong Index)? after = FileIdentity.TryGet(hostsPath);
-        if (before is not null && after is not null)
+        Assert.IsFalse(File.Exists(hostsPath + ".aln.tmp"), "不应再产生同目录临时文件");
+        Assert.IsFalse(
+            Directory.EnumerateFiles(Path.GetDirectoryName(hostsPath)!, "*.tmp").Any(),
+            "宿主目录里不允许留下任何临时文件");
+        Assert.IsFalse(
+            Directory.EnumerateFiles(backupDir, "*.tmp").Any(),
+            "替换成功后临时文件应已被改名为目标，不应残留");
+        Assert.IsTrue((await File.ReadAllTextAsync(hostsPath)).Contains("jw.jxust.edu.cn", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task Apply_WhenReplaceFails_LeavesOriginalHostsIntact()
+    {
+        // 原子替换的核心保证：替换动作失败时 hosts 必须保持完整的原内容。
+        // 旧的原地截断实现在这一步之前就已经把文件清空了，失败后只剩 0 字节。
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        string backupDir = Path.Combine(dir.Path, "backup");
+        Directory.CreateDirectory(backupDir);
+
+        const string original = "# 用户条目\r\n127.0.0.1 localhost\r\n";
+        await File.WriteAllTextAsync(hostsPath, original);
+
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, backupDir);
+
+        // 独占锁住目标文件：改名覆盖会失败，但写入前的临时文件已经完整落盘
+        using (new FileStream(hostsPath, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            Assert.AreEqual(before.Value.Volume, after.Value.Volume, "文件所在卷不应改变");
-            Assert.AreEqual(before.Value.Index, after.Value.Index, "hosts 必须是原地改写，不能被别的文件替换");
+            HostsApplyResult result = await service.ApplyAsync();
+
+            Assert.IsFalse(result.Success, "目标被独占锁定时替换必须失败");
         }
 
-        Assert.IsFalse(File.Exists(hostsPath + ".aln.tmp"), "不应再产生同目录临时文件");
-        Assert.IsTrue((await File.ReadAllTextAsync(hostsPath)).Contains("jw.jxust.edu.cn", StringComparison.Ordinal));
+        Assert.AreEqual(
+            original,
+            await File.ReadAllTextAsync(hostsPath),
+            "替换失败后 hosts 必须仍是完整的原内容，不能被截断");
     }
 
     [TestMethod]

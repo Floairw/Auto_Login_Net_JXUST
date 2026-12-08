@@ -16,10 +16,10 @@ namespace AutoLoginNet.Windows;
 /// 4) 保留原文件的换行风格与原有编码（UTF-8 BOM 保留；ANSI/GBK 等非 UTF-8 文件按原始字节保真写回）。
 /// </para>
 /// <para>
-/// 为什么不走「临时文件 + 改名替换」：<c>drivers\etc</c> 目录里对 hosts 做同目录改名，
-/// 会被安全软件的 HIPS 驱动拦截并返回 <c>Access denied</c>——火绒实测如此，
-/// 而原地写入与跨目录覆盖复制都放行。因此这里改成原地截断写入；
-/// 崩溃窗口靠「写入前备份 + 写后校验 + 失败回滚」兜住。
+/// 为什么不走「同目录临时文件 + 改名替换」：<c>drivers\etc</c> 目录里对 hosts 做同目录改名，
+/// 会被安全软件的 HIPS 驱动拦截并返回 <c>Access denied</c>——火绒实测如此。
+/// 因此临时文件写在<b>备份目录</b>（不同目录，不受那条规则限制），写完落盘再改名覆盖目标；
+/// 同卷时改名是原子的，中途崩溃不会留下 0 字节的 hosts。
 /// </para>
 /// </summary>
 public sealed class WindowsHostsFileService : IHostsFileService
@@ -30,6 +30,16 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
     /// <summary>备份文件名前缀，与 <see cref="DataDirectoryCleaner"/> 的清理规则一致。</summary>
     private const string BackupFilePrefix = "hosts.backup.";
+
+    /// <summary>
+    /// 原子替换用的临时文件名。
+    /// <para>
+    /// 刻意不匹配 <c>hosts.backup.*.txt</c>，免得被备份清理当成备份误删。
+    /// 名字固定：所有写入都在 <see cref="_writeGate"/> 内串行执行，不会互相覆盖，
+    /// 上一轮崩溃遗留的临时文件会被下一次写入直接覆盖，不会越积越多。
+    /// </para>
+    /// </summary>
+    private const string TempFileName = "hosts.write.tmp";
 
     /// <summary>去重比对的最大份数；更早的备份交给 <see cref="DataDirectoryCleaner"/> 回收，不必逐份读取。</summary>
     private const int MaxBackupComparison = 50;
@@ -607,22 +617,60 @@ public sealed class WindowsHostsFileService : IHostsFileService
     }
 
     /// <summary>
-    /// 原地写入 hosts 字节。
+    /// 原子替换 hosts：先把完整内容写进备份目录的临时文件并落盘，再用改名覆盖目标。
     /// <para>
-    /// 刻意不用「写临时文件再改名」：同目录改名会被安全软件的 HIPS 驱动拦成
-    /// <c>Access denied</c>（火绒实测），而原地写入在所有已测路径下都放行。
+    /// 早期实现是原地截断写入（<c>FileMode.Create</c>）：进程被杀或掉电会让系统 hosts 变成
+    /// 0 字节，而程序刻意不做自动恢复（误改用户文件的风险更大），只能等用户手动还原。
+    /// 同目录改名又会被 HIPS 拦成 <c>Access denied</c>，所以临时文件放在备份目录。
+    /// </para>
+    /// <para>
+    /// 备份目录与 <c>drivers\etc</c> 同卷时（默认安装路径即如此），改名是原子的：
+    /// hosts 要么是完整的旧内容，要么是完整的新内容。跨卷时 <c>MoveFileEx</c> 会退化成
+    /// 「复制 + 删除」、不再原子，但新内容此时已完整落盘在临时文件里，不会再出现空文件。
     /// </para>
     /// </summary>
     private async Task WriteContentAsync(byte[] bytes, CancellationToken cancellationToken)
     {
-        using var stream = new FileStream(
-            FilePath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.Read);
-        await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-        stream.Flush(flushToDisk: true);
+        Directory.CreateDirectory(_backupDirectory);
+
+        string tempPath = Path.Combine(_backupDirectory, TempFileName);
+
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None))
+            {
+                await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, FilePath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteTempFile(tempPath);
+            throw;
+        }
+    }
+
+    /// <summary>替换失败后清掉临时文件；删不掉不影响调用方的错误处理。</summary>
+    private void TryDeleteTempFile(string tempPath)
+    {
+        try
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"清理 hosts 临时文件失败（不影响本次结果）：{ex.Message}", "HOSTS");
+        }
     }
 
     /// <summary>
