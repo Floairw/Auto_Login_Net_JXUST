@@ -147,7 +147,8 @@ internal sealed class FakeCoreServices : ICoreServices
 
     public void ReloadOptions()
     {
-        // 测试里没有磁盘配置可重读
+        // 与真实实现一致：磁盘上的配置换进内存实例
+        Options = Settings.Load();
     }
 }
 

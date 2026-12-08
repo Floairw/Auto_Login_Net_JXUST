@@ -50,6 +50,13 @@ internal sealed class FakeSettingsService : ISettingsService
     {
         ResetCount++;
         LastResetOptions = options;
+        if (ResetResult.Succeeded)
+        {
+            // 写盘成功才会改到磁盘：与真实实现一样先校正再落盘，之后的 Load 读回的就是这份
+            options.Normalize();
+            Options = options;
+        }
+
         return ResetResult;
     }
 }

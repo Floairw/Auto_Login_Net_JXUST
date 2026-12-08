@@ -3,6 +3,7 @@ using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Updates;
+using System.Diagnostics.CodeAnalysis;
 using System.Windows.Input;
 
 using AutoLoginNet.Presentation.Services;
@@ -54,7 +55,7 @@ public sealed class SettingsViewModel : ObservableObject
         _closeToTray = _ui.UiSettings.Current.CloseToTray;
         _rememberCredential = _ui.UiSettings.Current.RememberCredential;
         _notifyLoginResult = _ui.UiSettings.Current.NotifyLoginResult;
-        _updateChannelIndex = _core.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
+        LoadFromOptions();
         UpdateConfigCheckText();
 
         // 外部改了 YAML：只提示，真正应用由用户点「重新加载配置」
@@ -65,15 +66,6 @@ public sealed class SettingsViewModel : ObservableObject
                 ConfigCheckText = "检测到配置文件在外部被修改。点「重新加载配置」应用新设置。";
             });
         };
-
-        AppOptions options = _core.Options;
-        _authHost = options.Auth.Host;
-        _authPort = options.Auth.Port;
-        _loginPath = options.Auth.LoginPath;
-        _httpTimeoutSeconds = options.Auth.HttpTimeoutSeconds.ToString();
-        _developerLog = options.Logging.DeveloperLog;
-        _campusSpeedTestUrl = options.Tools.CampusSpeedTestUrl;
-        _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
 
         // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
         OpenDataFolderCommand = new RelayCommand(() => _ui.Shell.OpenFolder(AppPaths.RootDirectory));
@@ -617,20 +609,52 @@ public sealed class SettingsViewModel : ObservableObject
         private set => SetProperty(ref _configCheckText, value);
     }
 
+    /// <summary>
+    /// 把内存配置回填到绑定字段并通知界面。
+    /// <para>
+    /// 构造、「重新加载配置」、「恢复默认配置」三条路径共用：任何一条只刷新内存配置而不回填界面，
+    /// 下一次「保存设置」就会把界面上的旧值原样写回磁盘，把刚生效的外部修改或默认值覆盖掉。
+    /// </para>
+    /// </summary>
+    [MemberNotNull(
+        nameof(_authHost),
+        nameof(_loginPath),
+        nameof(_httpTimeoutSeconds),
+        nameof(_campusSpeedTestUrl),
+        nameof(_internetSpeedTestUrl))]
+    private void LoadFromOptions()
+    {
+        AppOptions options = _core.Options;
+        _authHost = options.Auth.Host;
+        _authPort = options.Auth.Port;
+        _loginPath = options.Auth.LoginPath;
+        _httpTimeoutSeconds = options.Auth.HttpTimeoutSeconds.ToString();
+        _developerLog = options.Logging.DeveloperLog;
+        _campusSpeedTestUrl = options.Tools.CampusSpeedTestUrl;
+        _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
+        // 直接写字段：走属性会触发一次保存，而这里的值已经来自磁盘
+        _updateChannelIndex = options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
+
+        OnPropertiesChanged(
+            nameof(AuthHost),
+            nameof(AuthPort),
+            nameof(LoginPath),
+            nameof(HttpTimeoutSeconds),
+            nameof(DeveloperLog),
+            nameof(CampusSpeedTestUrl),
+            nameof(InternetSpeedTestUrl),
+            nameof(UpdateChannelIndex));
+    }
+
     /// <summary>重新加载配置文件并刷新体检结果。</summary>
     public void ReloadConfig()
     {
         try
         {
             _core.ReloadOptions();
+            LoadFromOptions();
             UpdateConfigCheckText();
 
-            // 热重载可能改了更新通道，下拉框要跟着回到磁盘上的真实值
-            int channelIndex = _core.Options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
-            if (channelIndex != _updateChannelIndex)
-            {
-                SetProperty(ref _updateChannelIndex, channelIndex);
-            }
             ShowStatus(
                 "配置已重新加载",
                 "认证服务器、网络探测、DNS 与更新通道设置已生效；SNI 修复与 hosts 需重新开关一次。",
@@ -737,32 +761,11 @@ public sealed class SettingsViewModel : ObservableObject
     {
         SettingsSaveResult result = _core.Settings.ResetToDefaults(new AppOptions());
         _core.ConfigWatcher.NotifySelfWrite();
-        AppOptions defaults = new();
-        defaults.Normalize();
-
-        _authHost = defaults.Auth.Host;
-        _authPort = defaults.Auth.Port;
-        _loginPath = defaults.Auth.LoginPath;
-        _httpTimeoutSeconds = defaults.Auth.HttpTimeoutSeconds.ToString();
-        _campusSpeedTestUrl = defaults.Tools.CampusSpeedTestUrl;
-        _internetSpeedTestUrl = defaults.Tools.InternetSpeedTestUrl;
-
-        // 恢复默认配置时开发者日志随之关闭（默认 false）；内存配置同步，避免之后保存时把旧值写回
-        _developerLog = defaults.Logging.DeveloperLog;
-        _core.Options.Logging.DeveloperLog = _developerLog;
-        _core.Log.SetVerbose(_developerLog);
-
-        OnPropertiesChanged(
-            nameof(AuthHost),
-            nameof(AuthPort),
-            nameof(LoginPath),
-            nameof(HttpTimeoutSeconds),
-            nameof(DeveloperLog),
-            nameof(CampusSpeedTestUrl),
-            nameof(InternetSpeedTestUrl));
 
         if (!result.Succeeded)
         {
+            // 磁盘没被完整重置：内存配置与界面都保持原样，否则下一次保存会把默认值写回，
+            // 覆盖掉磁盘上仍然完好的用户配置。
             ShowStatus(
                 "恢复默认配置失败",
                 $"{result.ErrorMessage}。重启后可能不会保留默认值；已保存的凭据未被删除。",
@@ -770,7 +773,16 @@ public sealed class SettingsViewModel : ObservableObject
             return;
         }
 
-        ShowStatus("已恢复默认配置", "重启应用后生效；已保存的凭据未被删除。", isError: false);
+        // 必须回读：只回填界面字段的话，内存里 DNS/hosts/SNI 等没有绑定到界面的配置小节
+        // 仍是旧值，之后任意一次保存都会把它们原样写回磁盘，把这次重置抵消掉。
+        _core.ReloadOptions();
+        LoadFromOptions();
+        UpdateConfigCheckText();
+
+        ShowStatus(
+            "已恢复默认配置",
+            "默认值已生效；SNI 修复与 hosts 需重新开关一次。已保存的凭据未被删除。",
+            isError: false);
     }
 
     private void ShowStatus(string title, string message, bool isError)

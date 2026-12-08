@@ -72,6 +72,76 @@ public sealed class SettingsViewModelTests
         Assert.IsFalse(viewModel.DeveloperLog, "恢复默认值后开发者日志应随之关闭");
     }
 
+    [TestMethod]
+    public void ReloadConfig_RefillsBoundFieldsFromDisk()
+    {
+        // 外部改了 YAML 并点「重新加载配置」后，界面必须回填新值；
+        // 否则下一次「保存设置」会把界面上的旧值写回磁盘，把外部修改覆盖掉。
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService { DirectoryPath = dir.Path };
+        var services = CreateServices(dir, settings);
+        var viewModel = new SettingsViewModel(services, services, services);
+
+        settings.Options = ExternallyEditedOptions();
+        viewModel.ReloadConfig();
+
+        Assert.AreEqual("10.0.0.9", viewModel.AuthHost);
+        Assert.AreEqual(8443, viewModel.AuthPort);
+        Assert.AreEqual("30", viewModel.HttpTimeoutSeconds);
+        Assert.AreEqual(1, viewModel.UpdateChannelIndex, "热重载后更新通道下拉框要回到磁盘上的真实值");
+    }
+
+    [TestMethod]
+    public void ResetToDefaults_ReplacesInMemoryOptionsSoLaterSaveCannotUndoIt()
+    {
+        // 重置后内存配置必须换成磁盘上的默认值：DNS/hosts/SNI 这些没绑定到界面的配置小节
+        // 若还留着旧值，之后任意一次保存都会把它们写回磁盘，把这次重置抵消掉。
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService { DirectoryPath = dir.Path };
+        var services = CreateServices(dir, settings);
+        var viewModel = new SettingsViewModel(services, services, services);
+
+        AppOptions before = services.Options;
+        viewModel.ResetToDefaults();
+        viewModel.Save();
+
+        Assert.AreNotSame(before, services.Options, "重置后内存配置应换成默认值");
+        Assert.AreSame(settings.LastResetOptions, settings.LastSavedOptions, "保存写回的必须是默认值而不是旧配置");
+    }
+
+    [TestMethod]
+    public void ResetToDefaults_WhenWriteFails_KeepsBoundFieldsAndMemoryOptions()
+    {
+        // 写盘失败时磁盘上的用户配置仍然完好：界面与内存都不能被默认值污染
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService
+        {
+            DirectoryPath = dir.Path,
+            ResetResult = SettingsSaveResult.Fail(new[] { "app.yaml" }, "磁盘只读（测试构造）"),
+        };
+        var services = CreateServices(dir, settings);
+        var viewModel = new SettingsViewModel(services, services, services);
+        string hostBefore = viewModel.AuthHost;
+
+        viewModel.ResetToDefaults();
+
+        Assert.AreEqual(hostBefore, viewModel.AuthHost);
+        Assert.AreEqual("恢复默认配置失败", viewModel.StatusTitle);
+        Assert.IsTrue(viewModel.StatusIsError);
+    }
+
+    /// <summary>外部编辑器改过的一份配置：与默认值在界面上可见的几个字段都不同。</summary>
+    private static AppOptions ExternallyEditedOptions()
+    {
+        var options = new AppOptions();
+        options.Normalize();
+        options.Auth.Host = "10.0.0.9";
+        options.Auth.Port = 8443;
+        options.Auth.HttpTimeoutSeconds = 30;
+        options.Update.Channel = UpdateChannel.Beta;
+        return options;
+    }
+
     /// <summary>设置页需要的依赖：真实的界面偏好存储 + 配置服务替身 + 更新服务替身。</summary>
     private static FakeServices CreateServices(TempDirectory dir, FakeSettingsService settings)
     {
