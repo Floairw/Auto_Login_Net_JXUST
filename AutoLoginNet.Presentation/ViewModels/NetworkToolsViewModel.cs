@@ -73,7 +73,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
 
         ApplyRecommendedCommand = new AsyncRelayCommand(
             () => RunWithBusyAsync(ApplyRecommendedAsync),
-            () => _recommended is not null,
+            () => CanApply,
             LogCommandError("应用推荐 DNS"));
 
         SetAutomaticCommand = new AsyncRelayCommand(
@@ -167,6 +167,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
             if (SetProperty(ref _isMeasuring, value))
             {
                 OnPropertiesChanged(nameof(CanMeasure), nameof(CanApply), nameof(CanResetDns));
+                RaiseNetworkCommandsCanExecute();
             }
         }
     }
@@ -305,6 +306,10 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
 
         OnPropertiesChanged(nameof(CanMeasure), nameof(CanResetDns));
+
+        // 按钮绑定的是 Command 而不是 IsEnabled：只发属性变更不会让 WinUI 重估 CanExecute，
+        // 必须显式通知，否则解析到网卡后按钮仍停在首次绑定时的「不可用」。
+        RaiseNetworkCommandsCanExecute();
     }
 
     /// <summary>
