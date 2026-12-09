@@ -26,6 +26,12 @@ public sealed class SniFixSelfCheckTests
     private static int ExpectedHostsEntryCount(SniFixOptions options)
         => SniFixTargets.BuildHostsEntries(options, options.GetEnabledGroups()).Count;
 
+    /// <summary>默认的「驱动文件在、服务已安装并运行」状态，供不关心驱动的用例复用。</summary>
+    private static readonly SniDriverStatus HealthyDriver = new(
+        FileExists: true,
+        ServiceInstalled: true,
+        ServiceRunning: true);
+
     /// <summary>构造自检实例：默认是「一切正常」的假环境，按需覆盖单项。</summary>
     private static SniFixSelfCheck Create(
         SniFixOptions options,
@@ -33,14 +39,14 @@ public sealed class SniFixSelfCheckTests
         bool portReachable = true,
         HostsState hostsState = HostsState.Applied,
         int hostsEntryCount = 0,
-        bool driverInstalled = true,
+        SniDriverStatus? driverStatus = null,
         Func<SniHostsBlockState>? hostsQuery = null)
         => new(
             options,
             () => new SniProxyStatus(proxyRunning),
             (_, _, _) => Task.FromResult(portReachable),
             hostsQuery ?? (() => new SniHostsBlockState(hostsState, hostsEntryCount)),
-            () => driverInstalled);
+            () => driverStatus ?? HealthyDriver);
 
     private static SniCheckItem Item(SniCheckReport report, string name)
         => report.Items.Single(item => item.Name == name);
@@ -129,7 +135,7 @@ public sealed class SniFixSelfCheckTests
     }
 
     [TestMethod]
-    public async Task RunAsync_NoEnabledGroup_ReportsWarningWithoutError()
+    public async Task RunAsync_NoEnabledGroup_ReportsOkWithoutWarning()
     {
         var options = new SniFixOptions();
         SniFixSelfCheck check = Create(options, proxyRunning: false, hostsState: HostsState.NotApplied);
@@ -137,8 +143,11 @@ public sealed class SniFixSelfCheckTests
         SniCheckReport report = await check.RunAsync();
 
         Assert.IsFalse(report.HasErrors);
-        Assert.AreEqual(SniCheckStatus.Warning, Item(report, SniFixSelfCheck.ConfigCheckName).Status);
-        Assert.IsTrue(report.Summary.Contains("警告", StringComparison.Ordinal));
+        Assert.AreEqual(SniCheckStatus.Ok, Item(report, SniFixSelfCheck.ConfigCheckName).Status);
+        Assert.IsTrue(
+            report.Items.All(item => item.Status == SniCheckStatus.Ok),
+            "未启用分组属正常，不应出现任何警告：" + report.Summary);
+        Assert.AreEqual("5 项通过", report.Summary);
     }
 
     [TestMethod]
@@ -148,11 +157,73 @@ public sealed class SniFixSelfCheckTests
         SniFixSelfCheck check = Create(
             options,
             hostsEntryCount: ExpectedHostsEntryCount(options),
-            driverInstalled: false);
+            driverStatus: new SniDriverStatus(FileExists: false, ServiceInstalled: false, ServiceRunning: false));
 
         SniCheckReport report = await check.RunAsync();
 
-        Assert.AreEqual(SniCheckStatus.Error, Item(report, SniFixSelfCheck.DriverCheckName).Status);
+        SniCheckItem driver = Item(report, SniFixSelfCheck.DriverCheckName);
+        Assert.AreEqual(SniCheckStatus.Error, driver.Status);
+        Assert.IsTrue(driver.Detail.Contains("WinDivert64.sys", StringComparison.Ordinal));
+        Assert.IsTrue(report.HasErrors);
+    }
+
+    [TestMethod]
+    public async Task SelfCheck_WhenDisabled_ReportsAllOk()
+    {
+        SniFixOptions options = EnableGroups(SniFixGroup.UuAccelerator);
+        options.Enabled = false;
+        SniFixSelfCheck check = Create(
+            options,
+            proxyRunning: false,
+            hostsState: HostsState.Unknown);
+
+        SniCheckReport report = await check.RunAsync();
+
+        Assert.AreEqual(5, report.Items.Count);
+        Assert.IsFalse(report.HasErrors);
+        Assert.IsTrue(
+            report.Items.All(item => item.Status == SniCheckStatus.Ok),
+            "总开关关闭时每一项都应是 Ok：" + report.Summary);
+        Assert.AreEqual("5 项通过", report.Summary);
+    }
+
+    [TestMethod]
+    public async Task SelfCheck_WhenDisabledButHostsBlockRemains_ReportsWarning()
+    {
+        SniFixOptions options = EnableGroups(SniFixGroup.UuRemote);
+        options.Enabled = false;
+        SniFixSelfCheck check = Create(
+            options,
+            proxyRunning: false,
+            hostsState: HostsState.Applied,
+            hostsEntryCount: 3);
+
+        SniCheckReport report = await check.RunAsync();
+
+        SniCheckItem hosts = Item(report, SniFixSelfCheck.HostsCheckName);
+        Assert.AreEqual(SniCheckStatus.Warning, hosts.Status);
+        Assert.IsTrue(hosts.Detail.Contains("残留", StringComparison.Ordinal));
+        Assert.IsFalse(report.HasErrors);
+    }
+
+    [TestMethod]
+    public async Task SelfCheck_WhenUuEnabledButDriverServiceMissing_ReportsError()
+    {
+        SniFixOptions options = EnableGroups(SniFixGroup.UuAccelerator);
+        SniFixSelfCheck check = Create(
+            options,
+            hostsEntryCount: ExpectedHostsEntryCount(options),
+            driverStatus: new SniDriverStatus(
+                FileExists: true,
+                ServiceInstalled: false,
+                ServiceRunning: false,
+                Detail: "系统里没有该服务（错误 1060）"));
+
+        SniCheckReport report = await check.RunAsync();
+
+        SniCheckItem driver = Item(report, SniFixSelfCheck.DriverCheckName);
+        Assert.AreEqual(SniCheckStatus.Error, driver.Status);
+        Assert.IsTrue(driver.Detail.Contains("安全软件", StringComparison.Ordinal));
         Assert.IsTrue(report.HasErrors);
     }
 }

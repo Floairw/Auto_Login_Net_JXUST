@@ -66,6 +66,9 @@ public sealed class SniFixService : IAsyncDisposable
     /// <summary>协议伪装层是否在拦截（WinDivert）。</summary>
     public bool IsDisguiseRunning => _disguiser?.IsRunning == true;
 
+    /// <summary>WinDivert 驱动文件与服务的实时状态（自检用，每次读取都现查）。</summary>
+    public SniDriverStatus DriverStatus => WinDivertDriverLoader.QueryDriverStatus();
+
     /// <summary>被拆分首包的 UU 私有协议连接数。</summary>
     public long DisguisedTcpConnections => _disguiser?.TcpFragmentedConnections ?? 0;
 

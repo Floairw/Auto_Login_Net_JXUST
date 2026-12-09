@@ -73,6 +73,17 @@ public sealed record SniProxyStatus(
 /// <param name="EntryCount">块内实际条目数。</param>
 public sealed record SniHostsBlockState(HostsState State, int EntryCount);
 
+/// <summary>WinDivert 驱动的文件与服务状态，由调用方通过委托提供。</summary>
+/// <param name="FileExists">程序目录下是否存在 WinDivert64.sys。</param>
+/// <param name="ServiceInstalled">系统里是否注册了 WinDivert 服务。</param>
+/// <param name="ServiceRunning">服务是否处于运行状态。</param>
+/// <param name="Detail">查询失败时的简短原因，便于排障。</param>
+public sealed record SniDriverStatus(
+    bool FileExists,
+    bool ServiceInstalled,
+    bool ServiceRunning,
+    string Detail = "");
+
 /// <summary>
 /// SNI 修复自检：只做判断，不启停代理、不写 hosts、不加载驱动、不调用 sc/netstat。
 /// 外部状态全部由构造函数注入的委托提供，因此可以在没有驱动、没有管理员权限的环境里完整跑一遍。
@@ -108,25 +119,25 @@ public sealed class SniFixSelfCheck
     private readonly Func<SniProxyStatus> _queryProxyStatus;
     private readonly Func<string, int, CancellationToken, Task<bool>> _probePortAsync;
     private readonly Func<SniHostsBlockState> _queryHostsBlock;
-    private readonly Func<bool> _isWinDivertInstalled;
+    private readonly Func<SniDriverStatus> _queryDriverStatus;
 
     /// <param name="options">SNI 修复配置。</param>
     /// <param name="queryProxyStatus">查询分片代理状态（是否运行、监听地址与端口）。</param>
     /// <param name="probePortAsync">对监听地址与端口做一次 TCP 连接探测，能连上返回 true。</param>
     /// <param name="queryHostsBlock">查询 hosts 托管块的状态与条目数。</param>
-    /// <param name="isWinDivertInstalled">查询 WinDivert 驱动服务是否存在。</param>
+    /// <param name="queryDriverStatus">查询 WinDivert 驱动文件与服务的状态。</param>
     public SniFixSelfCheck(
         SniFixOptions options,
         Func<SniProxyStatus> queryProxyStatus,
         Func<string, int, CancellationToken, Task<bool>> probePortAsync,
         Func<SniHostsBlockState> queryHostsBlock,
-        Func<bool> isWinDivertInstalled)
+        Func<SniDriverStatus> queryDriverStatus)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _queryProxyStatus = queryProxyStatus ?? throw new ArgumentNullException(nameof(queryProxyStatus));
         _probePortAsync = probePortAsync ?? throw new ArgumentNullException(nameof(probePortAsync));
         _queryHostsBlock = queryHostsBlock ?? throw new ArgumentNullException(nameof(queryHostsBlock));
-        _isWinDivertInstalled = isWinDivertInstalled ?? throw new ArgumentNullException(nameof(isWinDivertInstalled));
+        _queryDriverStatus = queryDriverStatus ?? throw new ArgumentNullException(nameof(queryDriverStatus));
     }
 
     /// <summary>依次执行全部检查项并返回报告；单项异常不影响其余检查。</summary>
@@ -181,15 +192,16 @@ public sealed class SniFixSelfCheck
 
     private SniCheckItem CheckConfig(IReadOnlyList<SniFixGroup> groups)
     {
+        // 未启用是用户的正常选择，不是配置问题：只说明现状，不给出警告
         if (!_options.Enabled)
         {
-            return new SniCheckItem(ConfigCheckName, SniCheckStatus.Warning,
+            return new SniCheckItem(ConfigCheckName, SniCheckStatus.Ok,
                 "SNI 修复总开关已关闭，功能未启用（属正常）");
         }
 
         if (groups.Count == 0)
         {
-            return new SniCheckItem(ConfigCheckName, SniCheckStatus.Warning,
+            return new SniCheckItem(ConfigCheckName, SniCheckStatus.Ok,
                 "未启用任何分组，SNI 修复不会生效（属正常）");
         }
 
@@ -272,10 +284,11 @@ public sealed class SniFixSelfCheck
 
         if (groups.Count == 0)
         {
-            return block.State == HostsState.NotApplied
-                ? new SniCheckItem(HostsCheckName, SniCheckStatus.Ok, "未启用分组，托管块不存在（属正常）")
-                : new SniCheckItem(HostsCheckName, SniCheckStatus.Warning,
-                    $"未启用分组，但托管块仍存在（{block.EntryCount} 条），应移除");
+            // 未启用时只对「确有残留块」告警：读不到 hosts（Unknown）与功能无关，不应算问题
+            return block.State is HostsState.Applied or HostsState.Outdated
+                ? new SniCheckItem(HostsCheckName, SniCheckStatus.Warning,
+                    $"未启用分组，但 hosts 托管块仍有残留（{block.EntryCount} 条），应移除")
+                : new SniCheckItem(HostsCheckName, SniCheckStatus.Ok, "未启用分组，未接管 hosts（属正常）");
         }
 
         if (block.State == HostsState.NotApplied)
@@ -304,19 +317,40 @@ public sealed class SniFixSelfCheck
 
     private SniCheckItem CheckDriver(IReadOnlyList<SniFixGroup> groups)
     {
-        if (_isWinDivertInstalled())
+        // 协议伪装只在启用 UU 加速器分组时启动，见 SniFixService.EnsureProxyAsync
+        if (!groups.Contains(SniFixGroup.UuAccelerator))
         {
-            return new SniCheckItem(DriverCheckName, SniCheckStatus.Ok,
-                $"驱动服务 {WinDivertDriverLoader.ServiceName} 已安装");
+            return new SniCheckItem(DriverCheckName, SniCheckStatus.Ok, "未启用 UU 分组，跳过驱动检查");
         }
 
-        // 协议伪装只在启用 UU 加速器分组时启动，见 SniFixService.EnsureProxyAsync
-        return groups.Contains(SniFixGroup.UuAccelerator)
-            ? new SniCheckItem(DriverCheckName, SniCheckStatus.Error,
-                $"驱动服务 {WinDivertDriverLoader.ServiceName} 缺失，UU 加速器分组已启用，协议伪装无法启动")
-            : new SniCheckItem(DriverCheckName, SniCheckStatus.Warning,
-                $"驱动服务 {WinDivertDriverLoader.ServiceName} 缺失，UU 协议伪装不可用（当前分组不需要，属正常）");
+        SniDriverStatus status = _queryDriverStatus();
+
+        // 只看文件不够：安全软件常允许文件落地却拦住服务安装或驱动加载，文件在而服务起不来时伪装层必然失败
+        if (!status.FileExists)
+        {
+            return new SniCheckItem(DriverCheckName, SniCheckStatus.Error,
+                "程序目录下缺少 WinDivert64.sys，可能被安全软件删除或隔离，UU 加速器分组的协议伪装无法启动");
+        }
+
+        if (!status.ServiceInstalled)
+        {
+            return new SniCheckItem(DriverCheckName, SniCheckStatus.Error,
+                "驱动服务未安装，可能被安全软件拦截" + DescribeDriverDetail(status));
+        }
+
+        if (!status.ServiceRunning)
+        {
+            return new SniCheckItem(DriverCheckName, SniCheckStatus.Error,
+                "驱动服务未运行，可能被安全软件拦截或启动失败" + DescribeDriverDetail(status));
+        }
+
+        return new SniCheckItem(DriverCheckName, SniCheckStatus.Ok,
+            $"驱动 {WinDivertDriverLoader.ServiceName} 已安装并正在运行");
     }
+
+    /// <summary>把驱动查询的简短原因拼到说明之后；没有原因时返回空串。</summary>
+    private static string DescribeDriverDetail(SniDriverStatus status)
+        => string.IsNullOrWhiteSpace(status.Detail) ? string.Empty : $"（{status.Detail}）";
 
     /// <summary>完整域名（至少两段），每段 1..63 个字母数字或连字符，且不以连字符开头结尾。</summary>
     private static bool IsValidDomainName(string host)

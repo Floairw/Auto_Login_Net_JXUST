@@ -308,7 +308,7 @@ public sealed partial class SniFixViewModel : ObservableObject
             () => new SniProxyStatus(_core.SniFix.IsRunning, _core.SniFix.ListenAddress, _core.SniFix.ListenPort),
             ProbeProxyPortAsync,
             () => new SniHostsBlockState(info.State, entries.Count),
-            () => File.Exists(Path.Combine(AppContext.BaseDirectory, "WinDivert64.sys")));
+            () => _core.SniFix.DriverStatus);
 
         SniCheckReport report = await checker.RunAsync().ConfigureAwait(true);
 

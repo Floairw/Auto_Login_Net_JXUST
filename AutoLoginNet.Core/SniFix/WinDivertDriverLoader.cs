@@ -24,6 +24,9 @@ public static class WinDivertDriverLoader
     /// <summary>驱动服务名，与 WinDivert 内部使用的一致。</summary>
     public const string ServiceName = "WinDivert";
 
+    /// <summary>驱动文件名：随程序分发，位于程序目录。</summary>
+    public const string DriverFileName = "WinDivert64.sys";
+
     /// <summary>sc qc 的查询结果：服务不存在、存在但配置读不到、读到配置。</summary>
     private enum ServiceQueryOutcome
     {
@@ -108,6 +111,42 @@ public static class WinDivertDriverLoader
             577 => "驱动签名校验失败。请确认程序目录下的 WinDivert64.sys 未被修改。",
             _ => $"驱动加载失败（错误码 {errorCode}）。",
         };
+
+    /// <summary>
+    /// 查询驱动文件与 WinDivert 服务的真实状态。
+    /// <para>
+    /// 只判断文件存在会漏掉最常见的一类故障：安全软件允许文件落地，却拦住了服务安装或驱动加载，
+    /// 此时文件在、协议伪装层却起不来。因此这里再用 sc query 确认服务的安装与运行状态。
+    /// </para>
+    /// </summary>
+    public static SniDriverStatus QueryDriverStatus()
+    {
+        string driverPath = Path.Combine(AppContext.BaseDirectory, DriverFileName);
+        bool fileExists = File.Exists(driverPath);
+
+        ProcessOutcome outcome = ProcessRunner.Run("sc.exe", new[] { "query", ServiceName }, ScTimeoutMs);
+        string output = outcome.StdOut + outcome.StdErr;
+
+        if (outcome.Succeeded)
+        {
+            // 中文系统的 sc 会把状态括注成「正在运行」，英文与中文两种写法都要认
+            bool running = output.Contains("RUNNING", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("正在运行", StringComparison.Ordinal);
+            return new SniDriverStatus(fileExists, ServiceInstalled: true, ServiceRunning: running);
+        }
+
+        // 1060 是「指定的服务未安装」，属于正常缺失，不算查询失败
+        if (output.Contains("1060", StringComparison.Ordinal))
+        {
+            return new SniDriverStatus(fileExists, ServiceInstalled: false, ServiceRunning: false,
+                "系统里没有该服务（错误 1060）");
+        }
+
+        string reason = string.IsNullOrWhiteSpace(outcome.Diagnostic)
+            ? $"sc query 失败（退出码 {outcome.ExitCode}）"
+            : $"sc query 失败（退出码 {outcome.ExitCode}）：{outcome.Diagnostic}";
+        return new SniDriverStatus(fileExists, ServiceInstalled: false, ServiceRunning: false, reason);
+    }
 
     /// <summary>查询服务配置并取 BINARY_PATH_NAME，同时区分「服务不存在」与「读不到配置」。</summary>
     private static ServiceQueryOutcome QueryServiceBinaryPath(out string? binaryPath)
