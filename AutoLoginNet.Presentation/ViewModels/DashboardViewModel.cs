@@ -785,7 +785,7 @@ public sealed partial class DashboardViewModel : ObservableObject
             Stage = LoginStage.Succeeded;
             StatusTitle = result.Title;
             StatusMessage = result.Status == LoginStatus.AlreadyOnline
-                ? "该账号已经在线上，无需重复登录。已同时保存本次登录凭据（当前 IP 已在线，密码未经服务器校验）。"
+                ? "该账号已经在线上，无需重复登录。已同时保存本次登录凭据。"
                 : $"认证成功，耗时 {result.Elapsed.TotalMilliseconds:F0} ms。";
             _connectivity.MarkOnline();
 
