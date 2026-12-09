@@ -375,3 +375,5 @@ Setup/obj/
 Setup/Runtime/
 /.dsh-ops
 /.agents/audit-reports
+# 智能体工作树（并行会话的临时 checkout，不入库）
+/.agents/
