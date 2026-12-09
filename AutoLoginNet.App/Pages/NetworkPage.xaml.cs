@@ -21,9 +21,9 @@ public sealed partial class NetworkPage : Page
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
 
         // 刷新命令改在视图模型里执行，下拉选中项只能由属性变更驱动对齐；内联委托不额外增加命名事件处理器。
-        ViewModel.PropertyChanged += (_, args) =>
+        ViewModel.Adapter.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName != nameof(NetworkToolsViewModel.Adapter.PreferredAdapterName))
+            if (args.PropertyName != nameof(AdapterToolsViewModel.PreferredAdapterName))
             {
                 return;
             }
@@ -55,6 +55,7 @@ public sealed partial class NetworkPage : Page
                 if (firstLoad)
                 {
                     await ViewModel.InitializeAsync();
+                    SyncAdapterSelection();
                     return;
                 }
 
