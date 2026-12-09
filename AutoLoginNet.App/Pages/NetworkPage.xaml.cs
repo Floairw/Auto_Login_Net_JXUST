@@ -23,7 +23,7 @@ public sealed partial class NetworkPage : Page
         // 刷新命令改在视图模型里执行，下拉选中项只能由属性变更驱动对齐；内联委托不额外增加命名事件处理器。
         ViewModel.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName != nameof(NetworkToolsViewModel.PreferredAdapterName))
+            if (args.PropertyName != nameof(NetworkToolsViewModel.Adapter.PreferredAdapterName))
             {
                 return;
             }
@@ -59,8 +59,8 @@ public sealed partial class NetworkPage : Page
                 }
 
                 // 离开/回到校园网时程序会自动暂停或恢复 hosts 与 SNI，开关必须按真实状态回写
-                await ViewModel.RefreshHostsAsync();
-                await ViewModel.RefreshSniFixAsync();
+                await ViewModel.Hosts.RefreshHostsAsync();
+                await ViewModel.Sni.RefreshSniFixAsync();
             }
             finally
             {
@@ -75,9 +75,9 @@ public sealed partial class NetworkPage : Page
         _suppressAdapterSelection = true;
         try
         {
-            AdapterCombo.SelectedItem = ViewModel.AdapterOptions.FirstOrDefault(
-                    c => string.Equals(c.Name ?? string.Empty, ViewModel.PreferredAdapterName, StringComparison.OrdinalIgnoreCase))
-                ?? ViewModel.AdapterOptions.FirstOrDefault();
+            AdapterCombo.SelectedItem = ViewModel.Adapter.AdapterOptions.FirstOrDefault(
+                    c => string.Equals(c.Name ?? string.Empty, ViewModel.Adapter.PreferredAdapterName, StringComparison.OrdinalIgnoreCase))
+                ?? ViewModel.Adapter.AdapterOptions.FirstOrDefault();
         }
         finally
         {
@@ -100,14 +100,14 @@ public sealed partial class NetworkPage : Page
     }
 
     private void HostsToggle_Toggled(object sender, RoutedEventArgs e)
-        => ToggleWithWriteBack(sender, "设置 hosts 托管块时出错", "hosts", isOn => ViewModel.ToggleHostsAsync(isOn));
+        => ToggleWithWriteBack(sender, "设置 hosts 托管块时出错", "hosts", isOn => ViewModel.Hosts.ToggleHostsAsync(isOn));
 
     private void SniUu_Toggled(object sender, RoutedEventArgs e)
-        => ToggleWithWriteBack(sender, "设置 SNI 修复分组时出错", "SNI修复", isOn => ViewModel.ToggleSniFixUuAsync(isOn));
+        => ToggleWithWriteBack(sender, "设置 SNI 修复分组时出错", "SNI修复", isOn => ViewModel.Sni.ToggleSniFixUuAsync(isOn));
 
     private void SniTencentHttpDns_Toggled(object sender, RoutedEventArgs e)
         => ToggleWithWriteBack(sender, "设置 SNI 修复分组时出错", "SNI修复",
-            isOn => ViewModel.ToggleSniFixGroupAsync(SniFixGroup.TencentHttpDns, isOn));
+            isOn => ViewModel.Sni.ToggleSniFixGroupAsync(SniFixGroup.TencentHttpDns, isOn));
 
     /// <summary>开关事件：先记下用户意图再交给视图模型排队，最后按真实状态回写开关。</summary>
     private void ToggleWithWriteBack(object sender, string operation, string category, Func<bool, Task> apply)
@@ -135,9 +135,9 @@ public sealed partial class NetworkPage : Page
     /// <summary>把三个开关回写为视图模型里的真实状态（写入失败时尤其重要）。</summary>
     private void WriteToggles()
     {
-        HostsToggle.IsOn = ViewModel.HostsIsOn;
-        SniUuToggle.IsOn = ViewModel.SniFixUu;
-        SniTencentHttpDnsToggle.IsOn = ViewModel.SniFixTencentHttpDns;
+        HostsToggle.IsOn = ViewModel.Hosts.HostsIsOn;
+        SniUuToggle.IsOn = ViewModel.Sni.SniFixUu;
+        SniTencentHttpDnsToggle.IsOn = ViewModel.Sni.SniFixTencentHttpDns;
     }
 
     /// <summary>用记事本打开 hosts 文件，并确保记事本具有管理员权限（否则无法保存修改）。</summary>

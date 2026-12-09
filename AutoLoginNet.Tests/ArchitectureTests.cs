@@ -31,7 +31,11 @@ public sealed class ArchitectureTests
         string root = FindRepositoryRoot();
         var budgets = new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["AutoLoginNet.Presentation/ViewModels/NetworkToolsViewModel.cs"] = 1000,
+            ["AutoLoginNet.Presentation/ViewModels/NetworkToolsViewModel.cs"] = 400,
+            ["AutoLoginNet.Presentation/ViewModels/AdapterToolsViewModel.cs"] = 450,
+            ["AutoLoginNet.Presentation/ViewModels/DnsToolsViewModel.cs"] = 420,
+            ["AutoLoginNet.Presentation/ViewModels/SniFixViewModel.cs"] = 500,
+            ["AutoLoginNet.Presentation/ViewModels/HostsToolsViewModel.cs"] = 320,
             ["AutoLoginNet.Presentation/ViewModels/SettingsViewModel.cs"] = 750,
             ["AutoLoginNet.App/MainWindow.xaml.cs"] = 800,
             ["AutoLoginNet.App/AppServices.cs"] = 650,

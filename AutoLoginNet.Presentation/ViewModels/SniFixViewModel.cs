@@ -1,28 +1,54 @@
+using System.Threading;
+
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Hosts;
+using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.SniFix;
+
 using CommunityToolkit.Mvvm.Input;
+
+// 项目基类与 CommunityToolkit 的 ObservableObject 同名：显式指向项目基类，避免二义性。
+using ObservableObject = AutoLoginNet.Presentation.Mvvm.ObservableObject;
 
 namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>
-/// 网络工具页的「游戏平台 SNI 修复」部分：三个分组开关、hosts 接管状态与分片代理状态。
+/// 网络工具页的「游戏平台 SNI 修复」视图模型：分组开关、hosts 接管状态与分片代理状态。
 /// <para>
-/// 拆成独立文件而不是继续堆在主视图模型里：DNS、测速、诊断、hosts 已经各占一段，
-/// 这块功能自带服务（SniFixService）与提权子命令，单独放更好读也更好改。
+/// 从 NetworkToolsViewModel 拆成独立视图模型：本功能自带服务（SniFixService）与提权子命令，
+/// 单独成类后不再依赖根视图模型里的其它成员。
+/// </para>
+/// <para>
+/// 改系统网络设置（hosts）必须与 DNS、网卡跃点等操作互斥，因此写入统一走构造注入的
+/// <see cref="NetworkWriteGate"/>；本功能内的连续开关点击仍用私有排队闸保证按序执行。
 /// </para>
 /// </summary>
-public sealed partial class NetworkToolsViewModel
+public sealed partial class SniFixViewModel : ObservableObject
 {
+    private readonly ICoreServices _core;
+    private readonly IUiServices _ui;
+    private readonly NetworkWriteGate _gate;
+
     private string _sniFixStatus = "正在读取 SNI 修复状态…";
     private HostsState _sniFixHostsState = HostsState.Unknown;
 
     /// <summary>
-    /// SNI 开关操作的排队闸：视图模型同一时间只接受一次网络写入。
+    /// SNI 开关操作的排队闸：同一时间只接受一次开关写入。
     /// <para>两个开关各自独立，后到的点击排队执行而不是被丢弃。</para>
     /// </summary>
     private readonly SemaphoreSlim _sniFixToggleGate = new(1, 1);
+
+    /// <summary>构造视图模型：依赖全部由外部注入。</summary>
+    /// <param name="core">基础服务：SNI、hosts、配置与日志。</param>
+    /// <param name="ui">界面服务：忙碌条。</param>
+    /// <param name="gate">与 DNS、网卡、hosts 等网络写入共享的互斥闸。</param>
+    public SniFixViewModel(ICoreServices core, IUiServices ui, NetworkWriteGate gate)
+    {
+        _core = core ?? throw new ArgumentNullException(nameof(core));
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+    }
 
     /// <summary>配置是否允许使用该功能（关闭时整块卡片隐藏）。</summary>
     public bool SniFixFeatureEnabled => _core.SniFix.FeatureEnabled;
@@ -103,9 +129,10 @@ public sealed partial class NetworkToolsViewModel
     /// 顺序不能反：hosts 指向本机后，域名只会连到代理；代理没起来时接管反而是断网。
     /// 因此服务在代理启动失败时不写 hosts，失败原因显示在界面上。
     /// </para>
+    /// <para>互斥改用共享的网络写入闸：与 DNS、跃点、hosts 的修改同一时间只允许一个。</para>
     /// </summary>
     public Task SetSniFixGroupAsync(SniFixGroup group, bool enabled)
-        => RunExclusiveAsync(
+        => _gate.RunAsync(
             () => SetSniFixGroupCoreAsync(group, enabled),
             message => SniFixStatus = message);
 
@@ -137,7 +164,7 @@ public sealed partial class NetworkToolsViewModel
 
     /// <summary>UU 合并开关（加速器 + 远程一起开关）。</summary>
     public Task SetSniFixUuAsync(bool enabled)
-        => RunExclusiveAsync(
+        => _gate.RunAsync(
             () => SetSniFixUuCoreAsync(enabled),
             message => SniFixStatus = message);
 
@@ -208,6 +235,8 @@ public sealed partial class NetworkToolsViewModel
             _core.Log.Error($"保存 SNI 修复开关失败：{save.ErrorMessage}", "SNI修复");
         }
 
+        // 开关状态变化后主动通知：界面绑定与页面开关回写都读取这两个属性，
+        // 排队期间开关可能被上一次操作改回旧值；这里对应原页面 WriteToggles 的回写时机。
         OnPropertiesChanged(
             nameof(SniFixUu),
             nameof(SniFixTencentHttpDns),

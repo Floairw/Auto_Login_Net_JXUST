@@ -25,9 +25,9 @@ public sealed class NetworkToolsViewModelTests
 
         var viewModel = new NetworkToolsViewModel(services, services, services);
 
-        await viewModel.ApplyRecommendedAsync();
+        await viewModel.Dns.ApplyRecommendedAsync();
 
-        Assert.AreEqual("请先完成 DNS 延迟测试。", viewModel.DnsStatus);
+        Assert.AreEqual("请先完成 DNS 延迟测试。", viewModel.Dns.DnsStatus);
         Assert.AreEqual(0, dns.ApplyCount, "没有推荐值时不应改动网卡的 DNS");
     }
 
@@ -42,9 +42,9 @@ public sealed class NetworkToolsViewModelTests
 
         var viewModel = new NetworkToolsViewModel(services, services, services);
 
-        await viewModel.SetSystemPreferredAsync();
+        await viewModel.Adapter.SetSystemPreferredAsync();
 
-        StringAssert.Contains(viewModel.AdapterPriorityStatus, "无法设为系统首选");
+        StringAssert.Contains(viewModel.Adapter.AdapterPriorityStatus, "无法设为系统首选");
         Assert.AreEqual(0, priority.ApplyCount, "没有网卡时不应去改系统跃点");
     }
 
@@ -57,11 +57,11 @@ public sealed class NetworkToolsViewModelTests
         services.AdapterPriority = priority;
 
         var viewModel = new NetworkToolsViewModel(services, services, services);
-        Assert.IsFalse(viewModel.CanRestoreAdapterPriority, "没有快照时「恢复」不应可用");
+        Assert.IsFalse(viewModel.Adapter.CanRestoreAdapterPriority, "没有快照时「恢复」不应可用");
 
-        await viewModel.RestoreAdapterPriorityAsync();
+        await viewModel.Adapter.RestoreAdapterPriorityAsync();
 
-        StringAssert.Contains(viewModel.AdapterPriorityStatus, "没有可恢复的跃点记录");
+        StringAssert.Contains(viewModel.Adapter.AdapterPriorityStatus, "没有可恢复的跃点记录");
         Assert.AreEqual(0, priority.RestoreCount);
     }
 
@@ -75,9 +75,9 @@ public sealed class NetworkToolsViewModelTests
         services.HostsFile = hosts;
 
         var viewModel = new NetworkToolsViewModel(services, services, services);
-        Assert.IsFalse(viewModel.HostsFeatureEnabled, "配置应关闭 hosts 功能");
+        Assert.IsFalse(viewModel.Hosts.HostsFeatureEnabled, "配置应关闭 hosts 功能");
 
-        await viewModel.SetHostsEnabledAsync(true);
+        await viewModel.Hosts.SetHostsEnabledAsync(true);
 
         Assert.AreEqual(0, hosts.ApplyCount, "hosts 功能关闭时不应写入托管块");
         Assert.AreEqual(0, hosts.RestoreCount);
@@ -91,10 +91,10 @@ public sealed class NetworkToolsViewModelTests
         var services = CreateServices(dir, hostsEnabled: true);
         var viewModel = new NetworkToolsViewModel(services, services, services);
 
-        await viewModel.SetHostsEnabledAsync(true);
+        await viewModel.Hosts.SetHostsEnabledAsync(true);
         Assert.AreEqual(true, services.UiSettings.Current.CampusHostsPreferred);
 
-        await viewModel.SetHostsEnabledAsync(false);
+        await viewModel.Hosts.SetHostsEnabledAsync(false);
         Assert.AreEqual(false, services.UiSettings.Current.CampusHostsPreferred);
 
         // 偏好必须落盘：重启后守卫仍按用户选择恢复
@@ -139,7 +139,7 @@ public sealed class NetworkToolsViewModelTests
         var log = (RecordingLogService)services.Log;
         var viewModel = new NetworkToolsViewModel(services, services, services);
 
-        await viewModel.RunSniSelfCheckAsync();
+        await viewModel.Sni.RunSniSelfCheckAsync();
 
         Assert.IsTrue(
             log.Entries.Any(e => e.Message.Contains("SNI 自检·", StringComparison.Ordinal)),
@@ -147,7 +147,7 @@ public sealed class NetworkToolsViewModelTests
         Assert.IsTrue(
             log.Entries.Any(e => e.Message.Contains("SNI 修复自检完成", StringComparison.Ordinal)),
             "自检总结应写入日志");
-        Assert.IsTrue(viewModel.SniFixStatus.StartsWith("自检：", StringComparison.Ordinal));
+        Assert.IsTrue(viewModel.Sni.SniFixStatus.StartsWith("自检：", StringComparison.Ordinal));
     }
 
     /// <summary>Ping 挂起直到测试放行：用于验证执行期间的互斥。</summary>
