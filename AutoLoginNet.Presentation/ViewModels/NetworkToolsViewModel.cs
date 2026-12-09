@@ -166,6 +166,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     partial void OnIsPingingChanged(bool value)
     {
         OnPropertyChanged(nameof(CanPing));
+        PingCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>是否可以执行连通性测试。</summary>
@@ -174,6 +175,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     /// <summary>测试目标变化后刷新「连通性测试」按钮可用性。</summary>
     partial void OnPingTargetChanged(string value)
     {
+        PingCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanPing));
     }
 
@@ -541,6 +543,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         ApplyRecommendedCommand.NotifyCanExecuteChanged();
         SetSystemPreferredCommand.NotifyCanExecuteChanged();
         RestoreAdapterPriorityCommand.NotifyCanExecuteChanged();
+        PingCommand.NotifyCanExecuteChanged();
     }
 
     private Action<Exception> LogCommandError(string operation)
@@ -706,6 +709,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     }
 
     /// <summary>读取 hosts 当前状态。</summary>
+    [RelayCommand]
     public async Task RefreshHostsAsync()
     {
         if (!HostsFeatureEnabled)
@@ -779,6 +783,28 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 开关 hosts 托管块：与真实状态一致时说明是 OneWay 回写触发，直接忽略。
+    /// <para>界面回写真实状态会再次触发 Toggled，先比对再操作，避免把刚还原的内容又写回去。</para>
+    /// </summary>
+    public async Task ToggleHostsAsync(bool isOn)
+    {
+        if (isOn == HostsIsOn)
+        {
+            return;
+        }
+
+        _ui.Busy.SetBusy(true);
+        try
+        {
+            await SetHostsEnabledAsync(isOn);
+        }
+        finally
+        {
+            _ui.Busy.SetBusy(false);
+        }
+    }
+
     /// <summary>最近一次 hosts 备份的说明（用于确认对话框）；没有备份时返回 null。</summary>
     public string? DescribeLatestHostsBackup()
     {
@@ -818,7 +844,65 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         return result.Success;
     }
 
+    // ---------------- 页面命令：打开目录、测速页与刷新网卡 ----------------
+
+    /// <summary>打开日志目录（三个状态提示条里的同名动作共用）。</summary>
+    [RelayCommand]
+    public void OpenLogFolder() => _ui.Shell.OpenFolder(AppPaths.LogDirectory);
+
+    /// <summary>打开校园内网测速页；地址未配置时提示去设置里填写，而不是静默无反应。</summary>
+    [RelayCommand]
+    public async Task OpenCampusSpeedTestAsync()
+    {
+        try
+        {
+            string url = _core.Options.Tools.CampusSpeedTestUrl;
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                await _ui.Dialog.ShowMessageAsync(
+                    "尚未配置内网测速地址",
+                    "校园内网测速页地址因校而异，请在「设置 → 工具」中填写后再试。");
+                return;
+            }
+
+            _ui.Shell.OpenUrl(url);
+        }
+        catch (Exception ex)
+        {
+            _core.Log.Error($"打开内网测速页失败：{ex}", "网络工具");
+        }
+    }
+
+    /// <summary>打开外网测速页。</summary>
+    [RelayCommand]
+    public void OpenInternetSpeedTest()
+    {
+        try
+        {
+            _ui.Shell.OpenUrl(_core.Options.Tools.InternetSpeedTestUrl);
+        }
+        catch (Exception ex)
+        {
+            _core.Log.Error($"打开外网测速页失败：{ex}", "网络工具");
+        }
+    }
+
+    /// <summary>刷新网卡与 DNS：下拉选中项由页面监听 <see cref="PreferredAdapterName"/> 自行对齐。</summary>
+    [RelayCommand]
+    public async Task RefreshAdaptersAsync()
+    {
+        try
+        {
+            await InitializeAsync();
+        }
+        catch (Exception ex)
+        {
+            _core.Log.Error($"刷新网卡与 DNS 时出错：{ex}", "网络工具");
+        }
+    }
+
     /// <summary>Ping 指定目标。</summary>
+    [RelayCommand(CanExecute = nameof(CanPing))]
     public async Task PingAsync()
     {
         // 连点会并发 ping，最后完成的那个覆盖结果：执行期间直接忽略新的请求

@@ -220,7 +220,7 @@
                         Severity="Informational"
                         Message="{x:Bind ViewModel.DnsStatus, Mode=OneWay}">
                         <InfoBar.ActionButton>
-                            <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                            <HyperlinkButton Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogFolderCommand}" />
                         </InfoBar.ActionButton>
                     </InfoBar>
                 </StackPanel>
@@ -297,12 +297,12 @@
                         Severity="Informational"
                         Message="{x:Bind ViewModel.HostsStatus, Mode=OneWay}">
                         <InfoBar.ActionButton>
-                            <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                            <HyperlinkButton Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogFolderCommand}" />
                         </InfoBar.ActionButton>
                     </InfoBar>
 
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button Content="刷新状态" Click="RefreshHosts_Click" />
+                        <Button Content="刷新状态" Command="{x:Bind ViewModel.RefreshHostsCommand}" />
                         <Button Content="修改 hosts 文件" Click="EditHosts_Click" />
                         <Button Content="从最近备份还原" Command="{x:Bind ViewModel.RestoreHostsBackupCommand}" />
                     </StackPanel>
@@ -417,13 +417,13 @@
                         Severity="Informational"
                         Message="{x:Bind ViewModel.SniFixStatus, Mode=OneWay}">
                         <InfoBar.ActionButton>
-                            <HyperlinkButton Content="打开日志目录" Click="OpenLogFolder_Click" />
+                            <HyperlinkButton Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogFolderCommand}" />
                         </InfoBar.ActionButton>
                     </InfoBar>
 
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button Content="刷新状态" Click="RefreshSniFix_Click" />
-                        <Button Content="自检" Click="RunSniSelfCheck_Click" />
+                        <Button Content="刷新状态" Command="{x:Bind ViewModel.RefreshSniFixCommand}" />
+                        <Button Content="自检" Command="{x:Bind ViewModel.RunSniSelfCheckCommand}" />
                         <Button Content="修改 hosts 文件" Click="EditHosts_Click" />
                     </StackPanel>
 
@@ -458,11 +458,10 @@
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button
                                 Content="开始测试"
-                                Click="Ping_Click"
-                                IsEnabled="{x:Bind ViewModel.CanPing, Mode=OneWay}" />
+                                Command="{x:Bind ViewModel.PingCommand}" />
                             <Button
                                 Content="刷新网卡与 DNS"
-                                Click="RefreshAdapter_Click" />
+                                Command="{x:Bind ViewModel.RefreshAdaptersCommand}" />
                         </StackPanel>
 
                         <TextBlock
@@ -480,11 +479,11 @@
                         <Button
                             Content="校园内网测速"
                             HorizontalAlignment="Stretch"
-                            Click="CampusSpeedTest_Click" />
+                            Command="{x:Bind ViewModel.OpenCampusSpeedTestCommand}" />
                         <Button
                             Content="外网测速"
                             HorizontalAlignment="Stretch"
-                            Click="InternetSpeedTest_Click" />
+                            Command="{x:Bind ViewModel.OpenInternetSpeedTestCommand}" />
                     </StackPanel>
                 </Border>
             </Grid>

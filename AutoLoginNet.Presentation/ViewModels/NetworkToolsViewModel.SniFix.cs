@@ -2,6 +2,7 @@ using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
 using AutoLoginNet.Hosts;
 using AutoLoginNet.SniFix;
+using CommunityToolkit.Mvvm.Input;
 
 namespace AutoLoginNet.Presentation.ViewModels;
 
@@ -16,6 +17,12 @@ public sealed partial class NetworkToolsViewModel
 {
     private string _sniFixStatus = "正在读取 SNI 修复状态…";
     private HostsState _sniFixHostsState = HostsState.Unknown;
+
+    /// <summary>
+    /// SNI 开关操作的排队闸：视图模型同一时间只接受一次网络写入。
+    /// <para>两个开关各自独立，后到的点击排队执行而不是被丢弃。</para>
+    /// </summary>
+    private readonly SemaphoreSlim _sniFixToggleGate = new(1, 1);
 
     /// <summary>配置是否允许使用该功能（关闭时整块卡片隐藏）。</summary>
     public bool SniFixFeatureEnabled => _core.SniFix.FeatureEnabled;
@@ -68,6 +75,7 @@ public sealed partial class NetworkToolsViewModel
     }
 
     /// <summary>读取 hosts 托管块与代理状态。</summary>
+    [RelayCommand]
     public async Task RefreshSniFixAsync()
     {
         if (!SniFixFeatureEnabled)
@@ -146,6 +154,45 @@ public sealed partial class NetworkToolsViewModel
         await CommitSniFixSettingsAsync();
     }
 
+    /// <summary>切换 UU 合并开关（加速器 + 远程）；与真实状态一致时说明是回写触发，直接忽略。</summary>
+    public Task ToggleSniFixUuAsync(bool isOn)
+        => isOn == IsUuGroupFullyEnabled()
+            ? Task.CompletedTask
+            : RunSniToggleQueuedAsync(() => SetSniFixUuAsync(isOn));
+
+    /// <summary>切换单个分组开关；与真实状态一致时说明是回写触发，直接忽略。</summary>
+    public Task ToggleSniFixGroupAsync(SniFixGroup group, bool isOn)
+        => isOn == _core.SniFix.Settings.IsGroupEnabled(group)
+            ? Task.CompletedTask
+            : RunSniToggleQueuedAsync(() => SetSniFixGroupAsync(group, isOn));
+
+    /// <summary>两个 UU 分组都开着才算「已开启」，只有一个开着时仍要按用户意图补齐另一个。</summary>
+    private bool IsUuGroupFullyEnabled()
+        => _core.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuRemote)
+            && _core.SniFix.Settings.IsGroupEnabled(SniFixGroup.UuAccelerator);
+
+    /// <summary>排队执行一次开关操作；写 hosts 期间保持忙碌条。</summary>
+    private async Task RunSniToggleQueuedAsync(Func<Task> operation)
+    {
+        _ui.Busy.SetBusy(true);
+        try
+        {
+            await _sniFixToggleGate.WaitAsync();
+            try
+            {
+                await operation();
+            }
+            finally
+            {
+                _sniFixToggleGate.Release();
+            }
+        }
+        finally
+        {
+            _ui.Busy.SetBusy(false);
+        }
+    }
+
     /// <summary>
     /// 设置改完之后：交给服务在同一把闸内启停代理并重写 hosts 托管块，
     /// 避免与校园网守卫交错出「代理已停、hosts 块还在」的中间态。
@@ -204,7 +251,23 @@ public sealed partial class NetworkToolsViewModel
     /// 跑一次 SNI 修复自检：分组配置、代理状态、监听端口、hosts 托管块与驱动文件。
     /// 只做检查，不启停代理、不写 hosts。
     /// </summary>
+    [RelayCommand]
     public async Task RunSniSelfCheckAsync()
+    {
+        try
+        {
+            await RunSniSelfCheckCoreAsync();
+        }
+        catch (Exception ex)
+        {
+            // 命令体漏出的异常会在界面线程重抛并结束进程，这里只记日志
+            SniFixStatus = $"自检失败：{ex.Message}";
+            _core.Log.Error($"SNI 修复自检失败：{ex}", "SNI修复");
+        }
+    }
+
+    /// <summary>自检的实际执行体；异常由上面的命令入口兜底。</summary>
+    private async Task RunSniSelfCheckCoreAsync()
     {
         IReadOnlyList<HostsEntry> entries = _core.SniFix.BuildEntries(_core.SniFix.EnabledGroups);
         HostsStatusInfo info = await _core.HostsFile
