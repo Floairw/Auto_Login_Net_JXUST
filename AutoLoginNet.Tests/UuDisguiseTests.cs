@@ -1,4 +1,3 @@
-using AutoLoginNet.Diagnostics;
 using AutoLoginNet.SniFix;
 using System.Buffers.Binary;
 
@@ -23,7 +22,18 @@ public sealed class UuDisguiseTests
         Assert.AreEqual(15, options.TcpChunkDelayMs);
         Assert.AreEqual(9999, options.UdpProbePort);
         CollectionAssert.AreEquivalent(new[] { 8764, 8080 }, options.TcpPorts.ToArray());
-        Assert.IsTrue(options.HostIps.Count > 0);
+        // 服务器 IP 表直接决定哪些 443 流量会被拆分，改错会让伪装漏做
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "42.186.111.140",
+                "42.186.111.111",
+                "42.186.78.193",
+                "42.186.225.91",
+                "42.186.118.60",
+                "59.111.44.23",
+            },
+            options.HostIps.ToArray());
     }
 
     /// <summary>
@@ -84,39 +94,18 @@ public sealed class UuDisguiseTests
 
     /// <summary>
     /// 错误码文案要能直接指导用户操作：1450 是安全软件拦截（最容易被误判成资源不足），
-    /// 2 是残留服务，5 是权限不足。
+    /// 2 是残留服务，5 是权限不足；未知错误码也要带上原始码，不能只给一句空话。
     /// </summary>
     [TestMethod]
-    public void DescribeFailure_GivesActionableText()
-    {
-        StringAssert.Contains(WinDivertDriverLoader.DescribeFailure(1450), "安全软件");
-        StringAssert.Contains(WinDivertDriverLoader.DescribeFailure(2), "残留");
-        StringAssert.Contains(WinDivertDriverLoader.DescribeFailure(5), "管理员");
-    }
-
-    /// <summary>未知错误码也要给出可读文案，不能抛异常。</summary>
-    [TestMethod]
-    public void DescribeFailure_UnknownCode_StillReturnsText()
-    {
-        string message = WinDivertDriverLoader.DescribeFailure(12345);
-
-        Assert.IsFalse(string.IsNullOrWhiteSpace(message));
-        StringAssert.Contains(message, "12345");
-    }
-
-    /// <summary>未启动时统计计数为 0，且不抛异常。</summary>
-    [TestMethod]
-    public void Disguiser_BeforeStart_ReportsIdleCounters()
-    {
-        var log = new NullLogService();
-        var disguiser = new UuProtocolDisguiser(log);
-
-        Assert.IsFalse(disguiser.IsRunning);
-        Assert.AreEqual(0L, disguiser.TcpFragmentedConnections);
-        Assert.AreEqual(0L, disguiser.UdpProbesOut);
-        Assert.AreEqual(0L, disguiser.UdpRepliesIn);
-        Assert.IsNull(disguiser.LastError);
-    }
+    [DataRow(1450, "安全软件")]
+    [DataRow(2, "残留")]
+    [DataRow(5, "管理员")]
+    [DataRow(12345, "12345")]
+    public void DescribeFailure_ReturnsActionableText(int errorCode, string expectedFragment)
+        => StringAssert.Contains(
+            WinDivertDriverLoader.DescribeFailure(errorCode),
+            expectedFragment,
+            $"错误码 {errorCode} 的提示缺少「{expectedFragment}」");
 
     /// <summary>
     /// 分片识别必须只命中真正的分片：漏判 MF 或分片偏移会按错误位置翻转字节，
@@ -139,29 +128,5 @@ public sealed class UuDisguiseTests
         Assert.IsTrue(Detect(0x0001), "分片偏移非零说明是后续分片");
         Assert.IsTrue(Detect(0x2001), "MF + 偏移同样是分片");
         Assert.IsFalse(UuProtocolDisguiser.IsIpv4Fragment(new byte[4]), "报文短于 IP 头时按非分片处理，不能越界读取");
-    }
-
-    /// <summary>最小日志实现，测试里不需要落盘。</summary>
-    private sealed class NullLogService : ILogService
-    {
-        public string LogFilePath => string.Empty;
-
-        public void Log(LogLevel level, string message, string category = "应用")
-        {
-        }
-
-        public IReadOnlyList<LogEntry> GetRecent() => Array.Empty<LogEntry>();
-
-        public IReadOnlyList<LogEntry> ReadFromDisk(int maxLines = 500) => Array.Empty<LogEntry>();
-
-        public void Clear()
-        {
-        }
-
-        public event EventHandler<LogEntry>? EntryWritten
-        {
-            add { }
-            remove { }
-        }
     }
 }

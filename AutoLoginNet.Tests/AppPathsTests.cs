@@ -6,12 +6,19 @@ public sealed class AppPathsTests
     [TestMethod]
     public void Layout_UsesInstallDirectorySubfolders()
     {
-        Assert.AreEqual("Appdata", Path.GetFileName(AppPaths.DataDirectory));
-        Assert.AreEqual("Log", Path.GetFileName(AppPaths.LogDirectory));
-        Assert.AreEqual("Backup", Path.GetFileName(AppPaths.BackupDirectory));
-        Assert.AreEqual(AppPaths.RootDirectory, Path.GetDirectoryName(AppPaths.DataDirectory));
-        Assert.AreEqual(AppPaths.RootDirectory, Path.GetDirectoryName(AppPaths.LogDirectory));
-        Assert.AreEqual(AppPaths.RootDirectory, Path.GetDirectoryName(AppPaths.BackupDirectory));
+        var directories = new (string Path, string Name)[]
+        {
+            (AppPaths.DataDirectory, "Appdata"),
+            (AppPaths.LogDirectory, "Log"),
+            (AppPaths.BackupDirectory, "Backup"),
+            (AppPaths.UpdateDirectory, "Update"),
+        };
+
+        foreach ((string path, string name) in directories)
+        {
+            Assert.AreEqual(name, Path.GetFileName(path), path);
+            Assert.AreEqual(AppPaths.RootDirectory, Path.GetDirectoryName(path), path);
+        }
     }
 
     [TestMethod]
@@ -28,15 +35,16 @@ public sealed class AppPathsTests
     [TestMethod]
     public void StateFiles_LiveInDataDirectory()
     {
-        string[] files =
+        var files = new (string Path, string Name)[]
         {
-            AppPaths.UiSettingsFile,
-            AppPaths.CredentialsFile,
+            (AppPaths.UiSettingsFile, "ui-settings.json"),
+            (AppPaths.CredentialsFile, "credentials.json"),
         };
 
-        foreach (string file in files)
+        foreach ((string path, string name) in files)
         {
-            Assert.AreEqual(AppPaths.DataDirectory, Path.GetDirectoryName(file), file);
+            Assert.AreEqual(name, Path.GetFileName(path), path);
+            Assert.AreEqual(AppPaths.DataDirectory, Path.GetDirectoryName(path), path);
         }
     }
 

@@ -93,24 +93,32 @@ if ($testSources.Count -eq 0) {
     throw 'AutoLoginNet.Tests 下没有找到 .cs 源文件，无法统计用例数。'
 }
 
-# 匹配「连续特性块 + 方法签名」，[TestMethod] 与 [DataRow] 的先后顺序都能覆盖。
-$methodPattern = '(?s)(?<attributes>(?:\[[^\]]*\]\s*)+)(?:public|private|internal|protected)\s+[^{;]*?\('
-$testMethodMarker = '\[TestMethod\]'
-$dataRowMarker = '\[DataRow\('
-
+# 逐行识别特性块：DataRow 的参数里可能含 ] 或引号，不能用整块正则去切。
+$methodSignature = '^\s*(public|private|internal|protected)\s+[^{;]*\('
 $testMethodCount = 0
 $caseCount = 0
 foreach ($source in $testSources) {
-    $text = Get-Content -LiteralPath $source.FullName -Raw -Encoding utf8
-    foreach ($match in [regex]::Matches($text, $methodPattern)) {
-        $attributes = $match.Groups['attributes'].Value
-        if ($attributes -notmatch $testMethodMarker) {
+    $pendingTestMethod = $false
+    $dataRowCount = 0
+    foreach ($line in (Get-Content -LiteralPath $source.FullName -Encoding utf8)) {
+        $trimmed = $line.Trim()
+        if ($trimmed -match '^\[TestMethod\]') {
+            $pendingTestMethod = $true
+            $dataRowCount = 0
             continue
         }
 
-        $testMethodCount++
-        $dataRowCount = [regex]::Matches($attributes, $dataRowMarker).Count
-        $caseCount += [Math]::Max(1, $dataRowCount)
+        if ($pendingTestMethod -and $trimmed -match '^\[DataRow\(') {
+            $dataRowCount++
+            continue
+        }
+
+        if ($pendingTestMethod -and $line -match $methodSignature) {
+            $testMethodCount++
+            $caseCount += [Math]::Max(1, $dataRowCount)
+            $pendingTestMethod = $false
+            $dataRowCount = 0
+        }
     }
 }
 

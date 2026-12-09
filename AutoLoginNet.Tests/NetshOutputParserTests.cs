@@ -129,6 +129,7 @@ public sealed class NetshOutputParserTests
         Assert.IsTrue(dns!.Value.IsStatic, "静态小节存在时必须优先采用静态配置");
         Assert.AreEqual("114.114.114.114", dns.Value.Primary);
         Assert.AreEqual("223.5.5.5", dns.Value.Backup);
+        Assert.AreEqual("手动设置", dns.Value.SourceText, "静态配置的来源文案应标明手动设置");
     }
 
     [TestMethod]
@@ -149,6 +150,7 @@ public sealed class NetshOutputParserTests
         Assert.IsFalse(dns!.Value.IsStatic);
         Assert.AreEqual("10.16.1.3", dns.Value.Primary);
         Assert.AreEqual("10.16.1.2", dns.Value.Backup);
+        Assert.AreEqual("自动获取(DHCP)", dns.Value.SourceText, "DHCP 下发的来源文案应标明自动获取");
     }
 
     [TestMethod]
@@ -223,5 +225,42 @@ public sealed class NetshOutputParserTests
         Assert.AreEqual(0, NetshOutputParser.ParseInterfaceTable("   \r\n\r\n").Count);
         Assert.AreEqual(0, NetshOutputParser.ParseRouteTable("   \r\n\r\n").Count);
         Assert.IsNull(NetshOutputParser.ParseDnsConfiguration(string.Empty));
+    }
+
+    /// <summary>表格中间混入 netsh 错误文本与空行时，只跳过噪声行，有效行照常解析。</summary>
+    [TestMethod]
+    public void ParseTables_SkipErrorTextAndBlankLines()
+    {
+        const string interfaceOutput = """
+            Idx Met MTU 状态 名称
+            --- ---------- ---------- ------------ ---------------------------
+              9          35        1500  connected     WLAN
+            netsh 出错：请求的操作需要提升。
+             60          25        1500  connected     以太网 2
+
+            """;
+
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> interfaces =
+            NetshOutputParser.ParseInterfaceTable(interfaceOutput);
+
+        Assert.AreEqual(2, interfaces.Count, "表头、虚线、空行与错误文本都不该被当成网卡");
+        Assert.AreEqual("WLAN", interfaces[0].Name);
+        Assert.AreEqual(9, interfaces[0].Index);
+        Assert.AreEqual("以太网 2", interfaces[1].Name);
+
+        const string routeOutput = """
+            Publish  Type      Met  Prefix                    Idx  Gateway/Interface Name
+            -------  --------  ----  ------------------------  ---  ---------------------------
+            netsh 出错：请求的操作需要提升。
+            No       Manual    0     0.0.0.0/0                   9  10.48.164.237
+            No       Manual    0     0.0.0.0/0                   1  On-link
+
+            """;
+
+        IReadOnlyList<NetshOutputParser.NetshRouteRow> routes =
+            NetshOutputParser.ParseRouteTable(routeOutput);
+
+        Assert.AreEqual(1, routes.Count, "网关是 On-link 的默认路由没法用 set route 定位，必须跳过");
+        Assert.AreEqual("10.48.164.237", routes[0].Gateway);
     }
 }

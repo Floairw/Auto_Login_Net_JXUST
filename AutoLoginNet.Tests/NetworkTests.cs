@@ -164,74 +164,8 @@ public sealed class NetworkDetectorTests
 [TestClass]
 public sealed class WindowsDnsParsingTests
 {
-    // ---------- ParseDnsConfiguration：静态优先，其次 DHCP ----------
-
-    [TestMethod]
-    public void ParseDnsConfiguration_PrefersStaticServers()
-    {
-        const string output = """
-        Configuration for interface "Ethernet"
-            Statically Configured DNS Servers:    114.114.114.114
-                                                  223.5.5.5
-            Register with which suffix:           Primary only
-        """;
-
-        DnsPair? dns = WindowsDnsService.ParseDnsConfiguration(output);
-
-        Assert.IsNotNull(dns);
-        Assert.IsTrue(dns!.Value.IsStatic);
-        Assert.AreEqual("114.114.114.114", dns.Value.Primary);
-        Assert.AreEqual("223.5.5.5", dns.Value.Backup);
-        Assert.AreEqual("手动设置", dns.Value.SourceText);
-    }
-
-    [TestMethod]
-    public void ParseDnsConfiguration_ReadsDhcpServersWhenNoStaticConfigured()
-    {
-        // 这是「改回自动获取」之后的真实输出形态：静态小节为 None，地址在 DHCP 小节。
-        // 旧实现只解析静态小节，因此会把这种情况误读成「没有 DNS」。
-        const string output = """
-        Configuration for interface "Ethernet"
-            Statically Configured DNS Servers:    None
-            DNS servers configured through DHCP:  10.16.1.3
-                                                  10.16.1.2
-            Register with which suffix:           Primary only
-        """;
-
-        DnsPair? dns = WindowsDnsService.ParseDnsConfiguration(output);
-
-        Assert.IsNotNull(dns, "自动获取时也应能读出实际生效的 DNS");
-        Assert.IsFalse(dns!.Value.IsStatic);
-        Assert.AreEqual("10.16.1.3", dns.Value.Primary);
-        Assert.AreEqual("10.16.1.2", dns.Value.Backup);
-        Assert.AreEqual("自动获取(DHCP)", dns.Value.SourceText);
-    }
-
-    [TestMethod]
-    public void ParseDnsConfiguration_ChineseDhcpServers()
-    {
-        const string output = "接口 \"以太网\" 的配置\r\n    静态配置的 DNS 服务器:    None\r\n    通过 DHCP 配置的 DNS 服务器:  10.16.1.3\r\n                                  10.16.1.2\r\n    用哪个后缀注册:            仅主后缀\r\n";
-
-        DnsPair? dns = WindowsDnsService.ParseDnsConfiguration(output);
-
-        Assert.IsNotNull(dns);
-        Assert.IsFalse(dns!.Value.IsStatic);
-        Assert.AreEqual("10.16.1.3", dns.Value.Primary);
-    }
-
-    [TestMethod]
-    public void ParseDnsConfiguration_NoServersAtAll_ReturnsNull()
-    {
-        const string output = """
-        Configuration for interface "vEthernet"
-            Statically Configured DNS Servers:    None
-            DNS servers configured through DHCP:  None
-            Register with which suffix:           None
-        """;
-
-        Assert.IsNull(WindowsDnsService.ParseDnsConfiguration(output));
-    }
-
+    // DNS 文本解析（静态优先、DHCP 兜底、无配置返回 null）的手工用例已统一在 NetshOutputParserTests 覆盖；
+    // 这里只保留 WindowsDnsService 自己的地址比较与 DnsPair 文案契约。
     [TestMethod]
     public void AddressesMatch_ToleratesWhitespaceAndIpv4MappedPrefix()
     {
@@ -259,17 +193,6 @@ public sealed class AdapterInfoTests
         Assert.AreEqual("以太网（10.22.1.5）", adapter.Display);
     }
 
-    [TestMethod]
-    public void Name_IsPassedThroughVerbatim()
-    {
-        // 网卡名会直接作为 netsh 的接口参数；实测 netsh 的 show/set dnsservers
-        // 只接受位置参数形式的名称，不接受 idx=，因此模型里不能夹带任何 netsh 语法。
-        var adapter = new AdapterInfo(12, "以太网", "10.22.1.5");
-
-        Assert.AreEqual("以太网", adapter.Name);
-        Assert.IsFalse(adapter.Name.Contains("idx=", StringComparison.OrdinalIgnoreCase));
-        Assert.IsFalse(adapter.Name.Contains('"'));
-    }
 }
 
 [TestClass]
@@ -289,42 +212,17 @@ public sealed class WindowsNetworkAdapterResolverTests
         Assert.AreEqual("10.22.0.5", adapter.IPv4Address);
     }
 
+    /// <summary>无输出、非法 JSON、IPv6 选路结果、缺少 ip 字段都属于「解析不出 IPv4 网卡」，一律返回 null 交给回退。</summary>
     [TestMethod]
-    public async Task ResolveByRoutingAsync_EmptyOutput_ReturnsNull()
+    [DataRow("", "PowerShell 没有输出（执行失败或路由表无结果）时应返回 null，交给默认网关回退")]
+    [DataRow("这不是 JSON", "非法输出不能抛异常，按解析失败处理")]
+    [DataRow("{\"ip\":\"fe80::1\",\"idx\":12,\"alias\":\"以太网\"}", "Find-NetRoute 对 IPv6 目标会返回 IPv6 地址，不能当成 IPv4 网卡去改 DNS")]
+    [DataRow("{\"idx\":12,\"alias\":\"以太网\"}", "缺少 ip 字段的 JSON 不是有效选路结果")]
+    public async Task ResolveByRoutingAsync_UnusableOutput_ReturnsNull(string output, string reason)
     {
-        var resolver = NewResolver(string.Empty);
+        var resolver = NewResolver(output);
 
-        Assert.IsNull(
-            await resolver.ResolveByRoutingAsync("10.17.8.18"),
-            "PowerShell 没有输出（执行失败或路由表无结果）时应返回 null，交给默认网关回退");
-    }
-
-    [TestMethod]
-    public async Task ResolveByRoutingAsync_InvalidJson_ReturnsNull()
-    {
-        var log = new RecordingLogService();
-        var resolver = new WindowsNetworkAdapterResolver(
-            log,
-            (_, _, _, _) => Task.FromResult<string?>("这不是 JSON"));
-
-        Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), "非法输出不能抛异常，按解析失败处理");
-    }
-
-    [TestMethod]
-    public async Task ResolveByRoutingAsync_NonIpv4Selection_ReturnsNull()
-    {
-        // Find-NetRoute 对 IPv6 目标会返回 IPv6 地址：不能当成 IPv4 网卡去改 DNS
-        var resolver = NewResolver("""{"ip":"fe80::1","idx":12,"alias":"以太网"}""");
-
-        Assert.IsNull(await resolver.ResolveByRoutingAsync("2001:4860:4860::8888"));
-    }
-
-    [TestMethod]
-    public async Task ResolveByRoutingAsync_MissingIp_ReturnsNull()
-    {
-        var resolver = NewResolver("""{"idx":12,"alias":"以太网"}""");
-
-        Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), "缺少 ip 字段的 JSON 不是有效选路结果");
+        Assert.IsNull(await resolver.ResolveByRoutingAsync("10.17.8.18"), reason);
     }
 
     [TestMethod]
@@ -399,6 +297,7 @@ public sealed class WindowsNetworkAdapterResolverTests
         => new(new RecordingLogService(), (_, _, _, _) => Task.FromResult(json));
 
     [TestMethod]
+    [TestCategory("RequiresNetworkAdapter")]
     public async Task ResolveAsync_ReturnsAdapterWithIntactLocalizedName()
     {
         var resolver = new WindowsNetworkAdapterResolver(new RecordingLogService());

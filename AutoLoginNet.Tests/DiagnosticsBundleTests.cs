@@ -98,7 +98,11 @@ public sealed class DiagnosticsBundleTests
         Assert.AreNotEqual(first.FilePath, second.FilePath, "同一秒内重复导出不得覆盖已有诊断包");
         Assert.IsTrue(File.Exists(first.FilePath!), "先导出的诊断包应保留");
         Assert.IsTrue(File.Exists(second.FilePath!), "后导出的诊断包应存在");
-        Assert.IsTrue(ListEntries(first.FilePath!).Length > 0, "先导出的 zip 仍应可读");
+        // 两次导出内容一致，条目结构必须相同：数量或名字变化说明先导出的包被后续导出改坏
+        CollectionAssert.AreEquivalent(
+            ListEntries(second.FilePath!),
+            ListEntries(first.FilePath!),
+            "两次导出的条目结构应一致");
     }
 
     [TestMethod]

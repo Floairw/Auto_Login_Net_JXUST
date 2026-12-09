@@ -4,6 +4,7 @@ using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Presentation.ViewModels;
 using AutoLoginNet.Services;
+using AutoLoginNet.SniFix;
 
 namespace AutoLoginNet.Tests;
 
@@ -134,6 +135,7 @@ public sealed class NetworkToolsViewModelTests
     [TestMethod]
     public async Task RunSniSelfCheckAsync_WritesEachItemAndSummaryToLog()
     {
+        const string SummaryPrefix = "SNI 修复自检完成：";
         using var dir = new TempDirectory();
         var services = CreateServices(dir, hostsEnabled: true);
         var log = (RecordingLogService)services.Log;
@@ -141,13 +143,37 @@ public sealed class NetworkToolsViewModelTests
 
         await viewModel.Sni.RunSniSelfCheckAsync();
 
+        List<string> itemLines = log.Entries
+            .Where(entry => entry.Message.StartsWith("SNI 自检·", StringComparison.Ordinal))
+            .Select(entry => entry.Message)
+            .ToList();
+        Assert.AreEqual(5, itemLines.Count, "五个检查项都应逐条写入日志");
+
+        string[] expectedNames =
+        {
+            SniFixSelfCheck.ConfigCheckName,
+            SniFixSelfCheck.ProxyCheckName,
+            SniFixSelfCheck.PortCheckName,
+            SniFixSelfCheck.HostsCheckName,
+            SniFixSelfCheck.DriverCheckName,
+        };
+        for (int i = 0; i < expectedNames.Length; i++)
+        {
+            string prefix = $"SNI 自检·{expectedNames[i]}：";
+            Assert.IsTrue(
+                itemLines[i].StartsWith(prefix, StringComparison.Ordinal),
+                $"第 {i + 1} 条自检日志应为「{expectedNames[i]}」，实际：{itemLines[i]}");
+        }
+
+        string? summaryLine = log.Entries
+            .SingleOrDefault(entry => entry.Message.StartsWith(SummaryPrefix, StringComparison.Ordinal))
+            ?.Message;
+        Assert.IsNotNull(summaryLine, "自检总结应写入日志");
+        string summary = summaryLine![SummaryPrefix.Length..];
+        Assert.IsFalse(string.IsNullOrWhiteSpace(summary), "自检摘要不能为空");
         Assert.IsTrue(
-            log.Entries.Any(e => e.Message.Contains("SNI 自检·", StringComparison.Ordinal)),
-            "自检的每个检查项都应写入日志");
-        Assert.IsTrue(
-            log.Entries.Any(e => e.Message.Contains("SNI 修复自检完成", StringComparison.Ordinal)),
-            "自检总结应写入日志");
-        Assert.IsTrue(viewModel.Sni.SniFixStatus.StartsWith("自检：", StringComparison.Ordinal));
+            viewModel.Sni.SniFixStatus.StartsWith($"自检：{summary}。", StringComparison.Ordinal),
+            "界面状态应展示与日志一致的摘要");
     }
 
     /// <summary>Ping 挂起直到测试放行：用于验证执行期间的互斥。</summary>

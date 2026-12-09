@@ -95,6 +95,8 @@ public sealed class LegacyDataMigrationTests
         Assert.AreEqual("new", File.ReadAllText(Path.Combine(root.Path, "Backup", "adapter-priority.json")));
     }
 
+    /// <summary>文件系统权限相关的平台回归：删不掉时必须保留旧文件，下次启动重试。</summary>
+    [TestCategory("Platform")]
     [TestMethod]
     public void Migrate_KeepsLegacyFile_WhenDeleteFails()
     {
@@ -123,8 +125,15 @@ public sealed class LegacyDataMigrationTests
     public void Migrate_SkipsWhenLegacyDirectoryMissing()
     {
         using var root = new TempDirectory();
+        string missing = Path.Combine(root.Path, "missing");
 
-        Assert.AreEqual(0, LegacyDataMigration.MigrateIfNeeded(Path.Combine(root.Path, "missing"), root.Path).Migrated);
+        LegacyMigrationReport report = LegacyDataMigration.MigrateIfNeeded(missing, root.Path);
+
+        Assert.AreEqual(0, report.Migrated);
+        Assert.AreEqual(0, report.Removed);
+        Assert.AreEqual(0, report.Failed);
+        Assert.IsFalse(report.HasChanges);
+        Assert.IsFalse(Directory.Exists(missing), "旧目录不存在时不应顺手创建");
     }
 
     [TestMethod]

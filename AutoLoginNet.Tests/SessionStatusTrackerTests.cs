@@ -134,7 +134,19 @@ public sealed class SessionStatusTrackerTests
         });
 
         Assert.IsNull(failure, failure?.ToString());
-        Assert.IsFalse(tracker.Snapshot(DateTimeOffset.Now).OnlineDuration < TimeSpan.Zero);
+
+        // 并发压测结束后状态必须仍然自洽：最后登录的账号要能被正确脱敏读出，
+        // 而不是「没抛异常、时长不为负」就算通过。
+        tracker.MarkLoginSucceeded("2024001", OperatorKind.Mobile, "10.17.8.18");
+        SessionSnapshot final = tracker.Snapshot(DateTimeOffset.Now);
+
+        Assert.IsTrue(final.IsOnline);
+        Assert.AreEqual("20***1", final.AccountDisplay, "并发读写下账号遮挡仍必须正确");
+        Assert.AreEqual("10.17.8.18", final.ServerHost);
+        Assert.IsNotNull(final.StartedAt);
+        Assert.IsNotNull(final.LastLoginAt);
+        // 并发期间可能已经发生过注销，LastLogoutAt 会保留历史值；这里只约束登录后的在线状态
+        Assert.IsTrue(final.OnlineDuration >= TimeSpan.Zero);
     }
 
     [TestMethod]

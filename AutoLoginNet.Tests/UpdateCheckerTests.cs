@@ -15,25 +15,18 @@ public sealed class UpdateCheckerTests
     // ---------------- 版本比较 ----------------
 
     [TestMethod]
-    public void Compare_LatestNewer_ReturnsPositive()
+    [DataRow("2.2.0.4", "v2.2.0.5", 1)]
+    [DataRow(CurrentVersion, "2.2.1.0", 1)]
+    [DataRow(CurrentVersion, "v2.2.0.4", 0)]
+    [DataRow("2.2.0.4", "2.2.0.3", -1)]
+    [DataRow("2.2.0", "2.2.0.1", 1)]
+    [DataRow("2.2.0", "2.2.0.0", 0)]
+    public void Compare_ReturnsSignOfLatestVersusCurrent(string current, string latest, int expectedSign)
     {
-        Assert.IsTrue(VersionComparer.Compare("2.2.0.4", "v2.2.0.5") > 0);
-        Assert.IsTrue(VersionComparer.Compare(CurrentVersion, "2.2.1.0") > 0);
-    }
+        int? comparison = VersionComparer.Compare(current, latest);
 
-    [TestMethod]
-    public void Compare_SameVersionWithDevTag_ReturnsZero()
-        => Assert.AreEqual(0, VersionComparer.Compare(CurrentVersion, "v2.2.0.4"));
-
-    [TestMethod]
-    public void Compare_LatestOlder_ReturnsNegative()
-        => Assert.IsTrue(VersionComparer.Compare("2.2.0.4", "2.2.0.3") < 0);
-
-    [TestMethod]
-    public void Compare_MissingSegments_TreatedAsZero()
-    {
-        Assert.IsTrue(VersionComparer.Compare("2.2.0", "2.2.0.1") > 0);
-        Assert.AreEqual(0, VersionComparer.Compare("2.2.0", "2.2.0.0"));
+        Assert.IsNotNull(comparison, $"「{current}」与「{latest}」都应能解析");
+        Assert.AreEqual(expectedSign, Math.Sign(comparison.Value), $"「{latest}」相对「{current}」的比较方向不正确");
     }
 
     [TestMethod]
@@ -178,26 +171,16 @@ public sealed class UpdateCheckerTests
     }
 
     [TestMethod]
-    public async Task CheckAsync_BetaChannel_EmptyList_ReturnsFailure()
+    [DataRow("[]")]
+    [DataRow("[{\"tag_name\":\"v2.3.0.0\",\"prerelease\":true,\"draft\":true}]")]
+    public async Task CheckAsync_BetaChannel_NoUsableRelease_ReturnsFailure(string releasesJson)
     {
-        using var http = CreateHttp("[]");
+        using var http = CreateHttp(releasesJson);
         var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion, UpdateChannel.Beta);
 
         UpdateCheckResult result = await checker.CheckAsync();
 
-        Assert.IsFalse(result.Succeeded);
-        Assert.IsTrue(result.Message.Contains("未返回任何可用的发布版本", StringComparison.Ordinal));
-    }
-
-    [TestMethod]
-    public async Task CheckAsync_BetaChannel_OnlyDrafts_ReturnsFailure()
-    {
-        using var http = CreateHttp($"[{Json("v2.3.0.0", prerelease: true, draft: true)}]");
-        var checker = new GitHubUpdateChecker(http, new RecordingLogService(), CurrentVersion, UpdateChannel.Beta);
-
-        UpdateCheckResult result = await checker.CheckAsync();
-
-        Assert.IsFalse(result.Succeeded);
+        Assert.IsFalse(result.Succeeded, "没有可用发布时不应判为成功");
         Assert.IsTrue(result.Message.Contains("未返回任何可用的发布版本", StringComparison.Ordinal));
     }
 

@@ -10,6 +10,9 @@ public sealed class ConfigHotReloadTests
     private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>观察「不该发生」的通知时的窗口：覆盖两倍去抖间隔并留出调度余量。</summary>
+    private static readonly TimeSpan QuietWindow = Debounce + TimeSpan.FromMilliseconds(400);
+
     [TestMethod]
     public void NotifySelfWrite_SuppressesReloadForProgramOwnWrites()
     {
@@ -26,11 +29,12 @@ public sealed class ConfigHotReloadTests
         hotReload.NotifySelfWrite();
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.3.3.3\n");
 
-        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(500));
+        // 等待「一旦发生就会被看见」的通知：超时说明抑制窗口内确实没有重载
+        Assert.IsTrue(
+            NoReloadWithin(recorder, QuietWindow),
+            "程序自身保存触发的变更加不应通知成外部修改");
 
-        Assert.AreEqual(0, recorder.Count, "程序自身保存触发的变更加不应通知成外部修改");
-
-        // 抑制窗口过后，外部修改照常通知
+        // 观察窗口已长于两倍去抖间隔，此时的外部修改必须照常通知
         using var signal = new ManualResetEventSlim(false);
         hotReload.Reloaded += (_, e) =>
         {
@@ -38,7 +42,6 @@ public sealed class ConfigHotReloadTests
             signal.Set();
         };
 
-        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(200));
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.4.4.4\n");
 
         Assert.IsTrue(signal.Wait(WaitTimeout), "抑制窗口过后的外部修改应重新触发通知");
@@ -88,14 +91,16 @@ public sealed class ConfigHotReloadTests
 
         hotReload.Start();
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.1.1.1\n");
-        Thread.Sleep(40);
+        Thread.Sleep(40); // 两次写入必须落在同一个去抖窗口内
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.2.2.2\n");
 
         Assert.IsTrue(first.Wait(WaitTimeout), "连续写入后应收到 Reloaded 事件");
 
-        // 等过整个去抖窗口，确认后一次写入没有额外触发一次重载
-        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(400));
-        Assert.AreEqual(1, recorder.Count, "去抖窗口内的连续写入只应触发一次重载");
+        // 第二次写入不能再触发一次重载：意外事件一旦出现会立即被抓住
+        Assert.IsFalse(
+            WaitUntil(() => recorder.Count > 1, QuietWindow),
+            "去抖窗口内的连续写入只应触发一次重载");
+        Assert.AreEqual(1, recorder.Count);
         Assert.AreEqual("10.2.2.2", recorder.Last.Options.Auth.Host);
     }
 
@@ -122,9 +127,10 @@ public sealed class ConfigHotReloadTests
         hotReload.Dispose();
         int baseline = recorder.Count;
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.3.3.3\n");
-        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(400));
 
-        Assert.AreEqual(baseline, recorder.Count, "Dispose 后不应再触发重载");
+        Assert.IsFalse(
+            WaitUntil(() => recorder.Count > baseline, QuietWindow),
+            "Dispose 后不应再触发重载");
 
         // 重复释放应无副作用
         hotReload.Dispose();
@@ -151,8 +157,7 @@ public sealed class ConfigHotReloadTests
         hotReload.Stop();
 
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.1.1.1\n");
-        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(400));
-        Assert.AreEqual(0, recorder.Count, "Stop 后不应触发重载");
+        Assert.IsTrue(NoReloadWithin(recorder, QuietWindow), "Stop 后不应触发重载");
 
         hotReload.Start();
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.2.2.2\n");
@@ -174,9 +179,8 @@ public sealed class ConfigHotReloadTests
         hotReload.Start();
         File.WriteAllText(dir.File("notes.txt"), "无关文件");
         File.WriteAllText(dir.File("ui-settings.json"), "{}");
-        Thread.Sleep(Debounce + TimeSpan.FromMilliseconds(400));
 
-        Assert.AreEqual(0, recorder.Count, "只有 6 个 YAML 配置文件变化才应触发重载");
+        Assert.IsTrue(NoReloadWithin(recorder, QuietWindow), "只有 6 个 YAML 配置文件变化才应触发重载");
     }
 
     [TestMethod]
@@ -266,6 +270,8 @@ public sealed class ConfigHotReloadTests
         var log = new RecordingLogService();
         int concurrent = 0;
         int maxConcurrent = 0;
+        using var loadStarted = new ManualResetEventSlim(false);
+        using var releaseLoad = new ManualResetEventSlim(false);
 
         using var hotReload = new ConfigHotReloadService(
             dir.Path,
@@ -279,7 +285,9 @@ public sealed class ConfigHotReloadTests
                     Interlocked.CompareExchange(ref maxConcurrent, now, observed);
                 }
 
-                Thread.Sleep(300);
+                // 第一次读取卡住：期间再改文件，让去抖定时器在「正在读取」时到期
+                loadStarted.Set();
+                releaseLoad.Wait(WaitTimeout);
                 Interlocked.Decrement(ref concurrent);
 
                 var options = new AppOptions();
@@ -294,18 +302,21 @@ public sealed class ConfigHotReloadTests
 
         hotReload.Start();
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.1.1.1\n");
-        Thread.Sleep(60);
+        Assert.IsTrue(loadStarted.Wait(WaitTimeout), "写入后应开始一次读取");
+
+        // 读取进行中再改一次：定时器会在读取期间到期，旧实现会在这里并发重入
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.2.2.2\n");
-        Thread.Sleep(60);
-        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.3.3.3\n");
+        bool reentered = WaitUntil(() => Volatile.Read(ref maxConcurrent) > 1, QuietWindow);
+        releaseLoad.Set();
 
-        // 读取进行中再改一次：定时器会在读取期间触发，旧实现会在这里并发重入
-        Thread.Sleep(130);
-        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.4.4.4\n");
-
+        Assert.IsFalse(reentered, "同一时刻只允许一次读取");
         Assert.IsTrue(signal.Wait(WaitTimeout), "写入后应收到 Reloaded 事件");
-        Assert.AreEqual(1, Volatile.Read(ref maxConcurrent), "同一时刻只允许一次读取");
+        Assert.AreEqual(1, Volatile.Read(ref maxConcurrent));
     }
+
+    /// <summary>在观察窗口内等待「不该出现」的通知；超时返回 true 表示确实没有发生。</summary>
+    private static bool NoReloadWithin(ReloadRecorder recorder, TimeSpan duration)
+        => !WaitUntil(() => recorder.Count > 0, duration);
 
     private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
     {

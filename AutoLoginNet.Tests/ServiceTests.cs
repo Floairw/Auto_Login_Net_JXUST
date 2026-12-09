@@ -158,7 +158,9 @@ public sealed class LoginServiceTests
     }
 }
 
+// 真实调用 schtasks 查询/删除计划任务，按 Integration 归类，便于在无计划任务的机器上过滤掉。
 [TestClass]
+[TestCategory("Integration")]
 public sealed class ScheduledTaskAutoStartTests
 {
     [TestMethod]
@@ -202,12 +204,12 @@ public sealed class ScheduledTaskAutoStartTests
     }
 
     [TestMethod]
-    public void IsEnabled_WhenMarkerSaysEnabledButTaskMissing_UsesMarkerAsIntent()
+    public void IsEnabled_WhenMarkerSaysEnabledButTaskMissing_ReportsActualState()
     {
         using var dir = new TempDirectory();
         string marker = dir.File("autostart.json");
 
-        // 任务不存在时，标记文件代表用户意图；schtasks 明确返回「找不到任务」时应以实际为准，
+        // 任务不存在时，标记文件只代表用户意图；schtasks 明确返回「找不到任务」时应以实际为准，
         // 因此这里用唯一任务名构造「明确不存在」的场景，期望得到 false
         AutoStartMarker state = new(
             enabled: true,
@@ -227,16 +229,11 @@ public sealed class ScheduledTaskAutoStartTests
 public sealed class NetUtilsTests
 {
     [TestMethod]
-    public void Quote_WrapsPathInQuotes()
-        => Assert.AreEqual("\"C:\\Program Files\\App\\app.exe\"", NetUtils.Quote("C:\\Program Files\\App\\app.exe"));
-
-    [TestMethod]
-    public void Quote_DoesNotDoubleWrap()
-        => Assert.AreEqual("\"C:\\app.exe\"", NetUtils.Quote("\"C:\\app.exe\""));
-
-    [TestMethod]
-    public void Quote_EscapesInnerQuotes()
-        => Assert.AreEqual("\"a\\\"b\"", NetUtils.Quote("a\"b"));
+    [DataRow(@"C:\Program Files\App\app.exe", @"""C:\Program Files\App\app.exe""")]
+    [DataRow(@"""C:\app.exe""", @"""C:\app.exe""")]
+    [DataRow("a\"b", "\"a\\\"b\"")]
+    public void Quote_NormalizesPathForCommandLine(string input, string expected)
+        => Assert.AreEqual(expected, NetUtils.Quote(input), input);
 }
 
 [TestClass]

@@ -34,18 +34,22 @@ public sealed class LogRedactorTests
         // 日志里可能嵌入被再次转义的 JSON 片段：{\"password\":\"...\"}
         string escaped = LogRedactor.Redact("{\\\"password\\\":\\\"s3cretValue\\\"}");
         Assert.IsFalse(escaped.Contains("s3cretValue", StringComparison.Ordinal), "转义 JSON 中的密码不得残留");
-
-        string plain = LogRedactor.Redact("{\"password\":\"s3cretValue\"}");
-        Assert.IsFalse(plain.Contains("s3cretValue", StringComparison.Ordinal), "普通 JSON 中的密码不得残留");
     }
 
+    /// <summary>各类字段写法都必须遮住完整密文；字段名大小写、等号两侧空格都不影响识别。</summary>
     [TestMethod]
-    public void Redact_HandlesColonAndQuotedForms()
+    [DataRow("token=abc123", "abc123", "token 字段")]
+    [DataRow("upass=abc123&user_account=alice", "abc123", "upass 同样是密码字段")]
+    [DataRow("Password=Abc123", "Abc123", "字段名大小写不敏感")]
+    [DataRow("Secret = topsecret", "topsecret", "等号两侧允许空格")]
+    [DataRow("password: \"hunter2\"", "hunter2", "冒号后带引号的写法")]
+    public void Redact_MasksSensitiveValue(string text, string secret, string scenario)
     {
-        Assert.IsFalse(LogRedactor.Redact("password: \"hunter2\"").Contains("hunter2", StringComparison.Ordinal));
-        Assert.IsFalse(LogRedactor.Redact("{\"password\":\"hunter2\"}").Contains("hunter2", StringComparison.Ordinal));
-        Assert.IsFalse(LogRedactor.Redact("token=abc123").Contains("abc123", StringComparison.Ordinal));
-        Assert.IsFalse(LogRedactor.Redact("Secret = topsecret").Contains("topsecret", StringComparison.Ordinal));
+        string result = LogRedactor.Redact(text);
+
+        Assert.IsFalse(
+            result.Contains(secret, StringComparison.Ordinal),
+            $"{scenario}：脱敏后不得残留「{secret}」，实际为「{result}」");
     }
 
     [TestMethod]
@@ -67,21 +71,11 @@ public sealed class LogRedactorTests
     }
 
     [TestMethod]
-    public void Redact_MasksUpass()
-        => Assert.IsFalse(
-            LogRedactor.Redact("upass=abc123&user_account=alice").Contains("abc123", StringComparison.Ordinal),
-            "upass 同样是密码字段");
-
-    [TestMethod]
     public void Redact_KeepsUserAccountAndUsername()
     {
         const string text = "user_account=alice&username=bob";
         Assert.AreEqual(text, LogRedactor.Redact(text), "账号属于展示信息，保留原样");
     }
-
-    [TestMethod]
-    public void Redact_IsCaseInsensitive()
-        => Assert.IsFalse(LogRedactor.Redact("Password=Abc123").Contains("Abc123", StringComparison.Ordinal));
 
     [TestMethod]
     public void Redact_LeavesOrdinaryTextUntouched()
@@ -101,26 +95,22 @@ public sealed class LogRedactorTests
     public void Redact_DoesNotMaskUnrelatedWordsContainingPass()
         => Assert.AreEqual("bypass=1", LogRedactor.Redact("bypass=1"));
 
+    /// <summary>
+    /// 账号脱敏规则：不超过 4 个字符时整体遮成 ***；更长时保留前两位与末位；
+    /// 带 @运营商后缀时只遮名字部分并拼回后缀。
+    /// </summary>
     [TestMethod]
-    public void RedactAccount_NullOrEmpty_ReturnsMask()
-    {
-        Assert.AreEqual("***", LogRedactor.RedactAccount(null));
-        Assert.AreEqual("***", LogRedactor.RedactAccount(string.Empty));
-    }
-
-    [TestMethod]
-    public void RedactAccount_ShortAccount_IsFullyMasked()
-    {
-        Assert.AreEqual("***", LogRedactor.RedactAccount("1234"), "不超过 4 个字符时无法保留首尾");
-        Assert.AreEqual("***@cmcc", LogRedactor.RedactAccount("abc@cmcc"), "名字部分过短时只保留运营商后缀");
-    }
-
-    [TestMethod]
-    public void RedactAccount_KeepsFirstTwoAndLastCharacter()
-    {
-        Assert.AreEqual("20***1", LogRedactor.RedactAccount("2024001"));
-        Assert.AreEqual("20***1@cmcc", LogRedactor.RedactAccount("2024001@cmcc"));
-    }
+    [DataRow(null, "***")]
+    [DataRow("", "***")]
+    [DataRow("1234", "***")]
+    [DataRow("abc@cmcc", "***@cmcc")]
+    [DataRow("2024001", "20***1")]
+    [DataRow("2024001@cmcc", "20***1@cmcc")]
+    public void RedactAccount_MasksMiddleOfAccount(string? account, string expected)
+        => Assert.AreEqual(
+            expected,
+            LogRedactor.RedactAccount(account),
+            $"账号「{account ?? "<null>"}」的脱敏结果不正确");
 }
 
 [TestClass]

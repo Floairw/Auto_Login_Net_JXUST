@@ -28,37 +28,41 @@ public sealed class DataDirectoryCleanerTests
     }
 
     [TestMethod]
-    public void Run_KeepsOnlyNewestHostsBackups()
+    [DataRow(13, true, 3)]
+    [DataRow(3, true, 0)]
+    [DataRow(2, false, 2)]
+    public void Run_KeepsConfiguredNumberOfHostsBackups(int backupCount, bool useDefaultKeep, int expectedDeleted)
     {
         using var dir = new TempDirectory();
-        for (int i = 0; i < 13; i++)
+        for (int i = 0; i < backupCount; i++)
         {
             File.WriteAllText(BackupPath(dir, Start.AddMinutes(i)), $"backup-{i}");
         }
 
-        DataCleanupReport report = Create(dir).Run();
+        DataCleanupReport report = Create(
+            dir,
+            options: useDefaultKeep ? null : new DataCleanupOptions { KeepHostsBackups = 0 }).Run();
 
-        Assert.AreEqual(3, report.DeletedHostsBackups);
+        Assert.AreEqual(expectedDeleted, report.DeletedHostsBackups);
         Assert.AreEqual(0, report.DeletedResultFiles);
         Assert.AreEqual(0, report.Failures);
-        Assert.AreEqual(10, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length);
-        Assert.IsTrue(File.Exists(BackupPath(dir, Start.AddMinutes(12))), "最新的一份必须保留");
-        Assert.IsFalse(File.Exists(BackupPath(dir, Start.AddMinutes(0))), "最旧的三份应被删除");
-    }
+        Assert.AreEqual(backupCount - expectedDeleted, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length);
 
-    [TestMethod]
-    public void Run_KeepsBackupsWhenBelowLimit()
-    {
-        using var dir = new TempDirectory();
-        for (int i = 0; i < 3; i++)
+        if (expectedDeleted < backupCount)
         {
-            File.WriteAllText(BackupPath(dir, Start.AddMinutes(i)), "x");
+            Assert.IsTrue(
+                File.Exists(BackupPath(dir, Start.AddMinutes(backupCount - 1))),
+                "最新的一份必须保留");
         }
 
-        DataCleanupReport report = Create(dir).Run();
-
-        Assert.AreEqual(0, report.DeletedTotal);
-        Assert.AreEqual(3, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length);
+        if (expectedDeleted > 0)
+        {
+            Assert.IsFalse(File.Exists(BackupPath(dir, Start.AddMinutes(0))), "最旧的备份应被删除");
+        }
+        else
+        {
+            Assert.IsTrue(File.Exists(BackupPath(dir, Start.AddMinutes(0))), "未超过上限时不应删除任何备份");
+        }
     }
 
     [TestMethod]
@@ -105,14 +109,18 @@ public sealed class DataDirectoryCleanerTests
         string priority = ResultPath(dir, "adapter-priority-result", old);
         string dns = ResultPath(dir, "dns-result", old);
         string hosts = ResultPath(dir, "hosts-result", old);
+        var log = new RecordingLogService();
 
-        DataCleanupReport report = Create(dir).Run();
+        DataCleanupReport report = Create(dir, log).Run();
 
         Assert.AreEqual(3, report.DeletedResultFiles);
         Assert.AreEqual(0, report.Failures);
         Assert.IsFalse(File.Exists(priority));
         Assert.IsFalse(File.Exists(dns));
         Assert.IsFalse(File.Exists(hosts));
+        Assert.IsTrue(
+            log.Contains("数据目录清理：删除 0 个旧 hosts 备份、3 个过期临时结果文件", LogLevel.Info),
+            "清理完成后应把各类删除数量写入日志");
     }
 
     [TestMethod]
@@ -253,28 +261,4 @@ public sealed class DataDirectoryCleanerTests
         }
     }
 
-    [TestMethod]
-    public void Run_LogsSummaryWhenFilesDeleted()
-    {
-        using var dir = new TempDirectory();
-        ResultPath(dir, "hosts-result", DateTime.UtcNow.AddDays(-2));
-        var log = new RecordingLogService();
-
-        Create(dir, log).Run();
-
-        Assert.IsTrue(log.Contains("数据目录清理", LogLevel.Info));
-    }
-
-    [TestMethod]
-    public void Run_WithKeepZeroDeletesAllBackups()
-    {
-        using var dir = new TempDirectory();
-        File.WriteAllText(BackupPath(dir, Start), "x");
-        File.WriteAllText(BackupPath(dir, Start.AddMinutes(1)), "x");
-
-        DataCleanupReport report = Create(dir, options: new DataCleanupOptions { KeepHostsBackups = 0 }).Run();
-
-        Assert.AreEqual(2, report.DeletedHostsBackups);
-        Assert.AreEqual(0, Directory.GetFiles(dir.Path, "hosts.backup.*.txt").Length);
-    }
 }

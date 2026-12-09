@@ -8,6 +8,10 @@ using System.Collections.Concurrent;
 
 namespace AutoLoginNet.Tests;
 
+/// <summary>
+/// 默认值与 Normalize 的静默修正（越界夹取、空值回退）。
+/// 体检层「只报告不修改」由 ConfigValidatorTests 覆盖，两层互补而非重复。
+/// </summary>
 [TestClass]
 public sealed class AppOptionsTests
 {
@@ -25,11 +29,8 @@ public sealed class AppOptionsTests
         Assert.IsTrue(options.Hosts.Enabled, "默认启用校内域名解析");
         Assert.IsTrue(options.SniFix.Enabled, "默认启用 SNI 修复");
         Assert.AreEqual(5, options.Dns.Providers.Count, "默认 5 个公共 DNS 提供商");
+        Assert.AreEqual(UpdateChannel.Stable, options.Update.Channel, "更新通道默认稳定版");
     }
-
-    [TestMethod]
-    public void UpdateChannel_DefaultsToStable()
-        => Assert.AreEqual(UpdateChannel.Stable, new AppOptions().Update.Channel);
 
     [TestMethod]
     public void BuildLoginUri_IncludesHostPortAndPath()
@@ -64,11 +65,11 @@ public sealed class AppOptionsTests
 
         options.Normalize();
 
-        Assert.IsTrue(options.Auth.Port is >= 1 and <= 65535);
-        Assert.IsTrue(options.Auth.HttpTimeoutSeconds >= 1);
-        Assert.IsTrue(options.Logging.MaxFileSizeMb >= 1);
-        Assert.IsTrue(options.Startup.NetworkReadyMaxRetries >= 1);
-        Assert.IsTrue(options.Probes.ExternalProbeTimeoutMs >= 200);
+        Assert.AreEqual(65535, options.Auth.Port, "端口被夹到上限 65535");
+        Assert.AreEqual(1, options.Auth.HttpTimeoutSeconds, "HTTP 超时被夹到下限 1 秒");
+        Assert.AreEqual(1, options.Logging.MaxFileSizeMb, "日志文件上限被夹到下限 1 MB");
+        Assert.AreEqual(1, options.Startup.NetworkReadyMaxRetries, "网络就绪重试被夹到下限 1 次");
+        Assert.AreEqual(200, options.Probes.ExternalProbeTimeoutMs, "探测超时被夹到下限 200 毫秒");
     }
 
     [TestMethod]
@@ -81,9 +82,10 @@ public sealed class AppOptionsTests
 
         options.Normalize();
 
-        Assert.IsFalse(string.IsNullOrWhiteSpace(options.Auth.Host));
-        Assert.IsFalse(string.IsNullOrWhiteSpace(options.Probes.ExternalProbeHost));
-        Assert.IsFalse(string.IsNullOrWhiteSpace(options.Auth.LoginPath));
+        Assert.AreEqual("10.17.8.18", options.Auth.Host, "空白服务器地址回退内置地址");
+        Assert.AreEqual("baidu.com", options.Probes.ExternalProbeHost, "空白外网探测主机回退内置值");
+        Assert.AreEqual("/eportal/portal/login", options.Auth.LoginPath, "空白登录路径回退默认路径");
+        Assert.AreEqual("http://10.17.8.18/", options.Probes.CampusProbeUrl, "空白校园网探测地址按认证服务器地址拼出");
     }
 
     [TestMethod]
@@ -105,7 +107,10 @@ public sealed class AppOptionsTests
 
         options.Normalize();
 
-        Assert.IsTrue(options.Tools.PingTargets.Count > 0);
+        CollectionAssert.AreEqual(
+            new[] { "10.17.8.18", "baidu.com", "223.5.5.5", "www.jxust.edu.cn" },
+            options.Tools.PingTargets.ToArray(),
+            "空列表应回退内置探测目标");
     }
 
     [TestMethod]
@@ -116,7 +121,10 @@ public sealed class AppOptionsTests
 
         options.Normalize();
 
-        Assert.IsTrue(options.Dns.Providers.Count > 0);
+        Assert.AreEqual(5, options.Dns.Providers.Count, "空列表应回退 5 个内置提供商");
+        CollectionAssert.AreEquivalent(
+            new[] { "114.114.114.114", "223.5.5.5", "119.29.29.29", "8.8.8.8", "1.1.1.1" },
+            options.Dns.Providers.Select(p => p.Primary).ToArray());
     }
 
     [TestMethod]
@@ -155,7 +163,14 @@ public sealed class AppOptionsTests
 
         Assert.IsTrue(options.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
         Assert.IsFalse(options.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
-        Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.UuRemote).Count > 0, "缺失分组补内置域名");
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "api.nrd.nie.163.com", "api-dcdn.nrd.nie.163.com", "api-event.nrd.nie.163.com",
+                "api-ipv4.nrd.nie.163.com", "relay-mg-3303-d.nrd.nie.163.com", "uu.163.com",
+            },
+            options.SniFix.GetDomains(SniFixGroup.UuRemote).Select(d => d.Host).ToArray(),
+            "缺失分组补内置域名");
         Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.TencentHttpDns).Count >= 5, "已配置分组补缺的内置域名");
         Assert.IsTrue(
             options.SniFix.GetDomains(SniFixGroup.UuAccelerator).Any(d => d.Host == "baike.uu.163.com"),
@@ -322,7 +337,7 @@ public sealed class YamlSettingsServiceTests
         => new(directory, log ?? new RecordingLogService());
 
     [TestMethod]
-    public void Load_MissingFiles_ReturnsDefaults()
+    public void Load_MissingFiles_ReturnsDefaultsWithoutLoadFailure()
     {
         using var dir = new TempDirectory();
         var service = Create(dir.Path);
@@ -332,6 +347,9 @@ public sealed class YamlSettingsServiceTests
         Assert.AreEqual("10.17.8.18", options.Auth.Host);
         Assert.AreEqual(801, options.Auth.Port);
         Assert.AreEqual(0, Directory.GetFiles(dir.Path).Length, "全新安装不主动生成配置文件");
+        Assert.IsFalse(service.LoadFailed, "首次启动（文件缺失）不算加载失败");
+        Assert.IsNull(service.LoadErrorDetail);
+        Assert.IsTrue(service.Save(new AppOptions()).Succeeded, "没有加载失败时保存应正常");
     }
 
     [TestMethod]
@@ -591,27 +609,30 @@ public sealed class YamlSettingsServiceTests
 
         AppOptions options = Create(dir.Path).Load();
 
-        Assert.AreEqual("10.1.1.1", options.Auth.Host);
-        Assert.IsNotNull(options.Probes);
-        Assert.IsNotNull(options.Logging);
-        Assert.IsNotNull(options.Startup);
-        Assert.IsNotNull(options.Tools);
-        Assert.IsNotNull(options.Hosts);
-        Assert.IsNotNull(options.SniFix);
+        Assert.AreEqual("10.1.1.1", options.Auth.Host, "文件里写了的字段应生效");
         Assert.AreEqual(801, options.Auth.Port, "未覆盖的字段应保持默认");
+        Assert.AreEqual("baidu.com", options.Probes.ExternalProbeHost, "缺失的探测配置应回退默认");
+        Assert.AreEqual(5, options.Logging.MaxFileSizeMb, "缺失的日志配置应回退默认");
+        Assert.AreEqual(12, options.Startup.NetworkReadyMaxRetries, "缺失的启动配置应回退默认");
+        Assert.AreEqual("http://speedtest.jxust.edu.cn", options.Tools.CampusSpeedTestUrl, "缺失的工具配置应回退默认");
+        Assert.IsTrue(options.Hosts.Enabled, "缺失的 hosts 配置应回退默认");
+        Assert.IsTrue(options.SniFix.Enabled, "缺失的 SNI 修复配置应回退默认");
     }
 
     [TestMethod]
-    public void Load_CorruptYaml_FallsBackToDefaultsAndLogs()
+    public void Load_CorruptYaml_FallsBackToDefaultsAndFlagsFailure()
     {
         using var dir = new TempDirectory();
         File.WriteAllText(dir.File("auth.yaml"), "auth: [ 未闭合");
 
         var log = new RecordingLogService();
-        AppOptions options = Create(dir.Path, log).Load();
+        var service = Create(dir.Path, log);
+        AppOptions options = service.Load();
 
-        Assert.AreEqual("10.17.8.18", options.Auth.Host);
-        Assert.IsTrue(log.Entries.Count > 0, "损坏配置应留下日志");
+        Assert.AreEqual("10.17.8.18", options.Auth.Host, "损坏的文件应回退默认值");
+        Assert.IsTrue(log.Contains("读取配置文件失败（auth.yaml）"), "损坏配置应留下具体日志");
+        Assert.IsTrue(service.LoadFailed, "文件损坏时必须记录加载失败，供上层阻止覆盖");
+        StringAssert.Contains(service.LoadErrorDetail ?? string.Empty, "auth.yaml");
     }
 
     [TestMethod]
@@ -662,19 +683,6 @@ public sealed class YamlSettingsServiceTests
     }
 
     [TestMethod]
-    public void Load_CorruptFile_SetsLoadFailed()
-    {
-        using var dir = new TempDirectory();
-        File.WriteAllText(dir.File("auth.yaml"), "auth: [ 未闭合");
-
-        var service = Create(dir.Path);
-        service.Load();
-
-        Assert.IsTrue(service.LoadFailed, "文件损坏时必须记录加载失败，供上层阻止覆盖");
-        StringAssert.Contains(service.LoadErrorDetail ?? string.Empty, "auth.yaml");
-    }
-
-    [TestMethod]
     public void Load_UnreadableFile_SetsLoadFailed()
     {
         using var dir = new TempDirectory();
@@ -688,19 +696,6 @@ public sealed class YamlSettingsServiceTests
 
             Assert.IsTrue(service.LoadFailed, "文件被占用读不到时同样算加载失败");
         }
-    }
-
-    [TestMethod]
-    public void Load_MissingFiles_DoesNotSetLoadFailed()
-    {
-        using var dir = new TempDirectory();
-        var service = Create(dir.Path);
-
-        service.Load();
-
-        Assert.IsFalse(service.LoadFailed, "首次启动（文件缺失）不算加载失败");
-        Assert.IsNull(service.LoadErrorDetail);
-        Assert.IsTrue(service.Save(new AppOptions()).Succeeded, "没有加载失败时保存应正常");
     }
 
     [TestMethod]

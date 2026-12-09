@@ -41,7 +41,9 @@ public sealed class DashboardViewModelTests
     }
 
     [TestMethod]
-    public async Task LoginAsync_EmptyPassword_DoesNotCallLoginService()
+    [DataRow("2024001", "")]
+    [DataRow("", "pw")]
+    public async Task LoginAsync_MissingCredential_DoesNotCallLoginService(string userName, string password)
     {
         using var dir = new TempDirectory();
         var services = CreateServices(dir);
@@ -49,38 +51,22 @@ public sealed class DashboardViewModelTests
         services.LoginService = login;
 
         var viewModel = CreateViewModel(services);
-        viewModel.UserName = "2024001";
-        viewModel.Password = string.Empty;
+        viewModel.UserName = userName;
+        viewModel.Password = password;
 
         await viewModel.LoginAsync();
 
-        Assert.AreEqual(0, login.CallCount, "密码为空时不应发起认证");
+        Assert.AreEqual(0, login.CallCount, "账号或密码为空时不应发起认证");
         Assert.AreEqual(LoginStage.Idle, viewModel.Stage);
+        Assert.IsFalse(viewModel.CanLogin, "缺少凭据时登录命令应保持不可用");
     }
 
     [TestMethod]
-    public async Task LoginAsync_ManualSuccess_DoesNotNotify()
+    [DataRow(false, 0)]
+    [DataRow(true, 1)]
+    public async Task LoginAsync_Success_NotifiesOnlyForAutomaticLogin(bool isAutomatic, int expectedNotifications)
     {
-        // 手动登录成功时界面已经显示结果，不再用气泡打扰
-        using var dir = new TempDirectory();
-        var services = CreateServices(dir);
-        var notification = new FakeNotificationService();
-        var login = new FakeLoginService(_ => new LoginResult { Status = LoginStatus.Success });
-        services.LoginService = login;
-        services.Notification = notification;
-
-        var viewModel = CreateViewModel(services);
-        viewModel.UserName = "2024001";
-        viewModel.Password = "pw";
-
-        await viewModel.LoginAsync();
-
-        Assert.AreEqual(0, notification.Notifications.Count);
-    }
-
-    [TestMethod]
-    public async Task LoginAsync_AutomaticSuccess_Notifies()
-    {
+        // 手动登录成功时界面已经显示结果，不再用气泡打扰；
         // 启动时的自动登录发生在后台，成功也要通知
         using var dir = new TempDirectory();
         var services = CreateServices(dir);
@@ -92,10 +78,17 @@ public sealed class DashboardViewModelTests
         viewModel.UserName = "2024001";
         viewModel.Password = "pw";
 
-        await viewModel.LoginAsync(isAutomatic: true);
+        await viewModel.LoginAsync(isAutomatic: isAutomatic);
 
-        Assert.AreEqual(1, notification.Notifications.Count);
-        Assert.AreEqual(NotificationLevel.Info, notification.Notifications[0].Level);
+        Assert.AreEqual(LoginStage.Succeeded, viewModel.Stage);
+        Assert.AreEqual(
+            expectedNotifications,
+            notification.Notifications.Count,
+            isAutomatic ? "自动登录成功应发通知" : "手动登录成功不应打扰");
+        if (isAutomatic)
+        {
+            Assert.AreEqual(NotificationLevel.Info, notification.Notifications[0].Level);
+        }
     }
 
     [TestMethod]
@@ -119,6 +112,60 @@ public sealed class DashboardViewModelTests
         Assert.AreEqual(1, logout.CallCount);
         Assert.IsFalse(services.Session.Snapshot(DateTimeOffset.Now).IsOnline, "注销成功后会话应离线");
         Assert.AreEqual(LoginStage.Idle, viewModel.Stage);
+    }
+
+    [TestMethod]
+    public async Task LoginAsync_InvalidCredentials_ReportsFailureAndWarns()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        var notification = new FakeNotificationService();
+        var login = new FakeLoginService(_ => new LoginResult
+        {
+            Status = LoginStatus.InvalidCredentials,
+            ServerMessage = "账号或密码错误（测试）",
+        });
+        services.LoginService = login;
+        services.Notification = notification;
+
+        var viewModel = CreateViewModel(services);
+        viewModel.UserName = "2024001";
+        viewModel.Password = "wrong";
+
+        await viewModel.LoginAsync();
+
+        Assert.AreEqual(1, login.CallCount, "凭据错误不可重试");
+        Assert.AreEqual(LoginStage.Failed, viewModel.Stage);
+        Assert.AreEqual("账号或密码错误", viewModel.StatusTitle);
+        Assert.AreEqual("账号或密码错误（测试）", viewModel.StatusMessage);
+        Assert.AreEqual("登录失败，点击重试", viewModel.LoginButtonText);
+        Assert.AreEqual(1, notification.Notifications.Count, "失败结果必须提醒，用户可能已切走窗口");
+        Assert.AreEqual(NotificationLevel.Warning, notification.Notifications[0].Level);
+    }
+
+    [TestMethod]
+    public async Task LoginAsync_TransientFailure_RetriesConfiguredTimesThenReportsNetworkError()
+    {
+        using var dir = new TempDirectory();
+        var services = CreateServices(dir);
+        services.Options.Startup.LoginRetryCount = 1;
+        services.Options.Startup.LoginRetryDelaySeconds = 0;
+        var login = new FakeLoginService(_ => LoginResult.NetworkFailure("连接被拒绝（测试）", TimeSpan.Zero));
+        services.LoginService = login;
+
+        var viewModel = CreateViewModel(services);
+        viewModel.UserName = "2024001";
+        viewModel.Password = "pw";
+
+        await viewModel.LoginAsync();
+
+        Assert.AreEqual(2, login.CallCount, "瞬时故障应按配置重试一次后放弃");
+        Assert.IsNotNull(viewModel.LastResult);
+        Assert.AreEqual(LoginStatus.NetworkError, viewModel.LastResult!.Status);
+        Assert.AreEqual(LoginStage.Failed, viewModel.Stage);
+        Assert.AreEqual("网络异常", viewModel.StatusTitle);
+        StringAssert.Contains(viewModel.StatusMessage, "连接被拒绝（测试）");
+        StringAssert.Contains(viewModel.StatusMessage, "排查建议：确认已连接校园网");
     }
 
     [TestMethod]

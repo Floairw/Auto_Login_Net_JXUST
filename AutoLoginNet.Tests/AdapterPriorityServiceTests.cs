@@ -9,10 +9,9 @@ namespace AutoLoginNet.Tests;
 /// <summary>
 /// <see cref="WindowsAdapterPriorityService"/> 的单元测试。
 /// <para>
-/// 全部通过注入的假命令执行器驱动：用例里<b>绝不</b>真的执行 <c>netsh set</c>（那会改动跑测试的机器），
-/// 只验证「netsh 输出解析对不对、实际发了什么命令、失败/未生效时怎么回滚、快照何时保存与删除」。
-/// 真实只读的 <c>netsh show</c> 解析约定见 <see cref="ParseInterfaceTable_*"/> 与
-/// <see cref="ParseRouteTable_*"/> 系列用例。
+/// 全部通过注入的假命令执行器驱动：用例里绝不真的执行 <c>netsh set</c>（那会改动跑测试的机器），
+/// 只验证「实际发了什么命令、失败/未生效时怎么回滚、快照何时保存与删除」。
+/// 真实只读的 <c>netsh show</c> 输出解析契约见 <see cref="NetshOutputParserTests"/>。
 /// </para>
 /// <para>
 /// 为什么要测默认路由跃点：真机上只改接口跃点会出现「界面显示设置成功、系统仍走原网卡」的假成功
@@ -31,201 +30,9 @@ public sealed class AdapterPriorityServiceTests
 
     // ===================== 解析器 =====================
 
-    [TestMethod]
-    public void ParseInterfaceTable_ParsesRealChineseNetshOutput()
-    {
-        const string output = """
-            Idx Met MTU 状态 名称
-            --- ---------- ---------- ------------ ---------------------------
-              9          35        1500  connected     WLAN
-             60          25        1500  connected     以太网 2
-             13        5000        1500  connected     vEthernet (Default Switch)
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
-            WindowsAdapterPriorityService.ParseInterfaceTable(output);
-
-        Assert.AreEqual(3, rows.Count);
-        Assert.AreEqual("WLAN", rows[0].Name);
-        Assert.AreEqual(35, rows[0].Metric);
-        Assert.IsTrue(rows[0].Connected);
-        Assert.AreEqual(9, rows[0].Index, "Idx 列必须解析出来，默认路由只带接口索引");
-        Assert.AreEqual("以太网 2", rows[1].Name);
-        Assert.AreEqual(25, rows[1].Metric);
-        Assert.AreEqual(60, rows[1].Index);
-        Assert.AreEqual("vEthernet (Default Switch)", rows[2].Name, "名称里的空格和括号必须原样保留");
-        Assert.AreEqual(5000, rows[2].Metric);
-        Assert.IsTrue(rows[2].Connected);
-    }
-
-    [TestMethod]
-    public void ParseInterfaceTable_ParsesEnglishHeaderAndDisconnectedState()
-    {
-        const string output = """
-            Idx Met MTU State         Name
-            --- ---------- ---------- ------------- ---------------------------
-              1          25        1500  connected     Ethernet
-              2          35        1500  disconnected  Wi-Fi
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
-            WindowsAdapterPriorityService.ParseInterfaceTable(output);
-
-        Assert.AreEqual(2, rows.Count);
-        Assert.AreEqual("Ethernet", rows[0].Name);
-        Assert.IsTrue(rows[0].Connected);
-        Assert.AreEqual("Wi-Fi", rows[1].Name);
-        Assert.IsFalse(rows[1].Connected, "disconnected 必须解析为未连接，否则会给掉线网卡写跃点");
-    }
-
-    [TestMethod]
-    public void ParseInterfaceTable_SkipsHeaderSeparatorBlankAndGarbageLines()
-    {
-        const string output = """
-
-            Idx Met MTU 状态 名称
-            --- ---------- ---------- ------------ ---------------------------
-              9          35        1500  connected     WLAN
-            netsh 出错：请求的操作需要提升。
-             60          25        1500  connected     以太网 2
-
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
-            WindowsAdapterPriorityService.ParseInterfaceTable(output);
-
-        Assert.AreEqual(2, rows.Count, "表头、虚线、空行与错误文本都不该被当成网卡");
-        Assert.AreEqual("WLAN", rows[0].Name);
-        Assert.AreEqual("以太网 2", rows[1].Name);
-    }
-
-    [TestMethod]
-    public void ParseInterfaceTable_EmptyOrWhitespaceReturnsEmpty()
-    {
-        Assert.AreEqual(0, WindowsAdapterPriorityService.ParseInterfaceTable(string.Empty).Count);
-        Assert.AreEqual(0, WindowsAdapterPriorityService.ParseInterfaceTable("   \r\n\r\n").Count);
-        Assert.AreEqual(0, WindowsAdapterPriorityService.ParseInterfaceTable("没有任何表格").Count);
-    }
-
-    [TestMethod]
-    public void ParseInterfaceTable_TreatsChineseConnectedStateAsConnected()
-    {
-        const string output = """
-            Idx Met MTU 状态 名称
-            --- ---------- ---------- ------------ ---------------------------
-              9          35        1500  已连接       WLAN
-             60          25        1500  已断开       以太网 2
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
-            WindowsAdapterPriorityService.ParseInterfaceTable(output);
-
-        Assert.AreEqual(2, rows.Count);
-        Assert.IsTrue(rows[0].Connected);
-        Assert.IsFalse(rows[1].Connected);
-    }
-
-    [TestMethod]
-    public void ParseRouteTable_ParsesRealNetshOutputAndKeepsOnlyDefaultRoutes()
-    {
-        // 本机真实输出（截取）：默认路由 3 条，另外还有 System 路由、回环前缀、On-link 网关。
-        // 只有「0.0.0.0/0 且网关是 IPv4 地址」的行才可能用 netsh set route 定位并修改。
-        const string output = """
-            Publish  Type      Met  Prefix                    Idx  Gateway/Interface Name
-            -------  --------  ----  ------------------------  ---  ---------------------------
-            No       Manual    0     0.0.0.0/0                   9  10.48.164.237
-            No       Manual    0     0.0.0.0/0                   4  10.22.128.1
-            No       Manual    25    0.0.0.0/0                  60  10.31.126.19
-            No       System    256   10.31.126.0/24             60  以太网 2
-            No       Manual    0     127.0.0.0/8                 1  On-link
-            No       Manual    256   224.0.0.0/4                 1  On-link
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
-            WindowsAdapterPriorityService.ParseRouteTable(output);
-
-        Assert.AreEqual(3, rows.Count, "非默认前缀与 On-link 网关都不该被当成可修改的默认路由");
-        Assert.AreEqual(9, rows[0].Index);
-        Assert.AreEqual("10.48.164.237", rows[0].Gateway);
-        Assert.AreEqual(0, rows[0].Metric);
-        Assert.AreEqual(4, rows[1].Index);
-        Assert.AreEqual("10.22.128.1", rows[1].Gateway);
-        Assert.AreEqual(60, rows[2].Index);
-        Assert.AreEqual("10.31.126.19", rows[2].Gateway);
-        Assert.AreEqual(25, rows[2].Metric, "以太网 2 的路由跃点是 25，WLAN 是 0：这正是系统仍走 WLAN 的原因");
-    }
-
-
-    [TestMethod]
-    public void ParseRouteTable_ParsesChineseLocalizedOutput()
-    {
-        // 真机（中文系统）实际输出：Publish/Type 两列是中文「否 手动」，旧实现按英文 No/Yes/Age 匹配，
-        // 一条都解析不出来，界面报「读取不到系统默认路由」。列语义与语言无关，parser 不能再依赖这两个词。
-        const string output = """
-            发布 类型 跃点数 前缀 索引 网关/接口名称
-            --- ---- ------ -------- --- ----------------
-            否   手动 0    0.0.0.0/0    4   10.22.128.1
-            否   手动 0    0.0.0.0/0    9   10.48.164.237
-            否   手动 25   0.0.0.0/0   60   10.31.126.19
-            否   系统 256   10.31.126.0/24  60   以太网 2
-            否   手动 0     127.0.0.0/8    1   On-link
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
-            WindowsAdapterPriorityService.ParseRouteTable(output);
-
-        Assert.AreEqual(3, rows.Count, "中文系统下也必须能解析出 3 条默认路由");
-        Assert.AreEqual(4, rows[0].Index);
-        Assert.AreEqual("10.22.128.1", rows[0].Gateway);
-        Assert.AreEqual(0, rows[0].Metric);
-        Assert.AreEqual(9, rows[1].Index);
-        Assert.AreEqual(0, rows[1].Metric);
-        Assert.AreEqual(60, rows[2].Index);
-        Assert.AreEqual("10.31.126.19", rows[2].Gateway);
-        Assert.AreEqual(25, rows[2].Metric);
-    }
-
-    [TestMethod]
-    public void ParseRouteTable_SkipsDefaultRouteWithOnLinkGateway()
-    {
-        const string output = """
-            否 手动 0 0.0.0.0/0 4 On-link
-            否 手动 0 0.0.0.0/0 9 10.48.164.237
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
-            WindowsAdapterPriorityService.ParseRouteTable(output);
-
-        Assert.AreEqual(1, rows.Count, "网关是 On-link 的默认路由没法用 set route 的接口+下一跳定位");
-        Assert.AreEqual(9, rows[0].Index);
-    }
-
-    [TestMethod]
-    public void ParseRouteTable_SkipsHeaderSeparatorAndGarbageLines()
-    {
-        const string output = """
-
-            Publish  Type      Met  Prefix                    Idx  Gateway/Interface Name
-            -------  --------  ----  ------------------------  ---  ---------------------------
-            netsh 出错：请求的操作需要提升。
-            No       Manual    0     0.0.0.0/0                   9  10.48.164.237
-
-            """;
-
-        IReadOnlyList<NetshOutputParser.NetshRouteRow> rows =
-            WindowsAdapterPriorityService.ParseRouteTable(output);
-
-        Assert.AreEqual(1, rows.Count);
-        Assert.AreEqual("10.48.164.237", rows[0].Gateway);
-    }
-
-    [TestMethod]
-    public void ParseRouteTable_EmptyOrWhitespaceReturnsEmpty()
-    {
-        Assert.AreEqual(0, WindowsAdapterPriorityService.ParseRouteTable(string.Empty).Count);
-        Assert.AreEqual(0, WindowsAdapterPriorityService.ParseRouteTable("   \r\n\r\n").Count);
-        Assert.AreEqual(0, WindowsAdapterPriorityService.ParseRouteTable("没有路由表").Count);
-    }
+    // netsh 输出的纯解析契约（接口表 / 默认路由表 / DNS 配置 / 多地址列表）集中由
+    // NetshOutputParserTests 覆盖；此处的 ParseInterfaceTable / ParseRouteTable 只是直通委托，
+    // 不再重复同一批样本，避免同一行为维护两套会各自漂移的断言。
 
     // ===================== ReadStateAsync =====================
 
@@ -464,147 +271,118 @@ public sealed class AdapterPriorityServiceTests
         Assert.IsFalse(fixture.Netsh.Commands.Any(c => c.Contains(" set ", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// 写入阶段的四类故障（接口 / 默认路由 × 命令失败 / 回读未生效）都必须整单回滚：
+    /// 接口与路由跃点全部回到原值、恢复记录删除，并留下 Error 日志。
+    /// </summary>
     [TestMethod]
-    public async Task ApplyPreferred_CommandFailureRollsBackChangedAdapters()
+    [DataRow("interface-command", "回滚")]
+    [DataRow("interface-ignored", "未生效")]
+    [DataRow("route-command", "回滚")]
+    [DataRow("route-ignored", "未生效")]
+    public async Task ApplyPreferred_WriteFaultRollsBackEveryChange(string fault, string expectedReason)
     {
         using var fixture = new ServiceFixture();
         fixture.Netsh
             .With("以太网 2", 25)
             .With("WLAN", 35)
             .With("vEthernet (Default Switch)", 5000);
-        fixture.Netsh.SetFails = (name, _) => name == "WLAN";
+        InjectApplyFault(fixture.Netsh, fault);
 
         AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
 
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "回滚");
-        Assert.AreEqual(25, fixture.Netsh.MetricOf("以太网 2"), "已改成功的网卡必须回滚到原值");
+        Assert.IsFalse(outcome.Success, fault + " 应判定失败");
+        StringAssert.Contains(outcome.Message, expectedReason);
+        Assert.AreEqual(25, fixture.Netsh.MetricOf("以太网 2"), "已改成功的接口跃点必须回滚到原值");
         Assert.AreEqual(35, fixture.Netsh.MetricOf("WLAN"));
-        Assert.AreEqual(5000, fixture.Netsh.MetricOf("vEthernet (Default Switch)"), "还没改的网卡不该被动过");
+        Assert.AreEqual(5000, fixture.Netsh.MetricOf("vEthernet (Default Switch)"), "没改到的网卡不该被动过");
+        Assert.AreEqual(25, fixture.Netsh.RouteMetricOf("以太网 2"), "默认路由跃点同样要回到原值");
+        Assert.AreEqual(35, fixture.Netsh.RouteMetricOf("WLAN"));
+        Assert.AreEqual(5000, fixture.Netsh.RouteMetricOf("vEthernet (Default Switch)"));
         CollectionAssert.Contains(fixture.Netsh.Commands, "interface ipv4 set interface 以太网 2 metric=25");
         Assert.IsFalse(fixture.Store.Exists, "回滚完整时恢复记录也要删掉");
         Assert.IsTrue(fixture.Log.Contains("设置系统首选网卡失败", LogLevel.Error));
     }
 
-    [TestMethod]
-    public async Task ApplyPreferred_VerificationMismatchRollsBackAllChanges()
+    /// <summary>按故障名给假 netsh 注入「命令失败」或「命令成功但设置未生效」。</summary>
+    private static void InjectApplyFault(FakeNetsh netsh, string fault)
     {
-        using var fixture = new ServiceFixture();
-        fixture.Netsh
-            .With("以太网 2", 25)
-            .With("WLAN", 35);
-        // 模拟「netsh 退出码 0 但设置没生效」的假成功：首选网卡没有被真的改掉
-        fixture.Netsh.SetIgnored = (name, _) => name == "以太网 2";
+        switch (fault)
+        {
+            case "interface-command":
+                netsh.SetFails = (name, _) => name == "WLAN";
+                break;
 
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
+            case "interface-ignored":
+                netsh.SetIgnored = (name, _) => name == "以太网 2";
+                break;
 
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "未生效");
-        Assert.AreEqual(25, fixture.Netsh.MetricOf("以太网 2"));
-        Assert.AreEqual(35, fixture.Netsh.MetricOf("WLAN"), "回读失败时其余已改网卡也要回滚");
-        Assert.IsFalse(fixture.Store.Exists);
-        Assert.IsTrue(fixture.Log.Contains("设置系统首选网卡失败", LogLevel.Error));
+            case "route-command":
+                netsh.SetRouteFails = (name, _) => name == "WLAN";
+                break;
+
+            case "route-ignored":
+                netsh.SetRouteIgnored = (name, _) => name == "以太网 2";
+                break;
+
+            default:
+                Assert.Fail("未知故障：" + fault);
+                break;
+        }
     }
 
+    /// <summary>
+    /// 动系统之前就会失败的四种前置条件：读接口失败、读默认路由失败、首选网卡没有默认路由、网卡不存在。
+    /// 这些路径必须报失败、不落恢复记录，也绝不发出任何 set 命令。
+    /// </summary>
     [TestMethod]
-    public async Task ApplyPreferred_RouteCommandFailureRollsBackInterfacesAndRoutes()
+    [DataRow("ipv4-show", "读取系统网卡跃点失败")]
+    [DataRow("route-show", "读取不到系统默认路由")]
+    [DataRow("no-default-route", "没有默认路由")]
+    [DataRow("missing-adapter", "找不到")]
+    public async Task ApplyPreferred_PreconditionFailureWritesNothing(string scenario, string expectedReason)
     {
         using var fixture = new ServiceFixture();
-        fixture.Netsh
-            .With("以太网 2", 25)
-            .With("WLAN", 35)
-            .With("vEthernet (Default Switch)", 5000);
-        fixture.Netsh.SetRouteFails = (name, _) => name == "WLAN";
+        PreparePrecondition(fixture.Netsh, scenario);
+        string preferred = scenario == "missing-adapter" ? "以太网 9" : "以太网 2";
 
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
+        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync(preferred);
 
         Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "回滚");
-        Assert.AreEqual(25, fixture.Netsh.MetricOf("以太网 2"));
-        Assert.AreEqual(35, fixture.Netsh.MetricOf("WLAN"));
-        Assert.AreEqual(25, fixture.Netsh.RouteMetricOf("以太网 2"), "已改的路由必须先于接口回滚");
-        Assert.AreEqual(35, fixture.Netsh.RouteMetricOf("WLAN"));
-        Assert.AreEqual(5000, fixture.Netsh.RouteMetricOf("vEthernet (Default Switch)"));
-        Assert.IsFalse(fixture.Store.Exists, "回滚完整才能删恢复记录");
-        Assert.IsTrue(fixture.Log.Contains("设置系统首选网卡失败", LogLevel.Error));
+        StringAssert.Contains(outcome.Message, expectedReason);
+        Assert.IsFalse(fixture.Store.Exists, "读取或计划失败时不该产生恢复记录");
+        Assert.IsFalse(
+            fixture.Netsh.Commands.Any(command => command.Contains(" set ", StringComparison.Ordinal)),
+            "计划不可用时不得发出任何写命令");
     }
 
-    [TestMethod]
-    public async Task ApplyPreferred_RouteVerificationMismatchRollsBackAll()
+    /// <summary>按场景准备假 netsh 的初始网卡表与故障开关。</summary>
+    private static void PreparePrecondition(FakeNetsh netsh, string scenario)
     {
-        using var fixture = new ServiceFixture();
-        fixture.Netsh
-            .With("以太网 2", 25)
-            .With("WLAN", 35);
-        // netsh 返回成功但默认路由跃点没变：只靠退出码会误报「设置成功」，必须靠回读发现
-        fixture.Netsh.SetRouteIgnored = (name, _) => name == "以太网 2";
+        switch (scenario)
+        {
+            case "ipv4-show":
+                netsh.With("WLAN", 35);
+                netsh.Ipv4ShowFails = true;
+                break;
 
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
+            case "route-show":
+                netsh.With("以太网 2", 25).With("WLAN", 35);
+                netsh.RouteShowFails = true;
+                break;
 
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "未生效");
-        Assert.AreEqual(25, fixture.Netsh.MetricOf("以太网 2"));
-        Assert.AreEqual(35, fixture.Netsh.MetricOf("WLAN"));
-        Assert.AreEqual(25, fixture.Netsh.RouteMetricOf("以太网 2"));
-        Assert.IsFalse(fixture.Store.Exists);
-    }
+            case "no-default-route":
+                netsh.With("以太网 2", 25, route: false).With("WLAN", 35);
+                break;
 
-    [TestMethod]
-    public async Task ApplyPreferred_ReadFailureReportsFailureWithoutWriting()
-    {
-        using var fixture = new ServiceFixture();
-        fixture.Netsh.Ipv4ShowFails = true;
+            case "missing-adapter":
+                netsh.With("WLAN", 35);
+                break;
 
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("WLAN");
-
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "读取系统网卡跃点失败");
-        Assert.IsFalse(fixture.Store.Exists);
-        Assert.IsFalse(fixture.Netsh.Commands.Any(c => c.Contains(" set interface ", StringComparison.Ordinal)));
-    }
-
-    [TestMethod]
-    public async Task ApplyPreferred_RouteShowFailureReportsFailureWithoutWriting()
-    {
-        using var fixture = new ServiceFixture();
-        fixture.Netsh.With("以太网 2", 25).With("WLAN", 35);
-        fixture.Netsh.RouteShowFails = true;
-
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
-
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "读取不到系统默认路由");
-        Assert.IsFalse(fixture.Store.Exists, "读不到路由就不该改接口跃点，否则系统会处于半改状态");
-        Assert.IsFalse(fixture.Netsh.Commands.Any(c => c.Contains(" set ", StringComparison.Ordinal)));
-    }
-
-    [TestMethod]
-    public async Task ApplyPreferred_WhenPreferredHasNoDefaultRouteFailsBeforeWriting()
-    {
-        using var fixture = new ServiceFixture();
-        // 首选网卡有接口跃点却没有默认路由：系统不可能从它上网，必须在动系统前拒绝
-        fixture.Netsh.With("以太网 2", 25, route: false).With("WLAN", 35);
-
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 2");
-
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "没有默认路由");
-        Assert.IsFalse(fixture.Store.Exists);
-        Assert.IsFalse(fixture.Netsh.Commands.Any(c => c.Contains(" set ", StringComparison.Ordinal)));
-    }
-
-    [TestMethod]
-    public async Task ApplyPreferred_MissingAdapterReportsPlannerError()
-    {
-        using var fixture = new ServiceFixture();
-        fixture.Netsh.With("WLAN", 35);
-
-        AdapterPriorityOutcome outcome = await fixture.Service.ApplyPreferredAsync("以太网 9");
-
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "找不到");
-        Assert.IsFalse(fixture.Store.Exists);
-        Assert.IsFalse(fixture.Netsh.Commands.Any(c => c.Contains(" set interface ", StringComparison.Ordinal)));
+            default:
+                Assert.Fail("未知场景：" + scenario);
+                break;
+        }
     }
 
     [TestMethod]
@@ -894,40 +672,38 @@ public sealed class AdapterPriorityServiceTests
         Assert.IsFalse(fixture.Netsh.Commands.Any(c => c.Contains(" set ", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// 恢复阶段的写入故障（命令失败 / 回读未生效）都要整单回滚，并保留恢复记录供重试。
+    /// </summary>
     [TestMethod]
-    public async Task Restore_CommandFailureRollsBackAndKeepsSnapshot()
+    [DataRow("command", "恢复记录保留")]
+    [DataRow("ignored", "未生效")]
+    public async Task Restore_WriteFaultRollsBackAndKeepsSnapshot(string fault, string expectedReason)
     {
         using var fixture = new ServiceFixture();
         fixture.Netsh
             .With("以太网 2", AdapterPriorityPlanner.PreferredMetric)
             .With("WLAN", AdapterPriorityPlanner.SecondaryMetric);
         fixture.Store.Save(Snapshot("以太网 2", ("以太网 2", 25), ("WLAN", 35)));
-        fixture.Netsh.SetFails = (name, _) => name == "WLAN";
+        if (fault == "command")
+        {
+            fixture.Netsh.SetFails = (name, _) => name == "WLAN";
+        }
+        else
+        {
+            fixture.Netsh.SetIgnored = (name, _) => name == "以太网 2";
+        }
 
         AdapterPriorityOutcome outcome = await fixture.Service.RestoreAsync();
 
         Assert.IsFalse(outcome.Success);
         StringAssert.Contains(outcome.Message, "恢复记录保留");
+        StringAssert.Contains(outcome.Message, expectedReason);
         Assert.AreEqual(AdapterPriorityPlanner.PreferredMetric, fixture.Netsh.MetricOf("以太网 2"),
-            "已成功恢复的网卡要回滚回本次恢复前的值");
+            "已尝试恢复的网卡要回滚回本次恢复前的值");
+        Assert.AreEqual(AdapterPriorityPlanner.SecondaryMetric, fixture.Netsh.MetricOf("WLAN"));
         Assert.IsTrue(fixture.Store.Exists, "恢复失败必须保留记录，用户才能重试");
         Assert.IsTrue(fixture.Log.Contains("恢复系统自动跃点失败", LogLevel.Error));
-    }
-
-    [TestMethod]
-    public async Task Restore_VerificationMismatchRollsBackAndKeepsSnapshot()
-    {
-        using var fixture = new ServiceFixture();
-        fixture.Netsh.With("以太网 2", AdapterPriorityPlanner.PreferredMetric);
-        fixture.Store.Save(Snapshot("以太网 2", ("以太网 2", 25)));
-        // 模拟 netsh 退出码 0 但没生效：回读仍是指标 10，而不是记录里的 25
-        fixture.Netsh.SetIgnored = (name, _) => name == "以太网 2";
-
-        AdapterPriorityOutcome outcome = await fixture.Service.RestoreAsync();
-
-        Assert.IsFalse(outcome.Success);
-        StringAssert.Contains(outcome.Message, "未生效");
-        Assert.IsTrue(fixture.Store.Exists);
     }
 
     [TestMethod]

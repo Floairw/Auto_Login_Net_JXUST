@@ -133,89 +133,83 @@ public sealed class SniFixTests
     }
 
     [TestMethod]
-    public void TryParse_WithServerName_ReturnsHostAndOffset()
+    [DataRow("www.example.com", 0)]
+    [DataRow("win.uu.163.com", 7)]
+    [DataRow("API.NRD.NIE.163.COM", 0)]
+    public void TryParse_ValidClientHello_ReturnsHostNameLengthAndOffset(string host, int extraExtensionPayloadLength)
     {
-        const string host = "www.example.com";
-        byte[] record = BuildClientHello(host, 0, out int nameOffsetInRecord);
+        byte[] record = BuildClientHello(host, extraExtensionPayloadLength, out int nameOffsetInRecord);
 
         SniInfo? info = ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength));
 
         Assert.IsNotNull(info);
-        Assert.AreEqual(host, info.HostName);
-        Assert.AreEqual(Encoding.ASCII.GetByteCount(host), info.NameLength);
+        Assert.AreEqual(host, info.HostName, "解析出的域名必须与报文逐字一致（含大小写）");
+        Assert.AreEqual(Encoding.ASCII.GetByteCount(host), info.NameLength, "域名长度应等于报文字节数");
 
         // SniInfo 的偏移不含 record 头（5）与 handshake 头（4）
-        Assert.AreEqual(nameOffsetInRecord - TlsRecordFragmenter.RecordHeaderLength - 4, info.NameOffsetInHandshake);
+        Assert.AreEqual(
+            nameOffsetInRecord - TlsRecordFragmenter.RecordHeaderLength - 4,
+            info.NameOffsetInHandshake,
+            "偏移必须指向报文里真实的域名首字节");
+    }
+
+    /// <summary>非法或缺失 SNI 的报文构造场景；每个场景对应一条独立的解析失败分支。</summary>
+    public enum BadClientHello
+    {
+        /// <summary>扩展块里没有 server_name。</summary>
+        NoServerName,
+
+        /// <summary>record 被截断。</summary>
+        Truncated,
+
+        /// <summary>handshake 类型不是 ClientHello。</summary>
+        NotClientHello,
+
+        /// <summary>域名含非法字符。</summary>
+        IllegalHostName,
+
+        /// <summary>server_name 扩展体长度超出扩展块。</summary>
+        ExtensionLengthBeyondBlock,
     }
 
     [TestMethod]
-    public void TryParse_KeepsHostNameCase()
+    [DataRow(BadClientHello.NoServerName)]
+    [DataRow(BadClientHello.Truncated)]
+    [DataRow(BadClientHello.NotClientHello)]
+    [DataRow(BadClientHello.IllegalHostName)]
+    [DataRow(BadClientHello.ExtensionLengthBeyondBlock)]
+    public void TryParse_BrokenClientHello_ReturnsNull(BadClientHello scenario)
     {
-        byte[] record = BuildClientHello("API.NRD.NIE.163.COM", 0, out _);
+        byte[] record = scenario switch
+        {
+            BadClientHello.NoServerName => BuildClientHello(null, 5, out _),
+            BadClientHello.Truncated => BuildClientHello("www.example.com", 0, out _)[..^3],
+            BadClientHello.NotClientHello => BreakHandshakeType(),
+            BadClientHello.IllegalHostName => BuildClientHello("bad_host!.example.com", 0, out _),
+            _ => BreakExtensionLength(),
+        };
 
-        SniInfo? info = ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength));
+        Assert.IsNull(
+            ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)),
+            $"场景 {scenario} 不应解析出 SNI");
 
-        Assert.IsNotNull(info);
-        Assert.AreEqual("API.NRD.NIE.163.COM", info.HostName);
-    }
+        static byte[] BreakHandshakeType()
+        {
+            byte[] broken = BuildClientHello("www.example.com", 0, out _);
+            broken[TlsRecordFragmenter.RecordHeaderLength] = 0x02; // handshake 类型改成 ServerHello
+            return broken;
+        }
 
-    [TestMethod]
-    public void TryParse_SkipsOtherExtensionsBeforeServerName()
-    {
-        byte[] record = BuildClientHello("win.uu.163.com", 7, out int nameOffsetInRecord);
+        static byte[] BreakExtensionLength()
+        {
+            byte[] broken = BuildClientHello("www.example.com", 0, out int nameOffsetInRecord);
 
-        SniInfo? info = ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength));
-
-        Assert.IsNotNull(info);
-        Assert.AreEqual("win.uu.163.com", info.HostName);
-        Assert.AreEqual(nameOffsetInRecord - TlsRecordFragmenter.RecordHeaderLength - 4, info.NameOffsetInHandshake);
-    }
-
-    [TestMethod]
-    public void TryParse_WithoutServerName_ReturnsNull()
-    {
-        byte[] record = BuildClientHello(null, 5, out _);
-
-        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
-    }
-
-    [TestMethod]
-    public void TryParse_TruncatedRecord_ReturnsNull()
-    {
-        byte[] record = BuildClientHello("www.example.com", 0, out _);
-        byte[] truncated = record[..^3];
-
-        Assert.IsNull(ClientHelloSni.TryParse(truncated.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
-    }
-
-    [TestMethod]
-    public void TryParse_NotClientHello_ReturnsNull()
-    {
-        byte[] record = BuildClientHello("www.example.com", 0, out _);
-        record[TlsRecordFragmenter.RecordHeaderLength] = 0x02; // handshake 类型改成 ServerHello
-
-        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
-    }
-
-    [TestMethod]
-    public void TryParse_IllegalHostNameCharacters_ReturnsNull()
-    {
-        byte[] record = BuildClientHello("bad_host!.example.com", 0, out _);
-
-        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
-    }
-
-    [TestMethod]
-    public void TryParse_ExtensionLengthBeyondBlock_ReturnsNull()
-    {
-        byte[] record = BuildClientHello("www.example.com", 0, out int nameOffsetInRecord);
-
-        // server_name 扩展体的长度字段在域名前面：extType(2) + extLen(2) + listLen(2) + nameType(1) + nameLen(2)
-        int extensionLengthOffset = nameOffsetInRecord - 7;
-        record[extensionLengthOffset] = 0x7F;
-        record[extensionLengthOffset + 1] = 0xFF;
-
-        Assert.IsNull(ClientHelloSni.TryParse(record.AsSpan(TlsRecordFragmenter.RecordHeaderLength)));
+            // 长度字段在域名前面：extType(2) + extLen(2) + listLen(2) + nameType(1) + nameLen(2)
+            int extensionLengthOffset = nameOffsetInRecord - 7;
+            broken[extensionLengthOffset] = 0x7F;
+            broken[extensionLengthOffset + 1] = 0xFF;
+            return broken;
+        }
     }
 
     [TestMethod]
@@ -310,7 +304,8 @@ public sealed class SniFixTests
             await proxy.StopAsync();
 
             Assert.IsFalse(proxy.IsRunning);
-            Assert.IsTrue(log.Contains("已启动", LogLevel.Info));
+            Assert.IsTrue(log.Contains("已启动", LogLevel.Info), "启动后应记录启动日志");
+            Assert.IsTrue(log.Contains("已停止", LogLevel.Info), "停止后应记录停止日志");
         }
         finally
         {
@@ -370,7 +365,10 @@ public sealed class SniFixTests
             }
 
             await WaitUntilAsync(() => proxy.FailedConnections > 0, "非 TLS 连接应被计为失败连接");
-            Assert.IsTrue(proxy.AcceptedConnections >= 1);
+
+            // 只发了一条连接：接受与失败各计 1 次，计数更大说明统计点被重复触发
+            Assert.AreEqual(1L, proxy.AcceptedConnections, "一条连接只应计一次接受");
+            Assert.AreEqual(1L, proxy.FailedConnections, "一条非 TLS 连接只应计一次失败");
         }
         finally
         {

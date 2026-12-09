@@ -73,17 +73,16 @@ public sealed class DrComLogoutResponseParserTests
     }
 
     [TestMethod]
-    public void Parse_EmptyBody_IsRejectedWithReason()
+    [DataRow("   ", "认证服务器返回了空响应", "空白正文")]
+    [DataRow("完全无法识别的内容", "无法识别的注销响应", "无法识别的正文")]
+    public void Parse_UnusableBody_IsRejectedWithReason(string body, string expectedReason, string scenario)
     {
-        LogoutResult result = DrComLogoutResponseParser.Parse("   ");
+        LogoutResult result = DrComLogoutResponseParser.Parse(body);
 
-        Assert.AreEqual(LogoutStatus.Rejected, result.Status);
-        Assert.IsTrue(result.RawMessage.Contains("空响应", StringComparison.Ordinal));
+        Assert.AreEqual(LogoutStatus.Rejected, result.Status, scenario);
+        Assert.AreEqual(expectedReason, result.RawMessage, $"{scenario}：应给出具体原因");
+        Assert.IsFalse(result.IsSuccess, scenario);
     }
-
-    [TestMethod]
-    public void Parse_UnknownBody_IsRejected()
-        => Assert.AreEqual(LogoutStatus.Rejected, DrComLogoutResponseParser.Parse("完全无法识别的内容").Status);
 
     [TestMethod]
     public void Parse_KeepsRawResponseForDiagnostics()
@@ -103,17 +102,26 @@ public sealed class DrComLogoutResponseParserTests
     }
 
     [TestMethod]
-    public void LogoutResult_TitlesAreDistinct()
+    [DataRow(LogoutStatus.Success, "已断开校园网认证", true)]
+    [DataRow(LogoutStatus.NotOnline, "当前未处于认证在线状态", true)]
+    [DataRow(LogoutStatus.NetworkError, "网络异常", false)]
+    [DataRow(LogoutStatus.Rejected, "注销失败", false)]
+    public void LogoutResult_TitleAndIsSuccess_MatchStatus(LogoutStatus status, string expectedTitle, bool expectedSuccess)
     {
-        var success = new LogoutResult(LogoutStatus.Success, "", "", "", TimeSpan.Zero);
-        var notOnline = new LogoutResult(LogoutStatus.NotOnline, "", "", "", TimeSpan.Zero);
-        var error = new LogoutResult(LogoutStatus.NetworkError, "", "", "", TimeSpan.Zero);
+        var result = new LogoutResult(status, "", "", "", TimeSpan.Zero);
 
-        Assert.AreNotEqual(success.Title, error.Title);
-        Assert.AreNotEqual(notOnline.Title, error.Title);
-        Assert.IsTrue(success.IsSuccess);
-        Assert.IsTrue(notOnline.IsSuccess);
-        Assert.IsFalse(error.IsSuccess);
+        Assert.AreEqual(expectedTitle, result.Title);
+        Assert.AreEqual(expectedSuccess, result.IsSuccess, $"{status} 的成功判定");
+    }
+
+    [TestMethod]
+    public void LogoutResult_Detail_PrefersServerMessage()
+    {
+        var withMessage = new LogoutResult(LogoutStatus.Rejected, "注销操作只支持本机终端！", "兜底说明", "", TimeSpan.Zero);
+        var withoutMessage = new LogoutResult(LogoutStatus.Rejected, "", "兜底说明", "", TimeSpan.Zero);
+
+        Assert.AreEqual("注销操作只支持本机终端！", withMessage.Detail, "有服务器消息时应优先展示");
+        Assert.AreEqual("兜底说明", withoutMessage.Detail, "没有服务器消息时退回排查说明");
     }
 }
 
@@ -167,6 +175,9 @@ public sealed class DrComLogoutServiceTests
 
         Assert.AreEqual(LogoutStatus.NetworkError, result.Status);
         Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual("网络异常", result.Title);
+        Assert.IsTrue(result.Detail.Contains("10.17.8.18", StringComparison.Ordinal), "错误说明应带出认证服务器地址");
+        Assert.IsTrue(result.Detail.Contains("不可达", StringComparison.Ordinal));
     }
 
     [TestMethod]

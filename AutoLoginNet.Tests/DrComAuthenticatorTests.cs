@@ -99,6 +99,7 @@ public sealed class DrComAuthenticatorTests
 
         Assert.AreEqual(LoginStatus.AlreadyOnline, result.Status);
         Assert.IsTrue(result.IsSuccess, "IP 已在线不应被当成登录失败");
+        Assert.AreEqual("当前账号已在线", result.Title, "已在线应给出与「登录成功」不同的标题");
     }
 
     [TestMethod]
@@ -121,9 +122,10 @@ public sealed class DrComAuthenticatorTests
         LoginResult result = await authenticator.LoginAsync("2024001", "pw", CancellationToken.None);
 
         Assert.IsFalse(result.IsSuccess);
-        Assert.IsTrue(result.Title.Contains("失败", StringComparison.Ordinal) || result.Title.Contains("错误", StringComparison.Ordinal),
-            $"应给出明确的失败标题，实际：{result.Title}");
-        Assert.IsTrue(result.Detail.Contains("无法获取用户认证账号", StringComparison.Ordinal), "应原样展示服务器消息便于排查");
+        Assert.AreEqual(LoginStatus.Rejected, result.Status, "门户拒绝应归为 Rejected 而不是凭据错误");
+        Assert.AreEqual("登录失败", result.Title, "应给出明确的失败标题");
+        Assert.AreEqual("无法获取用户认证账号！", result.Detail, "应原样展示服务器消息便于排查");
+        Assert.IsTrue(result.IsTransient, "服务器侧拒绝按可重试处理，便于开机阶段重试");
     }
 
     [TestMethod]
@@ -166,7 +168,9 @@ public sealed class DrComAuthenticatorTests
         LoginResult result = await authenticator.LoginAsync("u", "p", CancellationToken.None);
 
         Assert.AreEqual(LoginStatus.NetworkError, result.Status);
+        Assert.AreEqual("网络异常", result.Title);
         Assert.IsTrue(result.RawMessage.Contains("不可达", StringComparison.Ordinal));
+        Assert.IsTrue(result.Detail.Contains("10.17.8.18", StringComparison.Ordinal), "错误说明应带出目标服务器地址");
     }
 
     [TestMethod]
@@ -187,6 +191,7 @@ public sealed class DrComAuthenticatorTests
         LoginResult result = await authenticator.LoginAsync("u", string.Empty, CancellationToken.None);
 
         Assert.AreEqual(LoginStatus.InvalidCredentials, result.Status);
+        Assert.AreEqual("账号或密码为空", result.RawMessage, "空密码应给出具体原因");
         Assert.IsFalse(called, "空密码时不应发起请求");
     }
 

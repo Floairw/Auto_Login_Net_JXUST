@@ -194,44 +194,41 @@ public sealed class WindowsDnsServiceRollbackTests
 {
     private static AdapterInfo Adapter => new(7, "以太网", "10.22.0.5");
 
+    /// <summary>
+    /// 写入链路的两类失败（两条命令路径都失败 / 命令成功但回读未生效）都必须恢复写入前的静态 DNS：
+    /// 原主备逐个写回、恢复成功记 Warning、失败原因按类型记 Error。
+    /// </summary>
     [TestMethod]
-    public async Task ApplyAsync_WhenBothCommandPathsFail_RestoresPreviousStaticDns()
+    [DataRow("command-fails", "设置 DNS 失败")]
+    [DataRow("readback-mismatch", "DNS 设置未生效")]
+    public async Task ApplyAsync_WhenWriteFails_RestoresPreviousStaticDns(string fault, string expectedError)
     {
         var log = new RecordingLogService();
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
-        // 只让「写入新首选」失败；回滚写回原值必须成功，否则测不到「恢复成功」分支
-        fake.StaticSetFails = address => address == "223.5.5.5";
+        if (fault == "command-fails")
+        {
+            // 只让「写入新首选」失败；回滚写回原值必须成功，否则测不到「恢复成功」分支
+            fake.StaticSetFails = address => address == "223.5.5.5";
+        }
+        else
+        {
+            // netsh 退出码 0 但设置没生效（组策略/驱动拒绝写入）：只能靠回读发现，并恢复原配置
+            fake.StaticSetIgnored = address => address == "223.5.5.5";
+        }
+
         var service = new WindowsDnsService(
             new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
 
         Assert.IsFalse(ok);
-        Assert.IsTrue(fake.HasStaticDns, "两条命令路径都失败后，必须恢复写入前的静态 DNS，不能留在半改状态");
-        Assert.AreEqual("114.114.114.114", fake.StaticPrimary);
+        Assert.IsTrue(log.Contains(expectedError, LogLevel.Error), "失败原因必须具体：命令失败与回读未生效要能区分");
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
+        Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "写入前的首选 DNS 必须写回");
+        Assert.AreEqual("114.114.115.115", fake.StaticBackup, "写入前的备选 DNS 也必须写回");
         Assert.IsTrue(
             fake.Commands.Any(command => command.Contains("address=114.114.114.114", StringComparison.Ordinal)),
             "应重新写回原首选 DNS");
-        Assert.IsTrue(log.Contains("设置 DNS 失败", LogLevel.Error));
-        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
-    }
-
-    [TestMethod]
-    public async Task ApplyAsync_WhenReadBackDoesNotMatch_RestoresPreviousDns()
-    {
-        var log = new RecordingLogService();
-        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
-        // netsh 退出码 0 但设置没生效（组策略/驱动拒绝写入）：只能靠回读发现，并恢复原配置
-        fake.StaticSetIgnored = address => address == "223.5.5.5";
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
-
-        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
-
-        Assert.IsFalse(ok);
-        Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "回读未生效时要恢复原 DNS，而不是停在错误状态");
-        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error));
-        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
     }
 
     [TestMethod]
@@ -265,11 +262,22 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsTrue(await inFlight, "第一次写入应正常完成");
     }
 
+    /// <summary>
+    /// 写入失败时若原本没有静态 DNS（DHCP 下发或未配置），恢复动作必须是改回自动获取，
+    /// 而不是写回某个静态地址。
+    /// </summary>
     [TestMethod]
-    public async Task ApplyAsync_WhenPreviousWasAutomatic_RestoresDhcpOnFailure()
+    [DataRow("dhcp")]
+    [DataRow("no-config")]
+    public async Task ApplyAsync_WhenPreviousWasAutomatic_RestoresDhcpOnFailure(string previous)
     {
         var log = new RecordingLogService();
-        var fake = new FakeDnsCommandRunner().WithDhcp("10.16.1.3");
+        var fake = new FakeDnsCommandRunner();
+        if (previous == "dhcp")
+        {
+            fake.WithDhcp("10.16.1.3");
+        }
+
         fake.StaticSetFails = _ => true;
         var service = new WindowsDnsService(
             new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
@@ -279,8 +287,10 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsFalse(ok);
         Assert.IsTrue(
             fake.Commands.Any(command => command.Contains("source=dhcp", StringComparison.Ordinal)),
-            "原为自动获取时，写入失败必须改回 DHCP，而不是写回某个静态地址");
+            "原为自动获取 / 未配置时，写入失败必须改回 DHCP");
         Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
+        Assert.IsTrue(log.Contains("自动获取", LogLevel.Warning), "恢复动作的说明应写明改回自动获取");
+        Assert.IsNull(fake.StaticPrimary, "恢复后不应留下静态配置");
     }
 
     [TestMethod]
@@ -315,15 +325,21 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsTrue(log.Contains("改为自动获取", LogLevel.Info));
     }
 
+    /// <summary>
+    /// 设置新 DNS 前必须先 source=dhcp 清空旧静态列表：只写首选会留下旧备选，
+    /// 从「主+备」切到「仅主」时旧备选仍会生效。
+    /// </summary>
     [TestMethod]
-    public async Task ApplyAsync_ClearsStaleStaticDnsBeforeSettingNewPrimary()
+    [DataRow("223.6.6.6", false)]
+    [DataRow("", true)]
+    public async Task ApplyAsync_ClearsStaleStaticDnsBeforeSettingNewPrimary(string newBackup, bool expectNoBackup)
     {
         var log = new RecordingLogService();
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
         var service = new WindowsDnsService(
             new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
-        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", newBackup));
 
         Assert.IsTrue(ok, "命令成功且回读一致时应返回 true");
         int clearIndex = fake.Commands.FindIndex(
@@ -333,40 +349,52 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsTrue(clearIndex >= 0, "设置主 DNS 前必须先 source=dhcp 清空旧静态列表");
         Assert.IsTrue(setPrimaryIndex > clearIndex, "清空旧列表必须发生在设置新主 DNS 之前");
         Assert.AreEqual("223.5.5.5", fake.StaticPrimary);
-        Assert.AreEqual("223.6.6.6", fake.StaticBackup, "旧备选必须被清掉，只留下新备选");
+        if (expectNoBackup)
+        {
+            Assert.IsNull(fake.StaticBackup, "从「主+备」切到「仅主」时必须清掉旧备选");
+        }
+        else
+        {
+            Assert.AreEqual(newBackup, fake.StaticBackup, "旧备选必须被清掉，只留下新备选");
+        }
     }
 
+    /// <summary>
+    /// 回读发现旧备选残留（添加备选被忽略 / 清空旧列表被忽略）都必须判定失败，
+    /// 并把写入前的主备配置恢复回去。
+    /// </summary>
     [TestMethod]
-    public async Task ApplyAsync_WhenOnlyPrimaryConfigured_ClearsOldBackup()
+    [DataRow("add-backup-ignored")]
+    [DataRow("clear-list-ignored")]
+    public async Task ApplyAsync_WhenStaleBackupSurvivesReadBack_RestoresAndFails(string fault)
     {
         var log = new RecordingLogService();
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
+        if (fault == "add-backup-ignored")
+        {
+            // 所有命令退出码都是 0，但回读时旧备选仍在（模拟驱动/组策略回填旧值）：只比对首选会误判成功
+            fake.AddBackupIgnored = address => address == "223.6.6.6";
+            fake.StaleBackupOnIgnoredAdd = "114.114.115.115";
+        }
+        else
+        {
+            // 清空旧列表被拒绝（退出码 0 但配置未变），随后写首选也只替换首项，旧备选仍会生效
+            fake.DhcpResetIgnored = true;
+            fake.StaticSetKeepsBackup = true;
+        }
+
         var service = new WindowsDnsService(
             new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
-        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
+        bool ok = await service.ApplyAsync(
+            Adapter,
+            fault == "add-backup-ignored"
+                ? new DnsPair("223.5.5.5", "223.6.6.6")
+                : new DnsPair("223.5.5.5", string.Empty));
 
-        Assert.IsTrue(ok, "只配置首选时回读首选一致即应成功");
-        Assert.AreEqual("223.5.5.5", fake.StaticPrimary);
-        Assert.IsNull(fake.StaticBackup, "从「主+备」切到「仅主」时必须清掉旧备选");
-    }
-
-    [TestMethod]
-    public async Task ApplyAsync_WhenStaleBackupRemainsAfterSuccessfulCommands_RestoresAndFails()
-    {
-        var log = new RecordingLogService();
-        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
-        // 所有命令退出码都是 0，但回读时旧备选仍在（模拟驱动/组策略回填旧值）：只比对首选会误判成功
-        fake.AddBackupIgnored = address => address == "223.6.6.6";
-        fake.StaleBackupOnIgnoredAdd = "114.114.115.115";
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
-
-        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
-
-        Assert.IsFalse(ok, "回读仍有旧备选时必须判定失败，不能只看首选");
-        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error), "未生效应记 Error 供界面提示");
-        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning), "判定失败后应恢复写入前的配置");
+        Assert.IsFalse(ok, "回读发现残留备选时必须判定失败");
+        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error));
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
         Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "应恢复原首选");
         Assert.AreEqual("114.114.115.115", fake.StaticBackup, "应恢复原备选");
     }
@@ -431,24 +459,6 @@ public sealed class WindowsDnsServiceRollbackTests
     }
 
     [TestMethod]
-    public async Task ApplyAsync_WhenPreviousConfigMissing_RestoresAutomaticOnFailure()
-    {
-        // 写入前本来就没有 DNS 配置（无静态、DHCP 未下发）：失败后应改回自动获取
-        var log = new RecordingLogService();
-        var fake = new FakeDnsCommandRunner();
-        fake.StaticSetFails = _ => true;
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
-
-        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
-
-        Assert.IsFalse(ok, "两条路径都失败时应返回 false");
-        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning), "失败后应恢复写入前的状态");
-        Assert.IsTrue(log.Contains("自动获取", LogLevel.Warning), "原状态是没有配置，恢复动作即改回自动获取");
-        Assert.IsNull(fake.StaticPrimary, "恢复后不应留下静态配置");
-    }
-
-    [TestMethod]
     public async Task ApplyAsync_WhenThreeStaticDnsConfigured_RestoresAllOnFailure()
     {
         var log = new RecordingLogService();
@@ -468,26 +478,6 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
     }
 
-    /// <summary>清空旧列表失败后只写首选：回读必须发现旧备选残留，不能只比对首选就报成功。</summary>
-    [TestMethod]
-    public async Task ApplyAsync_WhenStaleBackupSurvivesFailedClear_RestoresAndFails()
-    {
-        var log = new RecordingLogService();
-        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
-        // 清空旧列表被拒绝（退出码 0 但配置未变），随后写首选也只替换首项，旧备选仍会生效
-        fake.DhcpResetIgnored = true;
-        fake.StaticSetKeepsBackup = true;
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
-
-        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
-
-        Assert.IsFalse(ok, "期望没有备选时，回读发现旧备选残留必须判定失败");
-        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error), "未生效应记 Error 供界面提示");
-        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning), "判定失败后应恢复写入前的配置");
-        Assert.AreEqual("114.114.114.114", fake.StaticPrimary, "应恢复原首选");
-        Assert.AreEqual("114.114.115.115", fake.StaticBackup, "应恢复原备选");
-    }
 }
 
 /// <summary>

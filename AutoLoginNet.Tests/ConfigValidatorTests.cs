@@ -5,6 +5,10 @@ using AutoLoginNet.SniFix;
 
 namespace AutoLoginNet.Tests;
 
+/// <summary>
+/// 配置体检：只报告问题、不修改配置。数值范围与 AppOptions.Normalize 保持一致，
+/// 但这里验证「报告」，ConfigurationTests 验证「静默夹取」，属于不同层。
+/// </summary>
 [TestClass]
 public sealed class ConfigValidatorTests
 {
@@ -67,7 +71,6 @@ public sealed class ConfigValidatorTests
 
         ConfigCheckReport report = ConfigValidator.Validate(options);
 
-        Assert.IsTrue(report.ErrorCount > 0);
         Assert.IsTrue(HasIssue(report, "auth.yaml", "auth.host", ConfigIssueSeverity.Error), FormatIssues(report));
 
         // 简写的 IPv4（10.17.8）会被 IPAddress.TryParse 解析成 10.0.17.8，配置里不应接受
@@ -80,10 +83,16 @@ public sealed class ConfigValidatorTests
     {
         var options = new AppOptions();
         options.Auth.Port = 70000;
-        Assert.IsTrue(HasIssue(ConfigValidator.Validate(options), "auth.yaml", "auth.port", ConfigIssueSeverity.Error));
+        ConfigCheckReport above = ConfigValidator.Validate(options);
+        Assert.IsTrue(HasIssue(above, "auth.yaml", "auth.port", ConfigIssueSeverity.Error));
+        string aboveMessage = above.Issues.Single(issue => issue.Field == "auth.port").Message;
+        StringAssert.Contains(aboveMessage, "1-65535");
+        StringAssert.Contains(aboveMessage, "70000");
 
         options.Auth.Port = 0;
-        Assert.IsTrue(HasIssue(ConfigValidator.Validate(options), "auth.yaml", "auth.port", ConfigIssueSeverity.Error));
+        ConfigCheckReport below = ConfigValidator.Validate(options);
+        Assert.IsTrue(HasIssue(below, "auth.yaml", "auth.port", ConfigIssueSeverity.Error));
+        StringAssert.Contains(below.Issues.Single(issue => issue.Field == "auth.port").Message, "当前为 0");
     }
 
     [TestMethod]
@@ -346,9 +355,24 @@ public sealed class ConfigValidatorTests
 
         Assert.AreEqual(1, report.ErrorCount, FormatIssues(report));
         Assert.AreEqual(1, report.WarningCount, FormatIssues(report));
-        Assert.IsTrue(report.ErrorCount > 0);
         StringAssert.Contains(report.Summary, "1 个错误");
         StringAssert.Contains(report.Summary, "1 个警告");
+    }
+
+    [TestMethod]
+    public void Validate_DoesNotNormalizeOrMutateOptions()
+    {
+        var options = new AppOptions();
+        options.Auth.Host = "auth server";
+        options.Auth.Port = 70000;
+        options.Dns.Providers = new List<DnsProvider>();
+
+        ConfigCheckReport report = ConfigValidator.Validate(options);
+
+        Assert.IsTrue(report.HasIssues, FormatIssues(report));
+        Assert.AreEqual("auth server", options.Auth.Host, "体检只读：不能顺手修正主机名");
+        Assert.AreEqual(70000, options.Auth.Port, "体检只读：不能顺手夹取端口");
+        Assert.AreEqual(0, options.Dns.Providers.Count, "体检只读：不能替换空 DNS 列表");
     }
 
     private static bool HasIssue(

@@ -4,6 +4,10 @@ using AutoLoginNet.Windows;
 
 namespace AutoLoginNet.Tests;
 
+/// <summary>
+/// 凭据存储的流程与失败路径：使用可逆的假保护器，专注判重、落盘、日志与格式兼容，
+/// 不依赖真实 DPAPI 的用户/机器绑定。
+/// </summary>
 [TestClass]
 public sealed class JsonCredentialStoreTests
 {
@@ -30,12 +34,17 @@ public sealed class JsonCredentialStoreTests
     {
         using var dir = new TempDirectory();
         string path = dir.File("credentials.json");
-        var store = new JsonCredentialStore(path, new FakeCredentialProtector(), new RecordingLogService());
+        var protector = new FakeCredentialProtector();
+        var store = new JsonCredentialStore(path, protector, new RecordingLogService());
 
         store.Save("2024001", "PlainSecret", OperatorKind.Campus);
 
         string raw = File.ReadAllText(path);
         Assert.IsFalse(raw.Contains("PlainSecret", StringComparison.Ordinal), "磁盘上不得出现明文密码");
+        Assert.IsTrue(
+            raw.Contains(protector.Protect("PlainSecret"), StringComparison.Ordinal),
+            "磁盘上应保存保护器输出的密文");
+        Assert.IsTrue(raw.Contains("\"schemaVersion\": 2", StringComparison.Ordinal), "应写入当前凭据格式版本");
     }
 
     [TestMethod]
@@ -83,8 +92,10 @@ public sealed class JsonCredentialStoreTests
         var log = new RecordingLogService();
         var store = new JsonCredentialStore(path, new FakeCredentialProtector(), log);
 
-        Assert.IsNull(store.Load());
-        Assert.IsTrue(log.Entries.Count > 0, "损坏的凭据文件应留下日志线索");
+        Assert.IsNull(store.Load(), "无法解析的凭据文件必须当作不存在");
+        Assert.IsTrue(
+            log.Contains("读取凭据文件失败"),
+            $"应记录具体失败原因。实际日志：{string.Join(" | ", log.Entries.Select(e => e.Message))}");
     }
 
     [TestMethod]
@@ -185,10 +196,30 @@ public sealed class JsonCredentialStoreTests
     }
 
     [TestMethod]
-    public void Record_DefaultSchemaVersionIsZero_SoLegacyFilesAreDetected()
-        => Assert.AreEqual(0, new CredentialRecord().SchemaVersion, "默认值必须为 0，否则旧文件会被误判为新格式");
+    public void Load_LegacyFileWithoutSchemaVersion_IsRejectedAndAsksToRelogin()
+    {
+        // 旧文件没有 schemaVersion 字段：反序列化后必须是 0，否则会被当成 v2 静默使用
+        using var dir = new TempDirectory();
+        string path = dir.File("credentials.json");
+        File.WriteAllText(path, """
+        { "userName": "olduser", "password": "anything", "operator": 0 }
+        """);
+
+        var log = new RecordingLogService();
+        var store = new JsonCredentialStore(path, new FakeCredentialProtector(), log);
+
+        Assert.IsNull(store.Load(), "缺少版本字段的旧文件应被拒绝");
+        Assert.IsTrue(
+            log.Entries.Any(e => e.Message.Contains("当前仅支持版本 2", StringComparison.Ordinal)),
+            $"应说明支持的版本。实际日志：{string.Join(" | ", log.Entries.Select(e => e.Message))}");
+    }
 }
 
+/// <summary>
+/// 真实 DPAPI 的平台回归：Windows 数据保护接口本身必须可用。
+/// 存储流程由 JsonCredentialStoreTests 用假保护器覆盖，两者分工明确、不重复。
+/// </summary>
+[TestCategory("DPAPI")]
 [TestClass]
 public sealed class DpapiCredentialProtectorTests
 {
