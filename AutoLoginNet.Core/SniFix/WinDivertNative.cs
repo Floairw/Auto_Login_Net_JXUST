@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace AutoLoginNet.SniFix;
@@ -9,14 +10,37 @@ namespace AutoLoginNet.SniFix;
 /// 驱动由 dll 同目录的 WinDivert64.sys 提供，首次调用 <see cref="Open"/> 时自动安装，
 /// 需要管理员权限；进程退出时最后关闭的句柄会卸载驱动服务。
 /// </para>
+/// <para>
+/// dll 通过 <see cref="NativeLibrary.SetDllImportResolver"/> 固定解析到程序目录，
+/// 避免同名 dll 从系统目录或 PATH 被抢先加载；解析不到时交回运行时默认搜索。
+/// </para>
 /// </summary>
 internal static class WinDivertNative
 {
+    /// <summary>WinDivert 动态库文件名；DllImport 与解析器共用，保证两边不会写岔。</summary>
+    private const string LibraryName = "WinDivert.dll";
+
     /// <summary>网络层：能看到进出的全部 IP 报文。</summary>
     public const int LayerNetwork = 0;
 
     /// <summary>打开失败时返回的句柄值。</summary>
     public static readonly IntPtr InvalidHandle = new(-1);
+
+    /// <summary>
+    /// 注册 dll 解析器。静态构造函数由运行时保证只执行一次，
+    /// 因此不会重复注册（重复注册会抛 <see cref="InvalidOperationException"/>）。
+    /// </summary>
+    static WinDivertNative()
+    {
+        try
+        {
+            NativeLibrary.SetDllImportResolver(typeof(WinDivertNative).Assembly, ResolveLibrary);
+        }
+        catch (InvalidOperationException)
+        {
+            // 本程序集已有解析器：保留既有注册，DllImport 继续走默认解析
+        }
+    }
 
     /// <summary>
     /// 包地址结构的字节数，与 WinDivert 2.2 的 <c>WINDIVERT_ADDRESS</c> 一致：
@@ -28,14 +52,14 @@ internal static class WinDivertNative
     /// </summary>
     public const int AddressSize = 80;
 
-    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
     public static extern IntPtr WinDivertOpen(
         [MarshalAs(UnmanagedType.LPStr)] string filter,
         int layer,
         short priority,
         ulong flags);
 
-    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool WinDivertRecv(
         IntPtr handle,
@@ -44,7 +68,7 @@ internal static class WinDivertNative
         out uint recvLength,
         IntPtr address);
 
-    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool WinDivertSend(
         IntPtr handle,
@@ -53,9 +77,38 @@ internal static class WinDivertNative
         out uint sendLength,
         IntPtr address);
 
-    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool WinDivertClose(IntPtr handle);
+
+    /// <summary>
+    /// 解析 dll 名称：只接管 WinDivert.dll，返回程序目录下同名 dll 的句柄；
+    /// 名称不匹配、文件缺失或加载失败时返回 <see cref="IntPtr.Zero"/>，交回运行时默认搜索。
+    /// </summary>
+    private static IntPtr ResolveLibrary(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        string? bundledPath = GetBundledLibraryPath(libraryName);
+        if (bundledPath is null || !File.Exists(bundledPath))
+        {
+            return IntPtr.Zero;
+        }
+
+        return NativeLibrary.TryLoad(bundledPath, out IntPtr handle) ? handle : IntPtr.Zero;
+    }
+
+    /// <summary>
+    /// 计算随程序发布的 dll 路径；名称不匹配时返回 null。
+    /// 拆成独立方法便于单元测试，且不会触发原生加载。
+    /// </summary>
+    internal static string? GetBundledLibraryPath(string libraryName)
+    {
+        if (!string.Equals(libraryName, LibraryName, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return Path.Combine(AppContext.BaseDirectory, LibraryName);
+    }
 
     /// <summary>
     /// 报文地址。字段顺序必须与 WinDivert 的定义一致：

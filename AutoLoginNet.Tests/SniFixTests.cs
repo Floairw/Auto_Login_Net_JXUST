@@ -21,6 +21,17 @@ public sealed class SniFixTests
             => Task.FromResult<IPAddress?>(IPAddress.Loopback);
     }
 
+    /// <summary>测试用固定 A 记录解析器：总是返回指定地址，用来模拟「按域名解析出一个上游」。</summary>
+    private sealed class StaticDnsResolver : IDnsAResolver
+    {
+        private readonly IPAddress _address;
+
+        public StaticDnsResolver(IPAddress address) => _address = address;
+
+        public Task<IPAddress?> ResolveAsync(string host, CancellationToken cancellationToken = default)
+            => Task.FromResult<IPAddress?>(_address);
+    }
+
     /// <summary>合成一条带（或不带）SNI 的 ClientHello TLS record。</summary>
     /// <param name="hostName">SNI 域名；传 null 表示扩展块里没有 server_name。</param>
     /// <param name="extraExtensionPayloadLength">server_name 之前再塞一个扩展，负载长度给定，用来验证跳过其它扩展。</param>
@@ -360,6 +371,64 @@ public sealed class SniFixTests
 
             await WaitUntilAsync(() => proxy.FailedConnections > 0, "非 TLS 连接应被计为失败连接");
             Assert.IsTrue(proxy.AcceptedConnections >= 1);
+        }
+        finally
+        {
+            await proxy.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task Proxy_NoSniConnection_DoesNotReusePreviousConnectionsUpstream()
+    {
+        // 复现跨连接串线：第一条连接带 SNI、命中域名表，按域名解析出上游 127.0.0.9；
+        // 第二条连接没有 SNI，且域名表里没有可用的兜底地址，因此没有默认上游。
+        // 修复前第二条会复用第一条选中的 127.0.0.9，修复后必须直接按失败关闭。
+        var log = new RecordingLogService();
+        var proxy = new SniFragmentProxy(
+            new[] { new SniFixDomain("leak.example.com", string.Empty) },
+            log,
+            SniFixTargets.ListenAddress,
+            0,
+            new StaticDnsResolver(IPAddress.Parse("127.0.0.9")));
+
+        try
+        {
+            await proxy.StartAsync();
+
+            using (var first = new TcpClient())
+            {
+                await first.ConnectAsync(IPAddress.Parse(SniFixTargets.ListenAddress), proxy.BoundPort);
+                byte[] helloWithSni = BuildClientHello("leak.example.com", 0, out _);
+                NetworkStream firstStream = first.GetStream();
+                await firstStream.WriteAsync(helloWithSni);
+                await firstStream.FlushAsync();
+
+                // 第一条连接选定上游后一定会留下带该地址的日志：连接失败记警告，连接成功记分片调试日志。
+                await WaitUntilAsync(
+                    () => log.Contains("127.0.0.9"),
+                    "第一条连接应先按域名选中上游 127.0.0.9",
+                    timeoutMs: 5000);
+
+                long failuresBefore = proxy.FailedConnections;
+
+                using var second = new TcpClient();
+                await second.ConnectAsync(IPAddress.Parse(SniFixTargets.ListenAddress), proxy.BoundPort);
+                byte[] helloWithoutSni = BuildClientHello(null, 5, out _);
+                NetworkStream secondStream = second.GetStream();
+                await secondStream.WriteAsync(helloWithoutSni);
+                await secondStream.FlushAsync();
+
+                // 没有 SNI 又没有默认上游：这条连接只能按失败关闭处理
+                await WaitUntilAsync(
+                    () => proxy.FailedConnections > failuresBefore,
+                    "无 SNI 且没有默认上游的连接应计为失败连接");
+
+                // 无 SNI 的连接不得回退到上一条连接的上游：不应出现「连接上游 默认上游（地址）」这样的尝试
+                Assert.IsFalse(
+                    log.Contains("连接上游 默认上游（"),
+                    "无 SNI 的连接使用了上一条连接的上游地址，跨连接串线仍然存在");
+            }
         }
         finally
         {

@@ -58,9 +58,6 @@ public sealed class SniFragmentProxy : IAsyncDisposable
     /// <summary>没有 SNI 时使用的默认上游：域名表里第一个带兜底 IP 的目标。</summary>
     private readonly IPAddress? _defaultUpstreamAddress;
 
-    /// <summary>最近一次按域名选定的上游地址，供没有 SNI 的后续连接复用。</summary>
-    private IPAddress? _lastUpstreamAddress;
-
     /// <param name="targets">需要分片修复的域名表；域名匹配不区分大小写。</param>
     /// <param name="log">日志服务。</param>
     /// <param name="listenAddress">监听地址，默认 127.0.0.2（整个 127.0.0.0/8 都是回环网段）。</param>
@@ -371,6 +368,8 @@ public sealed class SniFragmentProxy : IAsyncDisposable
             }
 
             SniInfo? sni = hello.Sni;
+
+            // 本条连接自己的上游地址：只在本连接内选定与使用，不与其他连接共享
             IPAddress? upstreamAddress;
 
             // 只有命中 SNI 修复域名表的连接才分片：未登记域名原样透传，避免对正常流量做无谓改写。
@@ -380,7 +379,7 @@ public sealed class SniFragmentProxy : IAsyncDisposable
             {
                 // 客户端没带 SNI 时既无法按域名选上游、也无从分片；原样转发即可
                 // （没有 SNI 就不会命中基于 SNI 的阻断，实测服务端接受这种连接）
-                upstreamAddress = _lastUpstreamAddress ?? _defaultUpstreamAddress;
+                upstreamAddress = _defaultUpstreamAddress;
                 if (upstreamAddress is null)
                 {
                     CountFailure(
@@ -411,7 +410,6 @@ public sealed class SniFragmentProxy : IAsyncDisposable
                     return;
                 }
 
-                _lastUpstreamAddress = upstreamAddress;
                 shouldFragment = true;
             }
 

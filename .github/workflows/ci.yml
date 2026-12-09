@@ -1,0 +1,35 @@
+# AutoLoginNet 持续集成
+#
+# 触发：推送与拉取请求。流程：安装 .NET 10 SDK → 构建测试项目 → 直接运行测试可执行程序 → 校验版本文档一致性。
+# 测试项目基于 MSTest + Microsoft.Testing.Platform，本身是可执行程序；
+# 直接跑 exe 可避开 dotnet test 在受限环境下的命名管道问题（见 docs/DEPLOYMENT.md 的「测试与验证」）。
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: 构建与单元测试
+    runs-on: windows-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: 构建测试项目
+        run: dotnet build AutoLoginNet.Tests/AutoLoginNet.Tests.csproj -c Release
+
+      - name: 运行单元测试
+        run: ./AutoLoginNet.Tests/bin/Release/net10.0-windows/AutoLoginNet.Tests.exe
+
+      - name: 校验版本文档一致性
+        shell: pwsh
+        run: ./scripts/verify-release-metadata.ps1

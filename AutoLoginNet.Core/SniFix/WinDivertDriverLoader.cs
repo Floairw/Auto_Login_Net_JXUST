@@ -24,9 +24,18 @@ public static class WinDivertDriverLoader
     /// <summary>驱动服务名，与 WinDivert 内部使用的一致。</summary>
     public const string ServiceName = "WinDivert";
 
+    /// <summary>sc qc 的查询结果：服务不存在、存在但配置读不到、读到配置。</summary>
+    private enum ServiceQueryOutcome
+    {
+        NotFound,
+        Unreadable,
+        Found,
+    }
+
     /// <summary>
     /// 加载失败后的自愈尝试：清理指向缺失文件的同名服务。
-    /// 只有确认服务存在且其驱动文件确实不存在时才会删除，避免误伤正常安装的 WinDivert。
+    /// 只有确认服务存在、驱动文件确实不存在，且镜像路径位于本程序目录时才会删除，
+    /// 避免误伤其它加速器安装的 WinDivert。
     /// </summary>
     /// <returns>执行了清理并建议重试时返回 true。</returns>
     public static bool TryCleanupStaleService(ILogService log)
@@ -35,16 +44,37 @@ public static class WinDivertDriverLoader
 
         try
         {
-            if (!TryQueryService(out string? binaryPath) || binaryPath is null)
+            ServiceQueryOutcome outcome = QueryServiceBinaryPath(out string? binaryPath);
+            if (outcome == ServiceQueryOutcome.NotFound)
             {
                 // 服务不存在，没什么可清理的
                 return false;
             }
 
-            string driverPath = NormalizeBinaryPath(binaryPath);
+            if (outcome == ServiceQueryOutcome.Unreadable
+                || binaryPath is null
+                || string.IsNullOrWhiteSpace(binaryPath))
+            {
+                // 读不到镜像路径就无法确认服务归属，宁可保留也不误删
+                log.Warn(
+                    $"检测到 {ServiceName} 服务，但读不到它的 BINARY_PATH_NAME，跳过清理",
+                    "SNI修复");
+                return false;
+            }
+
+            string driverPath = NormalizeServiceBinaryPath(binaryPath);
             if (File.Exists(driverPath))
             {
                 // 驱动文件在，说明是别的原因失败，不要动这个服务
+                return false;
+            }
+
+            if (!IsPathUnderDirectory(driverPath, AppContext.BaseDirectory))
+            {
+                // 同名服务可能由其它加速器安装，只提示不删除
+                log.Warn(
+                    $"检测到残留的 {ServiceName} 服务，但驱动路径不在本程序目录（{driverPath}），跳过清理",
+                    "SNI修复");
                 return false;
             }
 
@@ -79,16 +109,17 @@ public static class WinDivertDriverLoader
             _ => $"驱动加载失败（错误码 {errorCode}）。",
         };
 
-    /// <summary>查询服务配置，取到 BINARY_PATH_NAME；服务不存在时返回 false。</summary>
-    private static bool TryQueryService(out string? binaryPath)
+    /// <summary>查询服务配置并取 BINARY_PATH_NAME，同时区分「服务不存在」与「读不到配置」。</summary>
+    private static ServiceQueryOutcome QueryServiceBinaryPath(out string? binaryPath)
     {
         binaryPath = null;
 
-        // 非零退出码或 1060（指定的服务未安装）都说明取不到配置
-        if (!RunScCore(new[] { "qc", ServiceName }, out string output)
-            || output.Contains("1060", StringComparison.Ordinal))
+        if (!RunScCore(new[] { "qc", ServiceName }, out string output))
         {
-            return false;
+            // 1060（指定的服务未安装）是正常情况；其余失败说明配置读不到
+            return output.Contains("1060", StringComparison.Ordinal)
+                ? ServiceQueryOutcome.NotFound
+                : ServiceQueryOutcome.Unreadable;
         }
 
         foreach (string line in output.Split('\n'))
@@ -109,23 +140,66 @@ public static class WinDivertDriverLoader
             if (value.Length > 0)
             {
                 binaryPath = value;
-                return true;
+                return ServiceQueryOutcome.Found;
             }
         }
 
-        return false;
+        return ServiceQueryOutcome.Unreadable;
     }
 
-    /// <summary>sc 输出里驱动路径常带 \??\ 前缀，去掉后才能用 File.Exists 判断。</summary>
-    private static string NormalizeBinaryPath(string binaryPath)
+    /// <summary>
+    /// 把 sc 输出的镜像路径还原成系统路径：去掉成对引号与 \??\ 前缀，再展开环境变量。
+    /// </summary>
+    internal static string NormalizeServiceBinaryPath(string binaryPath)
     {
         string path = binaryPath.Trim();
+        if (path.Length >= 2 && path[0] == '"' && path[^1] == '"')
+        {
+            path = path[1..^1].Trim();
+        }
+
         if (path.StartsWith(@"\??\", StringComparison.Ordinal))
         {
             path = path[4..];
         }
 
         return Environment.ExpandEnvironmentVariables(path);
+    }
+
+    /// <summary>
+    /// 判断服务镜像路径是否落在指定目录内（Windows 路径大小写不敏感）。
+    /// <para>
+    /// 纯路径比较，不访问文件系统：非法路径直接返回 false；
+    /// 前缀按「目录 + 分隔符」比较，避免 C:\App2 被误判为在 C:\App 下。
+    /// </para>
+    /// </summary>
+    internal static bool IsPathUnderDirectory(string? filePath, string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(directory))
+        {
+            return false;
+        }
+
+        try
+        {
+            string candidate = Path.GetFullPath(filePath);
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            if (root.Length == 0)
+            {
+                return false;
+            }
+
+            string prefix = root.EndsWith(Path.DirectorySeparatorChar)
+                ? root
+                : root + Path.DirectorySeparatorChar;
+
+            return candidate.Length > prefix.Length
+                && candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
     }
 
     /// <summary>执行 sc 命令，成功返回 true。</summary>

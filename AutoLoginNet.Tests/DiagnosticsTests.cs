@@ -126,6 +126,13 @@ public sealed class LogRedactorTests
 [TestClass]
 public sealed class FileLogServiceTests
 {
+    /// <summary>
+    /// 后台写盘是异步的：断言磁盘内容前先等队列排空。
+    /// 这里失败说明写入线程被卡住，而不是日志内容不对。
+    /// </summary>
+    private static void WaitForDisk(ILogService log)
+        => Assert.IsTrue(((FileLogService)log).Flush(TimeSpan.FromSeconds(10)), "日志应在超时前写完队列");
+
     [TestMethod]
     public void Log_WritesRedactedEntryToDisk()
     {
@@ -134,6 +141,7 @@ public sealed class FileLogServiceTests
         ILogService log = new FileLogService(path, maxFileSizeMb: 5, retainedFileCount: 3, inMemoryCapacity: 100);
 
         log.Log(LogLevel.Info, "user_password=TopSecret&user_account=alice", "登录");
+        WaitForDisk(log);
 
         string content = File.ReadAllText(path);
         Assert.IsFalse(content.Contains("TopSecret", StringComparison.Ordinal), "文件日志也必须脱敏");
@@ -174,6 +182,7 @@ public sealed class FileLogServiceTests
 
         log.SetVerbose(true);
         log.Debug("调试细节", "测试");
+        WaitForDisk(log);
         Assert.AreEqual(1, log.GetRecent().Count);
         Assert.IsTrue(File.ReadAllText(path).Contains("[Debug] (测试) 调试细节", StringComparison.Ordinal));
     }
@@ -203,6 +212,8 @@ public sealed class FileLogServiceTests
             log.Info($"第 {i} 条");
         }
 
+        // 等后台写完再结束：临时目录随后删除，避免写入线程晚到又把文件建回来
+        WaitForDisk(log);
         Assert.AreEqual(100, log.GetRecent().Count, "内存缓冲应有上限，避免长时间运行内存膨胀");
     }
 
@@ -213,6 +224,7 @@ public sealed class FileLogServiceTests
         string path = dir.File("app.log");
         ILogService log = new FileLogService(path, 5, 3, 100);
         log.Info("可解析的消息", "网络");
+        WaitForDisk(log);
 
         var entries = log.ReadFromDisk();
 
@@ -264,6 +276,7 @@ public sealed class FileLogServiceTests
             log.Info(filler);
         }
 
+        WaitForDisk(log);
         Assert.IsTrue(File.Exists($"{path}.1"), "超过大小上限后应生成滚动文件");
     }
 }

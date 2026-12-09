@@ -21,7 +21,7 @@
 
 只提供 MSI 安装包，不再出免安装 ZIP（便携版已停止交付）。
 
-> **版本号有两张面孔，属预期行为。** 安装包文件名用带标签的完整版本（当前为 `2.2.0.2.dev`），而「应用和功能」/ ARP 里只显示纯数字 `2.2.0.2`——Windows Installer 的 `ProductVersion` 只接受 1~4 段数字，`dev` 这类标签进不了 MSI。程序自己（设置页与启动日志）显示完整版本 `2.2.0.2.dev`。版本号的唯一来源是 `AutoLoginNet.App/AutoLoginNet.App.csproj`（`Version` 与 `InformationalVersion`），打包脚本不在别处另写默认值。
+> **版本号有两张面孔，属预期行为。** 安装包文件名用完整版本（当前为 `2.3.0.4`；若 `InformationalVersion` 带 `.dev` 这类标签，标签只进文件名与程序界面），而「应用和功能」/ ARP 里只显示纯数字 `2.3.0.4`——Windows Installer 的 `ProductVersion` 只接受 1~4 段数字，标签进不了 MSI。程序自己（设置页与启动日志）显示完整版本 `2.3.0.4`。版本号的唯一来源是 `AutoLoginNet.App/AutoLoginNet.App.csproj`（`Version` 与 `InformationalVersion`），打包脚本不在别处另写默认值。
 
 > **两种形态二选一，不能同时安装。** 带 `-was-fd` 的全内置版与不带后缀的框架依赖版是**同一个产品、两种载荷**：`UpgradeCode` 相同（同一条升级链），`ProductCode` 由 WiX 每次构建自动生成。所以先装了其中一种、再装另一种时，Windows Installer 会把它当成「同版本升级」——自动卸载旧包、装上新包（仍装回原来的目录），不会并排出现两份，ARP 里也始终只有一条记录。要换形态，卸载当前版本再装另一个即可。
 
@@ -212,7 +212,7 @@ $env:AUTOLOGIN_TEST_TEMP = "D:\temp\aln-test"
 dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
 ```
 
-当前 **552 个用例**，覆盖认证响应解析与限长（含 charset 回退）、凭据加解密、日志脱敏（分号/JSON 转义/账号）、配置校验与回退（含保存失败上报、迁移不覆盖已有 YAML）、网络判定、hosts 托管块生成与写入（原地写入、编码保真、旧标记迁移、备份还原）、系统首选网卡的跃点计划与回滚、DNS 写入回滚与备选清理、SNI 分片（含首包超时）、协议伪装选项与配置化参数、更新检查（版本比较、GitHub 响应解析与失败处理、安装包资产选择与 SHA256 下载校验）、开发者日志级别过滤。
+当前 **563 个用例**，覆盖认证响应解析与限长（含 charset 回退）、凭据加解密、日志脱敏（分号/JSON 转义/账号）、配置校验与回退（含保存失败上报、迁移不覆盖已有 YAML）、网络判定、hosts 托管块生成与写入（原地写入、编码保真、旧标记迁移、备份还原）、系统首选网卡的跃点计划与回滚、DNS 写入回滚与备选清理、SNI 分片（含首包超时）、协议伪装选项与配置化参数、更新检查（版本比较、GitHub 响应解析与失败处理、安装包资产选择与 SHA256 下载校验）、开发者日志级别过滤。
 
 ### 6.2 打包验证
 
