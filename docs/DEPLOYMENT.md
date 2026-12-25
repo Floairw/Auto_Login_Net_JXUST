@@ -64,7 +64,7 @@ pwsh -NoProfile -File .\Setup\Export-Installer.ps1 -FrameworkDependent -BundleRu
 | --- | --- |
 | 运行 | Windows 10 1809+（x64）；框架依赖形态还需 Windows App Runtime 1.8 与 .NET 10 桌面运行时 |
 | 构建 | .NET 10 SDK |
-| 打包 | PowerShell 7（`pwsh`，**不能用 Windows PowerShell 5.1**）；Visual Studio 生成工具（含 C++ 工具集与 Windows SDK，编译原生自定义动作）；WiX 5 由 NuGet 自动还原，无需全局安装 wix 或 UI 扩展 |
+| 打包 | PowerShell 7（`pwsh`，**不能用 Windows PowerShell 5.1**）；Visual Studio 生成工具（含 C++ 工具集与 Windows SDK，编译原生自定义动作）；直接运行打包脚本需 WiX 5 命令行工具，走 `wixproj` 则由 NuGet 还原；两条路径均无需 UI 扩展 |
 
 ---
 
@@ -82,7 +82,15 @@ dotnet build Auto_Login_Net_JXUST.sln -c Release
 
 ### 3.1 打包依赖
 
-无需手工安装全局 `wix` 工具或 UI 扩展：`Setup\AutoLoginNet.Setup.wixproj` 使用 `WixToolset.Sdk/5.0.2`，由 NuGet 还原；安装向导使用 `Setup\UiWizard.wxs` 的自定义对话框集。原生自定义动作（`Setup\CustomActions.Native\UpgradeLocation.cpp`）需要 MSVC C++ 工具链与 Windows SDK，打包脚本会自动调用 `vcvars64.bat`。
+- **直接运行 `Export-Installer.ps1` / `Build-Installer.ps1`**：编译 MSI 调用本机 `wix` 命令，需预装 WiX 5 CLI：
+
+  ```powershell
+  dotnet tool install --global wix --version 5.0.2
+  ```
+
+- **Visual Studio / `dotnet build Setup\AutoLoginNet.Setup.wixproj`**：`WixToolset.Sdk/5.0.2` 由 NuGet 自动还原，无需全局 `wix`。
+- 两条路径都不需要 `WixToolset.UI.wixext`：向导是 `Setup\UiWizard.wxs` 的自定义对话框集，与产品定义一同编译。
+- 原生自定义动作（`Setup\CustomActions.Native\UpgradeLocation.cpp`）需要 MSVC C++ 工具链与 Windows SDK，打包脚本会自动调用 `vcvars64.bat`。
 
 ### 3.2 打安装包
 

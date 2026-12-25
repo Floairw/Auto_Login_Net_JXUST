@@ -18,6 +18,7 @@ v2.0 是一次彻底重构。
 - **hosts 写入**：替换 hosts 时优先使用 `File.Replace` 保留原 ACL 与属性，跨卷或不可用时退回改名覆盖。
 - **DNS**：写入与恢复自动获取都按完整地址列表回读校验，读取失败不再当作成功；增加非中英系统 DNS 小节的结构化解析兜底。
 - **工程**：命令行解析与退出码逻辑迁至 Presentation 并补单元测试；应用清单版本号与工程版本同步；CI 增加 App 与框架依赖安装包构建。
+- **安装包**：直接运行 `Export-Installer.ps1` 时把 `Setup\UiWizard.wxs` 与产品定义、组件清单一并交给 WiX 编译，并移除已不再引用的 `WixToolset.UI.wixext`，修复 `WIX0094`（找不到 `WixUI:UiWizard`）。
 
 ---
 

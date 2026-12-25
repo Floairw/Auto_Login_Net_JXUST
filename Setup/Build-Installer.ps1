@@ -380,14 +380,15 @@ $productTemplate = Get-Content (Join-Path $setupDir 'Product.wxs.template') -Raw
 
 # 许可协议正文与界面的中文文案。两者都不是可选装饰：
 #   license.rtf   —— 安装向导「最终用户许可协议」页的正文（WixUILicenseRtf 指向它）。
-#   WixUI_zh-CN.wxl —— 向导全部内置对话框的中文串；缺了它安装界面会退回英文。
+#   WixUI_zh-CN.wxl —— 向导全部对话框的中文串；缺了它安装界面会退回英文。
 # 协议正文的维护入口只有 Setup\LicenseText.txt（纯文本）；license.rtf 是生成物、不进版本库，
 # 所以这里缺了就自动调 Setup\New-LicenseRtf.ps1 生成——否则「代码仓库干净时会话里打不出包」。
 $licenseRtfPath = Join-Path $setupDir 'license.rtf'
 $licenseTextPath = Join-Path $setupDir 'LicenseText.txt'
 $wxlPath = Join-Path $setupDir 'WixUI_zh-CN.wxl'
-foreach ($required in @($licenseTextPath, $wxlPath)) {
-    if (-not (Test-Path $required)) { throw "缺少安装向导文案文件：$required" }
+$uiWizardPath = Join-Path $setupDir 'UiWizard.wxs'
+foreach ($required in @($licenseTextPath, $wxlPath, $uiWizardPath)) {
+    if (-not (Test-Path $required)) { throw "缺少安装向导文案或定义文件：$required" }
 }
 $rtfGenerator = Join-Path $setupDir 'New-LicenseRtf.ps1'
 $rtfMissing = -not (Test-Path $licenseRtfPath)
@@ -435,7 +436,8 @@ if (Test-Path $msiPath) { Remove-Item $msiPath -Force }
 
 # -loc 是必须的，且 .wxl 不会被自动发现：实验证明把 .wxl 放在 .wxs 同目录里，WiX
 # 连看都不看（同目录放一个故意写坏的 .wxl，编译照样成功）；只有显式 -loc 才会生效。
-& $wix build $productPath $installWxs -arch x64 -out $msiPath -bindpath $publishDir -ext WixToolset.UI.wixext -loc $wxlPath
+# UiWizard 是本地自定义对话框集，必须与产品定义、组件清单一同编译；不引用 WixToolset.UI.wixext。
+& $wix build $productPath $installWxs $uiWizardPath -arch x64 -out $msiPath -bindpath $publishDir -loc $wxlPath
 if ($LASTEXITCODE -ne 0) { throw "wix build 失败（退出码 $LASTEXITCODE）" }
 
 # WiX 会顺带产出 .wixpdb 调试数据库，它只用于分析安装包，不是可用产物，别留在交付目录里
