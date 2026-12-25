@@ -180,6 +180,7 @@
                             <TextBlock Text="更新通道" Style="{StaticResource FieldLabelTextStyle}" />
                             <ComboBox
                                 HorizontalAlignment="Stretch"
+                                IsEnabled="{x:Bind ViewModel.CanSwitchUpdateChannel, Mode=OneWay}"
                                 SelectedIndex="{x:Bind ViewModel.UpdateChannelIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="正式版（只检查正式发布）" />
                                 <ComboBoxItem Content="测试版（包含预发布）" />

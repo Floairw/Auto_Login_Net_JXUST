@@ -23,7 +23,7 @@ public sealed partial class HostsToolsViewModel : ObservableObject
     private readonly ICoreServices _core;
     private readonly IUiServices _ui;
 
-    /// <summary>改系统网络设置的共享闸：hosts 写入与其它网络工具共用同一把，已有操作时只更新状态文本。</summary>
+    /// <summary>改系统网络设置的共享闸：hosts 写入与其它网络工具共用同一把，已有操作时排队等待。</summary>
     private readonly NetworkWriteGate _gate;
 
     private HostsState _hostsState = HostsState.Unknown;

@@ -218,6 +218,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (SetProperty(ref _isCheckingUpdate, value))
             {
                 OnPropertyChanged(nameof(CanCheckUpdate));
+                OnPropertyChanged(nameof(CanSwitchUpdateChannel));
                 RaiseUpdateCommandsCanExecute();
                 // 检查结束后「下载安装」的可用性也随之变化（检查期间该按钮应保持禁用）
                 OnPropertyChanged(nameof(CanDownloadUpdate));
@@ -225,6 +226,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
         }
     }
+
+    /// <summary>检查更新期间不允许切换通道，避免在飞请求按旧通道返回或客户端被替换。</summary>
+    public bool CanSwitchUpdateChannel => !_isCheckingUpdate;
 
     /// <summary>「检查更新」按钮是否可用。</summary>
     public bool CanCheckUpdate => !_isCheckingUpdate;

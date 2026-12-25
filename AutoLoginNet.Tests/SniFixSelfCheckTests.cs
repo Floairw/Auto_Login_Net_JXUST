@@ -220,4 +220,21 @@ public sealed class SniFixSelfCheckTests
         Assert.AreEqual(SniCheckStatus.Error, driver.Status);
         Assert.IsTrue(driver.Detail.Contains("安全软件", StringComparison.Ordinal));
     }
+
+    [TestMethod]
+    public async Task RunAsync_DriverMissingWithQoderCnOnly_ReportsError()
+    {
+        SniFixOptions options = EnableGroups(SniFixGroup.QoderCn);
+        SniFixSelfCheck check = Create(
+            options,
+            hostsEntryCount: ExpectedHostsEntryCount(options),
+            driverStatus: new SniDriverStatus(FileExists: false, ServiceInstalled: false, ServiceRunning: false));
+
+        SniCheckReport report = await check.RunAsync();
+
+        SniCheckItem driver = Item(report, SniFixSelfCheck.DriverCheckName);
+        Assert.AreEqual(SniCheckStatus.Error, driver.Status);
+        Assert.IsTrue(driver.Detail.Contains("Qoder CN", StringComparison.Ordinal));
+        Assert.IsTrue(driver.Detail.Contains("WinDivert64.sys", StringComparison.Ordinal));
+    }
 }

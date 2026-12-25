@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -24,6 +25,9 @@ public sealed class QoderCnRedirector : IAsyncDisposable
     private const int AddressSize = WinDivertNative.AddressSize;
     private const int TcpProtocol = 6;
     private const int TcpMinimumHeaderLength = 20;
+    private const byte TcpFlagFin = 0x01;
+    private const byte TcpFlagSyn = 0x02;
+    private const byte TcpFlagRst = 0x04;
     private const long IdleRetentionMs = 30_000;
 
     /// <summary>默认被阻断的 Qoder CN GA 入口（2026-12-25 实测本机 DNS 返回）。</summary>
@@ -38,7 +42,7 @@ public sealed class QoderCnRedirector : IAsyncDisposable
     private readonly string _outFilter;
     private readonly string _inFilter;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly ConcurrentDictionary<int, RedirectSession> _connections = new();
+    private readonly ConcurrentDictionary<ConnectionKey, RedirectSession> _connections = new();
 
     private IntPtr _outHandle = IntPtr.Zero;
     private IntPtr _inHandle = IntPtr.Zero;
@@ -155,7 +159,9 @@ public sealed class QoderCnRedirector : IAsyncDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!_running)
+            bool hasRuntime = _running || _cts is not null || _outThread is not null || _inThread is not null
+                || _outHandle != IntPtr.Zero || _inHandle != IntPtr.Zero;
+            if (!hasRuntime)
             {
                 return;
             }
@@ -296,22 +302,35 @@ public sealed class QoderCnRedirector : IAsyncDisposable
     {
         int localPort = (packet[ipHeaderLength] << 8) | packet[ipHeaderLength + 1];
         ReadOnlySpan<byte> destination = packet.AsSpan(16, 4);
+        var key = new ConnectionKey(BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(12, 4)), localPort);
+        byte flags = packet[ipHeaderLength + 13];
 
         byte[] original = destination.ToArray();
         long now = Environment.TickCount64;
-        if (!_connections.TryGetValue(localPort, out RedirectSession? session))
+        bool isSyn = (flags & TcpFlagSyn) != 0;
+        if (isSyn || !_connections.TryGetValue(key, out RedirectSession? session))
         {
             session = new RedirectSession(original, now);
-            _connections[localPort] = session;
+            _connections[key] = session;
         }
         else
         {
             session.Touch(original, now);
         }
 
+        if ((flags & TcpFlagFin) != 0)
+        {
+            session.MarkFin(outbound: true);
+        }
+
         _target.CopyTo(packet.AsSpan(16, 4));
         Interlocked.Increment(ref _rewrittenOutbound);
         Send(_outHandle, packet, (uint)total, address, tcpChecksum: true);
+
+        if ((flags & TcpFlagRst) != 0 || ((flags & TcpFlagFin) != 0 && session.BothFin))
+        {
+            _connections.TryRemove(key, out _);
+        }
     }
 
     private void RunInboundLoop(CancellationToken cancellationToken)
@@ -337,15 +356,22 @@ public sealed class QoderCnRedirector : IAsyncDisposable
                 if (total >= 10 && buffer[9] == TcpProtocol && ipHeaderLength >= 20 && total >= ipHeaderLength + TcpMinimumHeaderLength)
                 {
                     int localPort = (buffer[ipHeaderLength + 2] << 8) | buffer[ipHeaderLength + 3];
-                    if (_connections.TryGetValue(localPort, out RedirectSession? session))
+                    var key = new ConnectionKey(BinaryPrimitives.ReadUInt32BigEndian(buffer.AsSpan(16, 4)), localPort);
+                    if (_connections.TryGetValue(key, out RedirectSession? session))
                     {
                         byte[] original = session.OriginalAddress;
                         original.CopyTo(buffer.AsSpan(12, 4));
                         session.Touch(original, Environment.TickCount64);
                         Interlocked.Increment(ref _rewrittenInbound);
-                        if ((buffer[ipHeaderLength + 13] & 0x04) != 0)
+                        byte flags = buffer[ipHeaderLength + 13];
+                        if ((flags & TcpFlagFin) != 0)
                         {
-                            _connections.TryRemove(localPort, out _);
+                            session.MarkFin(outbound: false);
+                        }
+
+                        if ((flags & TcpFlagRst) != 0 || ((flags & TcpFlagFin) != 0 && session.BothFin))
+                        {
+                            _connections.TryRemove(key, out _);
                         }
                     }
                 }
@@ -369,7 +395,7 @@ public sealed class QoderCnRedirector : IAsyncDisposable
 
     private void PruneIdleSessions(long now)
     {
-        foreach (KeyValuePair<int, RedirectSession> pair in _connections)
+        foreach (KeyValuePair<ConnectionKey, RedirectSession> pair in _connections)
         {
             if (now - pair.Value.LastSeen > IdleRetentionMs)
             {
@@ -441,10 +467,14 @@ public sealed class QoderCnRedirector : IAsyncDisposable
     private static string FormatIpv4(byte[] address)
         => new IPAddress(address).ToString();
 
+    /// <summary>重定向连接的键：本机源/目的 IP 与本地端口；入站时对应目的 IP 与目的端口。</summary>
+    private readonly record struct ConnectionKey(uint LocalAddress, int LocalPort);
+
     private sealed class RedirectSession
     {
         private byte[] _originalAddress;
         private long _lastSeen;
+        private int _finSeen;
 
         public RedirectSession(byte[] originalAddress, long now)
         {
@@ -461,5 +491,12 @@ public sealed class QoderCnRedirector : IAsyncDisposable
             Volatile.Write(ref _originalAddress, originalAddress);
             Volatile.Write(ref _lastSeen, now);
         }
+
+        /// <summary>记录某个方向已收到 FIN；出入两个方向都 FIN 后连接才算结束。</summary>
+        public void MarkFin(bool outbound)
+            => Volatile.Write(ref _finSeen, Volatile.Read(ref _finSeen) | (outbound ? 1 : 2));
+
+        /// <summary>是否收齐出站与入站两个方向的 FIN。</summary>
+        public bool BothFin => (Volatile.Read(ref _finSeen) & 3) == 3;
     }
 }

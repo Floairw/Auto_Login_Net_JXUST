@@ -277,6 +277,25 @@ public sealed class SettingsViewModelTests
         Assert.AreEqual(installerPath, services.Ui.UpdateInstallerPath, "安装请求应带上已下载的安装包路径");
     }
 
+    [TestMethod]
+    public async Task CheckUpdate_DisablesChannelSwitchUntilCheckCompletes()
+    {
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService { DirectoryPath = dir.Path };
+        var services = CreateServices(dir, settings);
+        var pending = new TaskCompletionSource<UpdateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        services.UpdateChecker = new FakeUpdateChecker { Pending = pending };
+        var viewModel = new SettingsViewModel(services, services, services);
+
+        Assert.IsTrue(viewModel.CanSwitchUpdateChannel);
+        Task check = viewModel.CheckUpdateAsync();
+        Assert.IsFalse(viewModel.CanSwitchUpdateChannel, "检查更新期间应禁用更新通道下拉框");
+
+        pending.SetResult(UpdateCheckResult.UpToDate("2.3.0", "2.3.0"));
+        await check;
+        Assert.IsTrue(viewModel.CanSwitchUpdateChannel, "检查结束后应恢复通道切换");
+    }
+
     /// <summary>外部编辑器改过的一份配置：与默认值在界面上可见的几个字段都不同。</summary>
     private static AppOptions ExternallyEditedOptions()
     {

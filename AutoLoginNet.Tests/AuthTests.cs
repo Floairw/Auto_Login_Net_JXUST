@@ -203,11 +203,28 @@ public sealed class DrComResponseBodyTests
     }
 
     [TestMethod]
-    public async Task ReadResponseBody_UnsupportedCharset_FallsBackToUtf8()
+    public async Task ReadResponseBody_GbkCharset_DecodesGbkBody()
     {
-        // gbk 需要 CodePages 提供程序，本进程未注册：必须回退 UTF-8 而不是抛异常
-        var content = new ByteArrayContent(Encoding.UTF8.GetBytes(SuccessBody));
+        // gbk 依赖 CodePages 提供程序：读取器负责注册，中文响应按 GBK 正确解码
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Encoding gbk = Encoding.GetEncoding(936);
+        var content = new ByteArrayContent(gbk.GetBytes(SuccessBody));
         content.Headers.ContentType = new MediaTypeHeaderValue("text/html") { CharSet = "gbk" };
+
+        using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+
+        (string body, bool truncated) = await ResponseBodyReader.ReadAsync(response, CancellationToken.None);
+
+        Assert.IsFalse(truncated);
+        Assert.AreEqual(SuccessBody, body);
+        Assert.AreEqual(LoginStatus.Success, DrComResponseParser.Parse(body).Status);
+    }
+
+    [TestMethod]
+    public async Task ReadResponseBody_UnknownCharset_FallsBackToUtf8()
+    {
+        var content = new ByteArrayContent(Encoding.UTF8.GetBytes(SuccessBody));
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/html") { CharSet = "x-unknown-charset" };
 
         using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
 

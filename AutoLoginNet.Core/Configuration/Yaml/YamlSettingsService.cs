@@ -416,28 +416,36 @@ public sealed class YamlSettingsService : ISettingsService
         DnsFileModel? dns = ReadYaml<DnsFileModel>(DnsConfigPath);
         if (dns?.Providers is { Count: > 0 } providers)
         {
-            options.Dns.Providers = providers
-                .Where(p => !string.IsNullOrWhiteSpace(p.Primary))
+            List<DnsProvider> loaded = providers
+                .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.Primary))
                 .Select(p => new DnsProvider(
                     p.Name?.Trim() ?? string.Empty,
                     p.Primary.Trim(),
                     p.Backup?.Trim() ?? string.Empty))
                 .ToList();
+            if (loaded.Count > 0)
+            {
+                options.Dns.Providers = loaded;
+            }
         }
 
         HostsFileModel? hosts = ReadYaml<HostsFileModel>(HostsConfigPath);
         if (hosts is not null)
         {
             options.Hosts.Enabled = hosts.Enabled ?? options.Hosts.Enabled;
-            if (hosts.Entries.Count > 0)
+            if (hosts.Entries is { Count: > 0 } entries)
             {
-                options.Hosts.Entries = hosts.Entries
-                    .Where(e => !string.IsNullOrWhiteSpace(e.IpAddress) && !string.IsNullOrWhiteSpace(e.HostName))
+                List<HostsEntry> loaded = entries
+                    .Where(e => e is not null && !string.IsNullOrWhiteSpace(e.IpAddress) && !string.IsNullOrWhiteSpace(e.HostName))
                     .Select(e => new HostsEntry(
                         e.IpAddress.Trim(),
                         e.HostName.Trim(),
                         e.Comment?.Trim() ?? string.Empty))
                     .ToList();
+                if (loaded.Count > 0)
+                {
+                    options.Hosts.Entries = loaded;
+                }
             }
         }
 
@@ -447,25 +455,34 @@ public sealed class YamlSettingsService : ISettingsService
             options.SniFix.Enabled = sniFix.Enabled ?? options.SniFix.Enabled;
             ApplyUu(sniFix.Uu, options.SniFix.Uu);
             ApplyUdpDns(sniFix.UdpDns, options.SniFix.UdpDns);
-            if (sniFix.Groups.Count > 0)
+            if (sniFix.Groups is { Count: > 0 } configuredGroups)
             {
                 var groups = new Dictionary<string, SniFixGroupOptions>(StringComparer.OrdinalIgnoreCase);
-                foreach ((string key, SniFixGroupFileModel group) in sniFix.Groups)
+                foreach ((string key, SniFixGroupFileModel? group) in configuredGroups)
                 {
+                    if (string.IsNullOrWhiteSpace(key) || group is null)
+                    {
+                        continue;
+                    }
+
+                    List<SniFixDomain> domains = (group.Domains ?? new List<SniFixDomainFileModel>())
+                        .Where(d => d is not null && !string.IsNullOrWhiteSpace(d.Host))
+                        .Select(d => new SniFixDomain(
+                            d.Host.Trim(),
+                            d.FallbackIp?.Trim() ?? string.Empty,
+                            d.PreferFallbackIp ?? false))
+                        .ToList();
                     groups[key] = new SniFixGroupOptions
                     {
                         Enabled = group.Enabled,
-                        Domains = group.Domains
-                            .Where(d => !string.IsNullOrWhiteSpace(d.Host))
-                            .Select(d => new SniFixDomain(
-                                d.Host.Trim(),
-                                d.FallbackIp?.Trim() ?? string.Empty,
-                                d.PreferFallbackIp ?? false))
-                            .ToList(),
+                        Domains = domains,
                     };
                 }
 
-                options.SniFix.Groups = groups;
+                if (groups.Count > 0)
+                {
+                    options.SniFix.Groups = groups;
+                }
             }
         }
 
@@ -474,12 +491,16 @@ public sealed class YamlSettingsService : ISettingsService
         {
             options.Tools.CampusSpeedTestUrl = tools.CampusSpeedTestUrl ?? options.Tools.CampusSpeedTestUrl;
             options.Tools.InternetSpeedTestUrl = tools.InternetSpeedTestUrl ?? options.Tools.InternetSpeedTestUrl;
-            if (tools.PingTargets.Count > 0)
+            if (tools.PingTargets is { Count: > 0 } pingTargets)
             {
-                options.Tools.PingTargets = tools.PingTargets
+                List<string> loaded = pingTargets
                     .Where(t => !string.IsNullOrWhiteSpace(t))
                     .Select(t => t.Trim())
                     .ToList();
+                if (loaded.Count > 0)
+                {
+                    options.Tools.PingTargets = loaded;
+                }
             }
         }
     }
@@ -503,7 +524,14 @@ public sealed class YamlSettingsService : ISettingsService
 
         if (model.HostIps is { Count: > 0 } hostIps)
         {
-            options.HostIps = hostIps;
+            List<string> loaded = hostIps
+                .Where(ip => !string.IsNullOrWhiteSpace(ip))
+                .Select(ip => ip.Trim())
+                .ToList();
+            if (loaded.Count > 0)
+            {
+                options.HostIps = loaded;
+            }
         }
     }
 
@@ -520,7 +548,14 @@ public sealed class YamlSettingsService : ISettingsService
 
         if (model.Servers is { Count: > 0 } servers)
         {
-            options.Servers = servers;
+            List<string> loaded = servers
+                .Where(server => !string.IsNullOrWhiteSpace(server))
+                .Select(server => server.Trim())
+                .ToList();
+            if (loaded.Count > 0)
+            {
+                options.Servers = loaded;
+            }
         }
     }
 

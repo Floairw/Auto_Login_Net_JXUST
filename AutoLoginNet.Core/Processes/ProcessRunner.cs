@@ -28,7 +28,7 @@ public readonly record struct ProcessOutcome(int ExitCode, string StdOut, string
 /// </summary>
 public static class ProcessRunner
 {
-    /// <summary>控制台程序输出使用系统 OEM 代码页（中文系统为 GBK）。</summary>
+    /// <summary>控制台程序输出使用系统 ANSI/OEM 代码页（中文系统为 GBK）。</summary>
     private static readonly Encoding ConsoleEncoding = GetConsoleEncoding();
 
     /// <summary>执行并捕获输出。</summary>
@@ -222,9 +222,11 @@ public static class ProcessRunner
 
     private static Encoding GetConsoleEncoding()
     {
+        EncodingCompatibility.EnsureRegistered();
+
         try
         {
-            // GetEncoding(0) 取系统 ANSI 代码页（中文系统为 936）。netsh 等控制台程序在
+            // 注册 CodePages 后 GetEncoding(0) 才可取到系统 ANSI 代码页（中文系统为 936）。netsh 等控制台程序在
             // 重定向输出时按 ANSI/OEM 代码页写字节，必须用同一代码页解码，
             // 否则中文网卡名与路由表列名会变成乱码（曾踩过，见 CHANGELOG 2.0.0）。
             return Encoding.GetEncoding(0);

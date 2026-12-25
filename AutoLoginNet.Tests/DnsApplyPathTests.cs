@@ -58,6 +58,21 @@ public sealed class WindowsDnsServiceInjectableTests
     }
 
     [TestMethod]
+    public void UpdateProviders_ReplacesSnapshotAndEmptyFallsBackToDefaults()
+    {
+        var service = new WindowsDnsService(new RecordingLogService(), new[] { new DnsProvider("旧 DNS", "1.1.1.1", "1.0.0.1") });
+
+        service.UpdateProviders(new[] { new DnsProvider("新 DNS", "9.9.9.9", "9.9.9.10") });
+
+        Assert.AreEqual(1, service.Providers.Count);
+        Assert.AreEqual("新 DNS", service.Providers[0].Name);
+        Assert.AreEqual("9.9.9.9", service.Providers[0].Primary);
+
+        service.UpdateProviders(Array.Empty<DnsProvider>());
+        Assert.AreEqual(5, service.Providers.Count, "空列表应回退内置默认提供商");
+    }
+
+    [TestMethod]
     [DataRow("")]
     [DataRow("   ")]
     public void ApplyAsync_BlankPrimary_ReturnsFalseWithoutTouchingSystem(string primary)

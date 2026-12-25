@@ -185,7 +185,9 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!_running)
+            bool hasRuntime = _running || _cts is not null || _outThread is not null || _inThread is not null
+                || _outHandle != IntPtr.Zero || _inHandle != IntPtr.Zero;
+            if (!hasRuntime)
             {
                 return;
             }

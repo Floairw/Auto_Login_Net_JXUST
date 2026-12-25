@@ -38,7 +38,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
 
         // 四个子 VM 共用一把闸：DNS、跃点、hosts 与 SNI 改的是同一套系统网络设置
-        var gate = new NetworkWriteGate();
+        NetworkWriteGate gate = NetworkWriteGate.Shared;
         Adapter = new AdapterToolsViewModel(network, core, ui, gate);
         Dns = new DnsToolsViewModel(network, core, ui, Adapter, gate);
         Sni = new SniFixViewModel(core, ui, gate);
@@ -87,6 +87,7 @@ public sealed partial class NetworkToolsViewModel : ObservableObject
     {
         try
         {
+            Dns.RefreshProviders();
             await Adapter.InitializeAsync();
             await Dns.RefreshCurrentDnsAsync();
             Dns.OnAdapterChanged();

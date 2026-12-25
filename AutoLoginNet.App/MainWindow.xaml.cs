@@ -672,7 +672,7 @@ public sealed partial class MainWindow : Window, ITrayShellHost
 
             // 先释放后台监听、SNI 服务与连接池，再结束进程：
             // 只靠进程退出回收会让「退出到重新启动」之间的文件句柄与监听残留
-            App.Services?.Dispose();
+            DisposeServicesForExit();
 
             // 升级安装：等清理全部完成后再启动安装器；启动失败也会提示手动安装并继续退出
             if (installerPath is not null)

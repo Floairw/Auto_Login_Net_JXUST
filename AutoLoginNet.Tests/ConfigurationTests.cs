@@ -684,6 +684,110 @@ public sealed class YamlSettingsServiceTests
     }
 
     [TestMethod]
+    public void Load_NullCollections_KeepDefaultsWithoutLoadFailure()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("dns.yaml"), "providers: null\n");
+        File.WriteAllText(dir.File("hosts.yaml"), "enabled: true\nentries: null\n");
+        File.WriteAllText(dir.File("tools.yaml"), "pingTargets: null\n");
+        File.WriteAllText(dir.File("sni-fix.yaml"), """
+            enabled: true
+            groups: null
+            uu:
+              tcpPorts: null
+              hostIps: null
+            udpDns:
+              servers: null
+            """);
+
+        var log = new RecordingLogService();
+        var service = Create(dir.Path, log);
+        AppOptions options = service.Load();
+
+        Assert.IsFalse(service.LoadFailed, "显式 null 集合应视为空值而非加载失败：" + service.LoadErrorDetail);
+        Assert.IsFalse(log.Contains("读取配置文件失败"), "null 集合不应记录 YAML 读取失败");
+        Assert.AreEqual(5, options.Dns.Providers.Count, "DNS 提供商为空时应回退内置默认值");
+        Assert.IsTrue(options.Hosts.Enabled, "同一文件中其余字段仍应生效");
+        Assert.IsTrue(options.Hosts.Entries.Count > 0, "hosts entries 为 null 时应回退内置默认值");
+        Assert.IsTrue(options.Hosts.Entries.Any(e => e.HostName == "jw.jxust.edu.cn"));
+        Assert.IsTrue(options.SniFix.Enabled, "同一文件中其余字段仍应生效");
+        Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.UuRemote).Count > 0, "SNI 分组为 null 时应回退内置域名");
+        Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.QoderCn).Any(d => d.Host == "gateway.qoder.com.cn"));
+        Assert.AreEqual(6, options.SniFix.Uu.HostIps.Count, "UU hostIps 为 null 时应回退内置 IP");
+        CollectionAssert.AreEqual(new[] { 8764, 8080 }, options.SniFix.Uu.TcpPorts.ToArray());
+        CollectionAssert.AreEqual(new[] { "223.5.5.5", "114.114.114.114" }, options.SniFix.UdpDns.Servers.ToArray());
+        Assert.IsTrue(options.Tools.PingTargets.Count > 0, "pingTargets 为 null 时应回退内置目标");
+        Assert.IsTrue(service.Save(options).Succeeded, "空值回退后不应触发读取失败保护而拒绝保存");
+    }
+
+    [TestMethod]
+    public void Load_NullListItemsAndBlankStrings_AreIgnoredWithoutLoadFailure()
+    {
+        using var dir = new TempDirectory();
+        File.WriteAllText(dir.File("dns.yaml"), """
+            providers:
+              - null
+              - name: null
+                primary: null
+                backup: null
+              - name: " 测试DNS "
+                primary: " 9.9.9.9 "
+                backup: null
+            """);
+        File.WriteAllText(dir.File("hosts.yaml"), """
+            enabled: true
+            entries:
+              - null
+              - ipAddress: null
+                hostName: jw.jxust.edu.cn
+              - ipAddress: "10.16.17.37"
+                hostName: " jw.jxust.edu.cn "
+                comment: null
+            """);
+        File.WriteAllText(dir.File("sni-fix.yaml"), """
+            groups:
+              uu-remote:
+                enabled: true
+                domains:
+                  - null
+                  - host: null
+                  - host: " api.nrd.nie.163.com "
+                    fallbackIp: null
+              uu-accelerator: null
+              tencent-httpdns:
+                enabled: true
+                domains: null
+            """);
+        File.WriteAllText(dir.File("tools.yaml"), """
+            pingTargets:
+              - null
+              - ""
+              - " 223.5.5.5 "
+            """);
+
+        var log = new RecordingLogService();
+        var service = Create(dir.Path, log);
+        AppOptions options = service.Load();
+
+        Assert.IsFalse(service.LoadFailed, "列表中的 null 项应被忽略而非触发加载失败：" + service.LoadErrorDetail);
+        Assert.IsFalse(log.Contains("读取配置文件失败"), "null 列表项不应记录 YAML 读取失败");
+        Assert.AreEqual(1, options.Dns.Providers.Count);
+        Assert.AreEqual("9.9.9.9", options.Dns.Providers[0].Primary);
+        Assert.AreEqual("测试DNS", options.Dns.Providers[0].Name);
+        HostsEntry hostsEntry = options.Hosts.Entries.Single(e => e.HostName == "jw.jxust.edu.cn");
+        Assert.AreEqual("10.16.17.37", hostsEntry.IpAddress);
+        Assert.AreEqual(string.Empty, hostsEntry.Comment);
+        Assert.IsTrue(options.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
+        Assert.IsFalse(options.SniFix.IsGroupEnabled(SniFixGroup.UuAccelerator));
+        Assert.IsTrue(options.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
+        SniFixDomain domain = options.SniFix.GetDomains(SniFixGroup.UuRemote).Single(d => d.Host == "api.nrd.nie.163.com");
+        Assert.AreEqual(string.Empty, domain.FallbackIp, "空兜底地址应按空字符串处理");
+        Assert.IsTrue(options.SniFix.GetDomains(SniFixGroup.TencentHttpDns).Count >= 5, "domains 为 null 的分组应回退内置域名");
+        CollectionAssert.AreEqual(new[] { "223.5.5.5" }, options.Tools.PingTargets.ToArray());
+        Assert.IsTrue(service.Save(options).Succeeded, "忽略 null 项后应可正常保存");
+    }
+
+    [TestMethod]
     public void Save_ConcurrentWithLoad_KeepsConfigConsistent()
     {
         using var dir = new TempDirectory();

@@ -45,8 +45,9 @@ public sealed partial class FileLogService : ILogService, IDisposable
     private readonly object _pendingSync = new();
 
     private readonly Queue<LogEntry> _recent = new();
-    private readonly long _maxBytes;
-    private readonly int _maxFiles;
+    private long _maxBytes;
+    private int _maxFiles;
+    private int _inMemoryCapacity;
     private readonly Channel<LogEntry> _channel;
     private readonly Task _writerTask;
 
@@ -72,7 +73,7 @@ public sealed partial class FileLogService : ILogService, IDisposable
         LogFilePath = logFilePath;
         _maxBytes = Math.Max(1, maxFileSizeMb) * 1024L * 1024L;
         _maxFiles = Math.Clamp(retainedFileCount, 1, 50);
-        InMemoryCapacity = Math.Clamp(inMemoryCapacity, 100, MaxInMemoryEntries);
+        _inMemoryCapacity = Math.Clamp(inMemoryCapacity, 100, MaxInMemoryEntries);
 
         // 有界队列 + 单消费者：内存由容量封顶，顺序由 FIFO 保证。
         // FullMode 用 Wait 而不是 DropOldest，是为了让 TryWrite 在满时明确返回 false，
@@ -92,7 +93,26 @@ public sealed partial class FileLogService : ILogService, IDisposable
     }
 
     /// <summary>内存中保留的日志条数上限。</summary>
-    public int InMemoryCapacity { get; }
+    public int InMemoryCapacity => Volatile.Read(ref _inMemoryCapacity);
+
+    /// <summary>
+    /// 配置加载或热重载后更新滚动大小、保留份数与内存容量。
+    /// 写盘循环按新上限滚动；内存容量缩小时立即裁掉较旧条目。
+    /// </summary>
+    public void ApplyLimits(int maxFileSizeMb, int retainedFileCount, int inMemoryCapacity)
+    {
+        Volatile.Write(ref _maxBytes, Math.Max(1, maxFileSizeMb) * 1024L * 1024L);
+        Volatile.Write(ref _maxFiles, Math.Clamp(retainedFileCount, 1, 50));
+        int capacity = Math.Clamp(inMemoryCapacity, 100, MaxInMemoryEntries);
+        Volatile.Write(ref _inMemoryCapacity, capacity);
+        lock (_sync)
+        {
+            while (_recent.Count > capacity)
+            {
+                _recent.Dequeue();
+            }
+        }
+    }
 
     /// <inheritdoc />
     public void SetVerbose(bool enabled) => _verbose = enabled;
@@ -211,7 +231,8 @@ public sealed partial class FileLogService : ILogService, IDisposable
 
             lock (_fileSync)
             {
-                for (int i = 1; i <= _maxFiles; i++)
+                int maxFiles = Volatile.Read(ref _maxFiles);
+                for (int i = 1; i <= maxFiles; i++)
                 {
                     string rotated = $"{LogFilePath}.{i}";
                     if (File.Exists(rotated))
@@ -416,7 +437,7 @@ public sealed partial class FileLogService : ILogService, IDisposable
                 string line = entry.ToDisplayString();
                 int lineBytes = NewLineBytes + Encoding.UTF8.GetByteCount(line);
 
-                if (length >= _maxBytes)
+                if (length >= Volatile.Read(ref _maxBytes))
                 {
                     writer?.Dispose();
                     writer = null;
@@ -483,18 +504,19 @@ public sealed partial class FileLogService : ILogService, IDisposable
     /// <summary>按大小滚动；调用方必须持有 <see cref="_fileSync"/>。</summary>
     private void RollIfNeeded()
     {
-        if (!File.Exists(LogFilePath) || new FileInfo(LogFilePath).Length < _maxBytes)
+        if (!File.Exists(LogFilePath) || new FileInfo(LogFilePath).Length < Volatile.Read(ref _maxBytes))
         {
             return;
         }
 
-        string oldest = $"{LogFilePath}.{_maxFiles}";
+        int maxFiles = Volatile.Read(ref _maxFiles);
+        string oldest = $"{LogFilePath}.{maxFiles}";
         if (File.Exists(oldest))
         {
             File.Delete(oldest);
         }
 
-        for (int i = _maxFiles - 1; i >= 1; i--)
+        for (int i = maxFiles - 1; i >= 1; i--)
         {
             string source = $"{LogFilePath}.{i}";
             if (File.Exists(source))

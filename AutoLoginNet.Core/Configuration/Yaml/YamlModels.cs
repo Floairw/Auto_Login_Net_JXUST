@@ -31,7 +31,7 @@ internal sealed class UpdateFileModel
 /// <summary>dns.yaml 的根结构。</summary>
 internal sealed class DnsFileModel
 {
-    public List<DnsProviderFileModel> Providers { get; set; } = new();
+    public List<DnsProviderFileModel>? Providers { get; set; } = new();
 }
 
 /// <summary>dns.yaml 中的一条 DNS 提供商。</summary>
@@ -49,7 +49,7 @@ internal sealed class HostsFileModel
 {
     public bool? Enabled { get; set; }
 
-    public List<HostsEntryFileModel> Entries { get; set; } = new();
+    public List<HostsEntryFileModel>? Entries { get; set; } = new();
 }
 
 /// <summary>hosts.yaml 中的一条域名映射。</summary>
@@ -71,7 +71,7 @@ internal sealed class SniFixFileModel
 
     public SniFixUdpDnsFileModel? UdpDns { get; set; }
 
-    public Dictionary<string, SniFixGroupFileModel> Groups { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, SniFixGroupFileModel>? Groups { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>sni-fix.yaml 中 UU 协议伪装的调优参数（旧配置没有该节点时为 null）。</summary>
@@ -103,7 +103,7 @@ internal sealed class SniFixGroupFileModel
 {
     public bool Enabled { get; set; }
 
-    public List<SniFixDomainFileModel> Domains { get; set; } = new();
+    public List<SniFixDomainFileModel>? Domains { get; set; } = new();
 }
 
 /// <summary>sni-fix.yaml 中一个需要接管的域名。</summary>
@@ -124,5 +124,5 @@ internal sealed class ToolsFileModel
 
     public string? InternetSpeedTestUrl { get; set; }
 
-    public List<string> PingTargets { get; set; } = new();
+    public List<string>? PingTargets { get; set; } = new();
 }

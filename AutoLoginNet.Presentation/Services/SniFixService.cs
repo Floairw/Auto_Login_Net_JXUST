@@ -33,6 +33,7 @@ public sealed class SniFixService : IAsyncDisposable
     private UuProtocolDisguiser? _disguiser;
     private QoderCnRedirector? _qoderRedirector;
     private IReadOnlyList<SniFixGroup> _activeGroups = Array.Empty<SniFixGroup>();
+    private bool _shuttingDown;
 
     public SniFixService(AppOptions options, ILogService log)
     {
@@ -155,6 +156,7 @@ public sealed class SniFixService : IAsyncDisposable
     {
         await RunExclusiveAsync(async () =>
         {
+            _shuttingDown = true;
             _activeGroups = Array.Empty<SniFixGroup>();
             await StopProxyCoreAsync().ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -181,6 +183,11 @@ public sealed class SniFixService : IAsyncDisposable
 
         return await RunExclusiveAsync(async () =>
         {
+            if (_shuttingDown)
+            {
+                return HostsApplyResult.Failure("程序正在退出，SNI 修复已停止");
+            }
+
             if (effective.Count == 0)
             {
                 _activeGroups = Array.Empty<SniFixGroup>();
@@ -213,6 +220,12 @@ public sealed class SniFixService : IAsyncDisposable
     {
         try
         {
+            // 退出清理已持闸并置位后，排队中的启动对齐不能再把 hosts 与代理拉回来
+            if (_shuttingDown)
+            {
+                return;
+            }
+
             IReadOnlyList<SniFixGroup> groups = EnabledGroups;
             if (groups.Count == 0)
             {
@@ -250,11 +263,20 @@ public sealed class SniFixService : IAsyncDisposable
 
         try
         {
-            HostsApplyResult result = await hosts.RemoveBlockAsync(HostsBlocks.SniFix).ConfigureAwait(false);
-            if (!result.Success)
+            await RunExclusiveAsync(async () =>
             {
-                _log.Warn($"退出时移除 hosts 托管块失败：{result.Message}", "SNI修复");
-            }
+                // 与启动对齐、界面开关共用一把闸：先置退出标志，再删块，排队中的对齐只会直接返回。
+                _shuttingDown = true;
+                _activeGroups = Array.Empty<SniFixGroup>();
+                HostsApplyResult result = await hosts.RemoveBlockAsync(HostsBlocks.SniFix).ConfigureAwait(false);
+                if (!result.Success)
+                {
+                    _log.Warn($"退出时移除 hosts 托管块失败：{result.Message}", "SNI修复");
+                }
+
+                // hosts 块先删除，避免停止 WinDivert 线程耗时导致块残留；代理随后释放，进程退出即消失。
+                await StopProxyCoreAsync().ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -410,9 +432,11 @@ public sealed class SniFixService : IAsyncDisposable
 
         try
         {
-            string targetIp = _options.SniFix.GetDomains(SniFixGroup.QoderCn)
-                .FirstOrDefault(d => string.Equals(d.Host, "gateway.qoder.com.cn", StringComparison.OrdinalIgnoreCase))?.FallbackIp
-                ?? QoderCnRedirector.DefaultTargetAddress;
+            string? configuredTarget = _options.SniFix.GetDomains(SniFixGroup.QoderCn)
+                .FirstOrDefault(d => string.Equals(d.Host, "gateway.qoder.com.cn", StringComparison.OrdinalIgnoreCase))?.FallbackIp;
+            string targetIp = string.IsNullOrWhiteSpace(configuredTarget)
+                ? QoderCnRedirector.DefaultTargetAddress
+                : configuredTarget.Trim();
             _qoderRedirector ??= new QoderCnRedirector(_log, targetIp);
             await _qoderRedirector.StartAsync().ConfigureAwait(false);
         }

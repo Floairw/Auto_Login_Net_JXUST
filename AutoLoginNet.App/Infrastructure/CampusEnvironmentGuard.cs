@@ -29,6 +29,7 @@ internal sealed class CampusEnvironmentGuard : IDisposable
     private readonly SniFixService _sniFix;
     private readonly UiSettingsStore _uiSettings;
     private readonly ILogService _log;
+    private readonly NetworkWriteGate _writeGate;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>守卫生命周期取消源；只取消不释放，避免与在飞探测的令牌注册竞争，随进程结束回收。</summary>
@@ -40,8 +41,11 @@ internal sealed class CampusEnvironmentGuard : IDisposable
     /// <summary>退出前等待在飞切换收尾的上限；超时就不再等，退出不能被卡住。</summary>
     private static readonly TimeSpan QuiesceTimeout = TimeSpan.FromSeconds(2);
 
+    /// <summary>托盘常驻时独立探测网络环境的周期；界面快照可能长期不刷新，不能只靠它的事件。</summary>
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
+
     private int _suspendVersion;
-    private bool _suspended;
+    private volatile bool _suspended;
     private bool _campusWasApplied;
     private bool _disposed;
 
@@ -51,7 +55,8 @@ internal sealed class CampusEnvironmentGuard : IDisposable
         IHostsFileService hosts,
         SniFixService sniFix,
         UiSettingsStore uiSettings,
-        ILogService log)
+        ILogService log,
+        NetworkWriteGate? writeGate = null)
     {
         _connectivity = connectivity ?? throw new ArgumentNullException(nameof(connectivity));
         _detector = detector ?? throw new ArgumentNullException(nameof(detector));
@@ -59,8 +64,10 @@ internal sealed class CampusEnvironmentGuard : IDisposable
         _sniFix = sniFix ?? throw new ArgumentNullException(nameof(sniFix));
         _uiSettings = uiSettings ?? throw new ArgumentNullException(nameof(uiSettings));
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _writeGate = writeGate ?? NetworkWriteGate.Shared;
 
         _connectivity.PropertyChanged += OnConnectivityChanged;
+        _ = PollEnvironmentAsync(_lifetimeCts.Token);
     }
 
     private void OnConnectivityChanged(object? sender, PropertyChangedEventArgs e)
@@ -71,7 +78,16 @@ internal sealed class CampusEnvironmentGuard : IDisposable
         }
 
         NetworkSnapshot? snapshot = _connectivity.Snapshot;
-        if (snapshot is null)
+        if (snapshot is not null)
+        {
+            HandleSnapshot(snapshot);
+        }
+    }
+
+    /// <summary>按一次网络判定安排暂停或恢复；界面通知与周期探测共用。</summary>
+    private void HandleSnapshot(NetworkSnapshot snapshot)
+    {
+        if (_disposed)
         {
             return;
         }
@@ -79,12 +95,59 @@ internal sealed class CampusEnvironmentGuard : IDisposable
         if (snapshot.IsOutsideCampus)
         {
             // 单次探测可能只是校园探针超时：延迟后再直接探测一次，确认仍在校外才暂停
-            ScheduleSuspend();
+            if (!_suspended)
+            {
+                ScheduleSuspend();
+            }
         }
         else if (snapshot.Campus.Reachable)
         {
             CancelPendingSuspend();
             _ = RunAsync(ResumeAsync);
+        }
+    }
+
+    /// <summary>
+    /// 周期探测：程序收在托盘或切到别的页面时，Connectivity 快照不会更新，
+    /// 由守卫自己定期探测并在离校/回校时执行暂停与恢复。
+    /// </summary>
+    private async Task PollEnvironmentAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+                if (_disposed)
+                {
+                    return;
+                }
+
+                NetworkSnapshot snapshot;
+                try
+                {
+                    snapshot = await _detector.DetectAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"校园网环境周期探测失败，下个周期重试：{ex.Message}", "网络");
+                    continue;
+                }
+
+                HandleSnapshot(snapshot);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 程序退出：停止周期探测
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"校园网环境周期探测意外退出：{ex.Message}", "网络");
         }
     }
 
@@ -156,7 +219,17 @@ internal sealed class CampusEnvironmentGuard : IDisposable
                 return;
             }
 
-            await action().ConfigureAwait(false);
+            await _writeGate.RunAsync(
+                async () =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    await action().ConfigureAwait(false);
+                },
+                message => _log.Warn(message, "网络")).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -270,7 +343,19 @@ internal sealed class CampusEnvironmentGuard : IDisposable
 
         _disposed = true;
         CancelPendingSuspend();
-        _lifetimeCts.Cancel();
+        try
+        {
+            _lifetimeCts.Cancel();
+        }
+        catch (AggregateException)
+        {
+            // 某个取消回调抛异常不应阻止退出清理
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已释放时忽略
+        }
+
         _connectivity.PropertyChanged -= OnConnectivityChanged;
     }
 }

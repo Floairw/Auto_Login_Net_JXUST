@@ -1,4 +1,5 @@
 using AutoLoginNet.Network;
+using AutoLoginNet.Presentation.ViewModels;
 
 namespace AutoLoginNet.Presentation.Services;
 
@@ -33,12 +34,14 @@ public sealed class AdapterSwitchService
     private readonly ICoreServices _core;
     private readonly AdapterSwitcher _adapterSwitcher;
     private readonly AdapterPriorityLauncher _priorityLauncher;
+    private readonly NetworkWriteGate _writeGate;
 
-    public AdapterSwitchService(ICoreServices core, INetworkToolsServices network, IUiServices ui)
+    public AdapterSwitchService(ICoreServices core, INetworkToolsServices network, IUiServices ui, NetworkWriteGate? writeGate = null)
     {
         _core = core ?? throw new ArgumentNullException(nameof(core));
         _adapterSwitcher = new AdapterSwitcher(core, network, ui);
         _priorityLauncher = new AdapterPriorityLauncher(network, core);
+        _writeGate = writeGate ?? NetworkWriteGate.Shared;
     }
 
     /// <summary>当前偏好的网卡名称，空字符串表示自动选择（托盘菜单的勾选状态用）。</summary>
@@ -55,6 +58,12 @@ public sealed class AdapterSwitchService
     /// </para>
     /// </summary>
     public async Task<AdapterSwitchResult> SwitchAsync(string? name)
+        => await _writeGate.RunAsync(
+            () => SwitchCoreAsync(name),
+            () => AdapterSwitchResult.AlreadyRunning,
+            _ => { }).ConfigureAwait(false);
+
+    private async Task<AdapterSwitchResult> SwitchCoreAsync(string? name)
     {
         if (!AdapterPriorityLauncher.TryEnterOperation())
         {

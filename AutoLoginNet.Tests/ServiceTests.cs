@@ -5,6 +5,7 @@ using AutoLoginNet.Services;
 using AutoLoginNet.Processes;
 using ProcessRunner = AutoLoginNet.Windows.ProcessRunner;
 using AutoLoginNet.Windows;
+using System.Text;
 
 namespace AutoLoginNet.Tests;
 
@@ -166,6 +167,7 @@ public sealed class ScheduledTaskAutoStartTests
     [TestMethod]
     public async Task SetEnabledAsync_DisablingNonExistentTask_Succeeds()
     {
+        RequireSchTasksAvailable();
         using var dir = new TempDirectory();
         string marker = dir.File("autostart.json");
 
@@ -206,6 +208,7 @@ public sealed class ScheduledTaskAutoStartTests
     [TestMethod]
     public void IsEnabled_WhenMarkerSaysEnabledButTaskMissing_ReportsActualState()
     {
+        RequireSchTasksAvailable();
         using var dir = new TempDirectory();
         string marker = dir.File("autostart.json");
 
@@ -222,6 +225,139 @@ public sealed class ScheduledTaskAutoStartTests
 
         // 能明确查到「任务不存在」时，以实际状态为准，不应被标记文件误导
         Assert.IsFalse(service.IsEnabled, "查询到任务确实不存在时，不应仅凭标记文件报告已启用");
+    }
+
+    /// <summary>测试宿主为低完整性（如沙箱）时 schtasks 无法访问任务计划程序，真实集成用例应跳过而非误报实现失败。</summary>
+    private static void RequireSchTasksAvailable()
+    {
+        ProcessOutcome outcome = AutoLoginNet.Processes.ProcessRunner.Run("schtasks.exe", new[] { "/Query", "/FO", "CSV", "/NH" }, 10000);
+        if (outcome.ExitCode != 0)
+        {
+            Assert.Inconclusive("当前测试宿主无法调用 schtasks（通常是低完整性或沙箱环境）：" + outcome.Diagnostic);
+        }
+    }
+}
+
+[TestClass]
+public sealed class ScheduledTaskAutoStartServiceTests
+{
+    private const string TaskName = "AlnUnitTask";
+
+    [DataRow("ERROR: Access is denied.", "")]
+    [DataRow("", "ERROR: The service has not been started.")]
+    [TestMethod]
+    public async Task Delete_WhenQueryAlsoFails_ReturnsFailure(string queryStdOut, string queryStdErr)
+    {
+        using var dir = new TempDirectory();
+        string marker = dir.File("autostart.json");
+        var runner = new FakeSchTasksRunner(
+            new ProcessOutcome(1, "ERROR: Access is denied.", string.Empty),
+            new ProcessOutcome(1, queryStdOut, queryStdErr));
+        var service = new ScheduledTaskAutoStartService(new RecordingLogService(), marker, runner);
+
+        bool ok = await service.SetEnabledAsync(false, Command());
+
+        Assert.IsFalse(ok, "查询因权限或服务故障失败时，不能把删除失败误报为已取消");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(service.LastError), "失败必须给出原因");
+        Assert.IsFalse(File.Exists(marker), "失败时不能写入已关闭的期望状态标记");
+    }
+
+    [DataRow("")]
+    [DataRow("\"\\OtherTask\",\"N/A\",\"Ready\"")]
+    [TestMethod]
+    public async Task Delete_WhenQueryListLacksTask_ReturnsSuccess(string queryList)
+    {
+        using var dir = new TempDirectory();
+        string marker = dir.File("autostart.json");
+        var runner = new FakeSchTasksRunner(
+            new ProcessOutcome(1, "ERROR: The system cannot find the file specified.", string.Empty),
+            new ProcessOutcome(0, queryList, string.Empty));
+        var service = new ScheduledTaskAutoStartService(new RecordingLogService(), marker, runner);
+
+        bool ok = await service.SetEnabledAsync(false, Command());
+
+        Assert.IsTrue(ok, "全量任务列表明确不含该任务时，取消操作应视为成功");
+        Assert.IsTrue(File.Exists(marker), "成功后应写入期望状态标记");
+        Assert.IsTrue(runner.Calls.Any(call => call.Length > 0 && call[0] == "/Delete"));
+        Assert.IsTrue(runner.Calls.Any(call => call.Length > 0 && call[0] == "/Query"));
+    }
+
+    [TestMethod]
+    public async Task Delete_WhenQueryListStillContainsTask_ReturnsFailure()
+    {
+        using var dir = new TempDirectory();
+        string marker = dir.File("autostart.json");
+        var runner = new FakeSchTasksRunner(
+            new ProcessOutcome(1, "ERROR: Access is denied.", string.Empty),
+            new ProcessOutcome(0, "\"\\AlnUnitTask\",\"N/A\",\"Ready\"\r\n", string.Empty));
+        var service = new ScheduledTaskAutoStartService(new RecordingLogService(), marker, runner);
+
+        bool ok = await service.SetEnabledAsync(false, Command());
+
+        Assert.IsFalse(ok, "删除失败且任务列表里仍有该任务时必须返回失败");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(service.LastError), "失败必须给出原因");
+        Assert.IsFalse(File.Exists(marker), "失败时不能写入已关闭的期望状态标记");
+    }
+
+    [TestMethod]
+    public async Task Delete_WhenQuerySucceededButNoTasks_ReturnsSuccess()
+    {
+        using var dir = new TempDirectory();
+        var runner = new FakeSchTasksRunner(
+            new ProcessOutcome(1, "ERROR: The system cannot find the file specified.", string.Empty),
+            new ProcessOutcome(0, "INFO: There are no scheduled tasks presently available at your access level.", string.Empty));
+        var service = new ScheduledTaskAutoStartService(new RecordingLogService(), dir.File("autostart.json"), runner);
+
+        bool ok = await service.SetEnabledAsync(false, Command());
+
+        Assert.IsTrue(ok, "查询成功但没有任何任务时，应视为任务不存在");
+    }
+
+    [TestMethod]
+    public void IsEnabled_WhenQuerySucceededButNoTasks_ReturnsFalse()
+    {
+        using var dir = new TempDirectory();
+        string marker = dir.File("autostart.json");
+        File.WriteAllText(
+            marker,
+            System.Text.Json.JsonSerializer.Serialize(
+                new AutoStartMarker(enabled: true, taskName: TaskName),
+                AppJsonContext.Default.AutoStartMarker));
+        var runner = new FakeSchTasksRunner(
+            new ProcessOutcome(0, "INFO: There are no scheduled tasks presently available at your access level.", string.Empty));
+        var service = new ScheduledTaskAutoStartService(new RecordingLogService(), marker, runner);
+
+        Assert.IsFalse(service.IsEnabled, "查询成功但没有任务输出时，不应仅凭标记文件报告已启用");
+    }
+
+    private static AutoStartCommand Command()
+        => new("C:\\nonexistent\\app.exe", "--autostart", TaskName);
+
+    private sealed class FakeSchTasksRunner : ScheduledTaskAutoStartService.ISchTasksRunner
+    {
+        private readonly Queue<ProcessOutcome> _outcomes;
+
+        public FakeSchTasksRunner(params ProcessOutcome[] outcomes)
+            => _outcomes = new Queue<ProcessOutcome>(outcomes);
+
+        public List<string[]> Calls { get; } = new();
+
+        public Task<ProcessOutcome> RunAsync(CancellationToken cancellationToken, params string[] args)
+        {
+            Calls.Add(args);
+            return Task.FromResult(Next(args));
+        }
+
+        public ProcessOutcome Run(params string[] args)
+        {
+            Calls.Add(args);
+            return Next(args);
+        }
+
+        private ProcessOutcome Next(string[] args)
+            => _outcomes.Count > 0
+                ? _outcomes.Dequeue()
+                : throw new InvalidOperationException("未预期的 schtasks 调用：" + string.Join(' ', args));
     }
 }
 
@@ -262,5 +398,26 @@ public sealed class ProcessRunnerTests
 
         Assert.AreEqual(0, outcome.ExitCode);
         StringAssert.Contains(outcome.StdOut, "hello");
+    }
+
+    [TestMethod]
+    public async Task RunAsync_DefaultEncoding_DecodesSystemAnsiBytes()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Encoding systemAnsi = Encoding.GetEncoding(0);
+
+        // 取一个系统 ANSI 可表示的非 ASCII 样本（中文系统为「中文」），验证默认解码确实使用 ANSI/GBK
+        string sample = new[] { "中文", "café", "Привет", "日本語" }
+            .First(text => systemAnsi.GetString(systemAnsi.GetBytes(text)) == text);
+        string rawBytes = string.Join(",", systemAnsi.GetBytes(sample).Select(b => b.ToString()));
+        string command = "$b=[byte[]](" + rawBytes + ");$s=[Console]::OpenStandardOutput();$s.Write($b,0,$b.Length);$s.Flush()";
+
+        ProcessOutcome outcome = await ProcessRunner.RunAsync(
+            "powershell.exe",
+            new[] { "-NoProfile", "-NonInteractive", "-Command", command },
+            timeoutMs: 15000);
+
+        Assert.AreEqual(0, outcome.ExitCode, outcome.Diagnostic);
+        Assert.AreEqual(sample, outcome.StdOut, "子进程默认应按系统 ANSI/GBK 解码，不能回退 UTF-8");
     }
 }

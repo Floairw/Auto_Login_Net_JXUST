@@ -43,6 +43,7 @@ public sealed class WindowsDnsService : IDnsService
     private const string BackupDnsVariable = "ALN_DNS_BACKUP";
 
     private readonly ILogService _log;
+    private IReadOnlyList<DnsProvider> _providers;
 
     /// <summary>netsh 命令执行器；抽成委托后单元测试可注入假输出，验证「写入失败怎么回滚」。</summary>
     private readonly Func<string, IReadOnlyList<string>, int, CancellationToken, Task<ProcessOutcome>> _runNetshAsync;
@@ -81,11 +82,18 @@ public sealed class WindowsDnsService : IDnsService
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _runNetshAsync = runNetshAsync ?? DefaultRunNetshAsync;
         _runPowerShellScriptAsync = runPowerShellScriptAsync ?? ProcessRunner.RunPowerShellScriptAsync;
-        Providers = ResolveProviders(providers);
+        _providers = ResolveProviders(providers);
     }
 
     /// <summary>候选 DNS 提供商；由构造注入，未注入时使用配置层内置列表。</summary>
-    public IReadOnlyList<DnsProvider> Providers { get; }
+    public IReadOnlyList<DnsProvider> Providers => Volatile.Read(ref _providers);
+
+    /// <summary>配置重新加载后替换候选 DNS 提供商快照；空列表回退到内置 5 个公共 DNS。</summary>
+    /// <param name="providers">新的候选提供商列表。</param>
+    public void UpdateProviders(IEnumerable<DnsProvider>? providers)
+    {
+        Volatile.Write(ref _providers, ResolveProviders(providers));
+    }
 
     /// <summary>
     /// 写闸：自动登录路径与界面开关是两个入口，改的是同一张网卡的 DNS。

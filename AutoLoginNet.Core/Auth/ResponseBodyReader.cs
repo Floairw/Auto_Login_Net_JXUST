@@ -55,7 +55,7 @@ internal static class ResponseBodyReader
     }
 
     /// <summary>
-    /// 解析响应 charset。未知或本进程未注册的编码（如未安装 CodePages 提供程序时的 gbk）回退 UTF-8，
+    /// 解析响应 charset。旧代码页（如 gbk）由已注册的 CodePages 提供程序解析，未知编码回退 UTF-8，
     /// 避免异常响应头把流程带崩。
     /// </summary>
     private static Encoding ResolveEncoding(string? charset)
@@ -65,11 +65,13 @@ internal static class ResponseBodyReader
             return Encoding.UTF8;
         }
 
+        EncodingCompatibility.EnsureRegistered();
+
         try
         {
             return Encoding.GetEncoding(charset.Trim());
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
             return Encoding.UTF8;
         }

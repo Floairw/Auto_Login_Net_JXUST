@@ -269,12 +269,15 @@ internal sealed class FakeUpdateChecker : IUpdateChecker
 {
     public UpdateCheckResult Result { get; set; } = UpdateCheckResult.UpToDate("2.3.0", "2.3.0");
 
+    /// <summary>设置后检查会等待该任务完成，供测试模拟在飞请求。</summary>
+    public TaskCompletionSource<UpdateCheckResult>? Pending { get; set; }
+
     public int CallCount { get; private set; }
 
     public Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default)
     {
         CallCount++;
-        return Task.FromResult(Result);
+        return Pending?.Task ?? Task.FromResult(Result);
     }
 }
 

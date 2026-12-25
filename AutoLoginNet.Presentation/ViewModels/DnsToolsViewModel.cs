@@ -22,8 +22,8 @@ namespace AutoLoginNet.Presentation.ViewModels;
 /// 也不写网卡状态与「系统首选网卡」提示，避免两块功能互相覆盖结论。
 /// </para>
 /// <para>
-/// 改 DNS 属于系统网络写入：与跃点、hosts、SNI 共用 <see cref="NetworkWriteGate"/>，
-/// 同一时刻只允许一处写入，后到的操作只更新状态文本、不排队。
+/// 改 DNS 属于系统网络写入：与跃点、网卡切换、hosts、SNI 共用 <see cref="NetworkWriteGate"/>，
+/// 同一时刻只允许一处写入，后到的操作按调用顺序排队。
 /// </para>
 /// </summary>
 public sealed partial class DnsToolsViewModel : ObservableObject
@@ -62,6 +62,52 @@ public sealed partial class DnsToolsViewModel : ObservableObject
         {
             DnsCandidates.Add(new DnsCandidateEntry(provider));
         }
+    }
+
+    /// <summary>
+    /// 按当前服务中的候选提供商刷新列表；配置重新加载后由网络页调用。
+    /// 提供商未变化时保留既有测量结果，不重置界面。
+    /// </summary>
+    public void RefreshProviders()
+    {
+        IReadOnlyList<DnsProvider> providers = _network.DnsService.Providers;
+        if (SameProviders(DnsCandidates, providers))
+        {
+            return;
+        }
+
+        DnsCandidates.Clear();
+        foreach (DnsProvider provider in providers)
+        {
+            DnsCandidates.Add(new DnsCandidateEntry(provider));
+        }
+
+        _recommended = null;
+        DnsStatus = "候选 DNS 已按最新配置刷新，请重新测试。";
+        OnPropertiesChanged(nameof(CanApply));
+        RaiseNetworkCommandsCanExecute();
+    }
+
+    private static bool SameProviders(IReadOnlyList<DnsCandidateEntry> entries, IReadOnlyList<DnsProvider> providers)
+    {
+        if (entries.Count != providers.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < entries.Count; i++)
+        {
+            DnsCandidateEntry entry = entries[i];
+            DnsProvider provider = providers[i];
+            if (!string.Equals(entry.Name, provider.Name, StringComparison.Ordinal)
+                || !string.Equals(entry.Primary.Address, provider.Primary, StringComparison.Ordinal)
+                || !string.Equals(entry.Backup.Address, provider.Backup, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>候选 DNS 列表：每项含首选与备选两个待测地址（界面直接绑定）。</summary>

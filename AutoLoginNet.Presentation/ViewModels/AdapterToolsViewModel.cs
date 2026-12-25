@@ -58,7 +58,7 @@ public sealed partial class AdapterToolsViewModel : ObservableObject
         _gate = gate ?? throw new ArgumentNullException(nameof(gate));
 
         _adapterSwitcher = new AdapterSwitcher(core, network, ui);
-        _switchService = new AdapterSwitchService(core, network, ui);
+        _switchService = new AdapterSwitchService(core, network, ui, gate);
         _priorityLauncher = new AdapterPriorityLauncher(network, core);
 
         // 命令改由 [RelayCommand] 源生成器生成，不再在构造函数里手工实例化。

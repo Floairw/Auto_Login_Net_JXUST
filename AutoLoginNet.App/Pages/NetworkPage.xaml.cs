@@ -52,6 +52,9 @@ public sealed partial class NetworkPage : Page
         {
             try
             {
+                // 设置页重新加载 dns.yaml 后回到本页，候选列表要立刻反映新提供商
+                ViewModel.Dns.RefreshProviders();
+
                 if (firstLoad)
                 {
                     await ViewModel.InitializeAsync();

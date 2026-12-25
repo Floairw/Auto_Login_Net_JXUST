@@ -208,6 +208,25 @@ public sealed class FileLogServiceTests
     }
 
     [TestMethod]
+    public void ApplyLimits_ShrinksInMemoryCapacityImmediatelyAndKeepsNewestEntries()
+    {
+        using var dir = new TempDirectory();
+        var log = new FileLogService(dir.File("app.log"), maxFileSizeMb: 5, retainedFileCount: 3, inMemoryCapacity: 500);
+        for (int i = 0; i < 150; i++)
+        {
+            log.Log(LogLevel.Info, $"条目 {i}", "测试");
+        }
+
+        log.ApplyLimits(maxFileSizeMb: 2, retainedFileCount: 2, inMemoryCapacity: 100);
+
+        Assert.AreEqual(100, log.InMemoryCapacity);
+        IReadOnlyList<LogEntry> recent = log.GetRecent();
+        Assert.AreEqual(100, recent.Count, "内存容量缩小时应立即裁剪到新上限");
+        Assert.AreEqual("条目 50", recent[0].Message, "应保留最新的条目");
+        Assert.AreEqual("条目 149", recent[^1].Message);
+    }
+
+    [TestMethod]
     public void ReadFromDisk_ParsesWrittenLines()
     {
         using var dir = new TempDirectory();

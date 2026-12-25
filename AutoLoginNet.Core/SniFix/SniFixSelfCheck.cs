@@ -315,11 +315,20 @@ public sealed class SniFixSelfCheck
 
     private SniCheckItem CheckDriver(IReadOnlyList<SniFixGroup> groups)
     {
-        // 协议伪装只在启用 UU 加速器分组时启动，见 SniFixService.ApplyGroupsAsync
-        if (!groups.Contains(SniFixGroup.UuAccelerator))
+        // WinDivert 同时承载 UU 协议伪装与 Qoder CN 入口重定向，只在对应分组启用时检查
+        bool uuEnabled = groups.Contains(SniFixGroup.UuAccelerator);
+        bool qoderEnabled = groups.Contains(SniFixGroup.QoderCn);
+        if (!uuEnabled && !qoderEnabled)
         {
-            return new SniCheckItem(DriverCheckName, SniCheckStatus.Ok, "未启用 UU 分组，跳过驱动检查");
+            return new SniCheckItem(DriverCheckName, SniCheckStatus.Ok, "未启用 UU 加速器或 Qoder CN 分组，跳过驱动检查");
         }
+
+        string feature = (uuEnabled, qoderEnabled) switch
+        {
+            (true, true) => "UU 协议伪装与 Qoder CN 入口重定向",
+            (true, false) => "UU 加速器分组的协议伪装",
+            _ => "Qoder CN 入口重定向",
+        };
 
         SniDriverStatus status = _queryDriverStatus();
 
@@ -327,19 +336,19 @@ public sealed class SniFixSelfCheck
         if (!status.FileExists)
         {
             return new SniCheckItem(DriverCheckName, SniCheckStatus.Error,
-                "程序目录下缺少 WinDivert64.sys，可能被安全软件删除或隔离，UU 加速器分组的协议伪装无法启动");
+                $"程序目录下缺少 WinDivert64.sys，可能被安全软件删除或隔离，{feature}无法启动");
         }
 
         if (!status.ServiceInstalled)
         {
             return new SniCheckItem(DriverCheckName, SniCheckStatus.Error,
-                "驱动服务未安装，可能被安全软件拦截" + DescribeDriverDetail(status));
+                $"驱动服务未安装，可能被安全软件拦截，{feature}无法启动" + DescribeDriverDetail(status));
         }
 
         if (!status.ServiceRunning)
         {
             return new SniCheckItem(DriverCheckName, SniCheckStatus.Error,
-                "驱动服务未运行，可能被安全软件拦截或启动失败" + DescribeDriverDetail(status));
+                $"驱动服务未运行，可能被安全软件拦截或启动失败，{feature}无法启动" + DescribeDriverDetail(status));
         }
 
         return new SniCheckItem(DriverCheckName, SniCheckStatus.Ok,

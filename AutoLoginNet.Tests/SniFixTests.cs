@@ -641,6 +641,83 @@ public sealed class SniFixTests
         ClientHelloReadResult result = await read;
         Assert.AreEqual(ClientHelloReadStatus.Ok, result.Status, "已有完整首条 record 时按现有数据继续");
         Assert.AreEqual(1, result.RecordCount);
+        CollectionAssert.AreEqual(wire, result.RawBytes, "第二条 record 已读的半个包头不能丢");
+        Assert.AreEqual(3, result.ExtraByteCount, "未完整尾部应计入额外字节，禁止再走分片重写");
+        Assert.IsFalse(SniFragmentProxy.ShouldFragment(isRegisteredTarget: true, result));
+    }
+
+    [TestMethod]
+    public async Task Reader_SecondRecordPayloadTimeout_KeepsReadHeaderAndPartialPayload()
+    {
+        byte[] record = BuildClientHello("win.uu.163.com", 9, out _);
+        int payloadLength = PayloadLength(record);
+        byte[] payload = record.AsSpan(TlsRecordFragmenter.RecordHeaderLength, payloadLength).ToArray();
+        int firstPart = payloadLength / 3;
+
+        byte[] first = BuildRecordFromPayload(payload.AsSpan(0, firstPart).ToArray());
+        byte[] second = BuildRecordFromPayload(payload.AsSpan(firstPart).ToArray());
+        const int partialPayloadBytes = 4;
+        byte[] wire = new byte[first.Length + TlsRecordFragmenter.RecordHeaderLength + partialPayloadBytes];
+        first.CopyTo(wire, 0);
+        Array.Copy(second, 0, wire, first.Length, TlsRecordFragmenter.RecordHeaderLength);
+        Array.Copy(
+            second,
+            TlsRecordFragmenter.RecordHeaderLength,
+            wire,
+            first.Length + TlsRecordFragmenter.RecordHeaderLength,
+            partialPayloadBytes);
+
+        // 服务端保持连接，确保先触发后续 record 的读取超时而不是对端关闭；超时前已收到的头与部分载荷都必须保留。
+        using TcpClient client = await ConnectToScriptedServerAsync(wire, holdMilliseconds: 5000);
+
+        Task<ClientHelloReadResult> read = TlsClientHelloReader.ReadAsync(client, CancellationToken.None);
+        Task finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(10)));
+
+        Assert.AreSame(read, finished, "后续 record 载荷只发一部分时不能无限等待");
+        ClientHelloReadResult result = await read;
+        Assert.AreEqual(ClientHelloReadStatus.Ok, result.Status);
+        Assert.AreEqual(1, result.RecordCount, "未读完的第二条 record 不应计入完整记录数");
+        CollectionAssert.AreEqual(wire, result.RawBytes, "第二条 record 的完整包头与已读载荷不能丢");
+        Assert.AreEqual(
+            TlsRecordFragmenter.RecordHeaderLength + partialPayloadBytes,
+            result.ExtraByteCount,
+            "未完整第二条 record 的头和载荷尾部都要计入额外字节");
+        Assert.IsFalse(SniFragmentProxy.ShouldFragment(isRegisteredTarget: true, result));
+    }
+
+    [TestMethod]
+    public async Task Reader_SecondRecordClosedMidPayload_KeepsReadBytes()
+    {
+        byte[] record = BuildClientHello("win.uu.163.com", 9, out _);
+        int payloadLength = PayloadLength(record);
+        byte[] payload = record.AsSpan(TlsRecordFragmenter.RecordHeaderLength, payloadLength).ToArray();
+        int firstPart = payloadLength / 3;
+
+        byte[] first = BuildRecordFromPayload(payload.AsSpan(0, firstPart).ToArray());
+        byte[] second = BuildRecordFromPayload(payload.AsSpan(firstPart).ToArray());
+        const int partialPayloadBytes = 3;
+        byte[] wire = new byte[first.Length + TlsRecordFragmenter.RecordHeaderLength + partialPayloadBytes];
+        first.CopyTo(wire, 0);
+        Array.Copy(second, 0, wire, first.Length, TlsRecordFragmenter.RecordHeaderLength);
+        Array.Copy(
+            second,
+            TlsRecordFragmenter.RecordHeaderLength,
+            wire,
+            first.Length + TlsRecordFragmenter.RecordHeaderLength,
+            partialPayloadBytes);
+
+        // 对端在第二条 record 载荷中途断开：此前读到的包头与部分载荷仍必须原样交给代理转发。
+        using TcpClient client = await ConnectToScriptedServerAsync(wire, holdMilliseconds: 100);
+
+        ClientHelloReadResult result = await TlsClientHelloReader.ReadAsync(client, CancellationToken.None);
+
+        Assert.AreEqual(ClientHelloReadStatus.Ok, result.Status);
+        Assert.AreEqual(1, result.RecordCount);
+        CollectionAssert.AreEqual(wire, result.RawBytes, "断开前读到的第二条 record 头与部分载荷不能丢");
+        Assert.AreEqual(
+            TlsRecordFragmenter.RecordHeaderLength + partialPayloadBytes,
+            result.ExtraByteCount);
+        Assert.IsFalse(SniFragmentProxy.ShouldFragment(isRegisteredTarget: true, result));
     }
 
     [TestMethod]

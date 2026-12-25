@@ -92,6 +92,9 @@ public sealed class AppServices : IAppServices, IDisposable
         Settings = new YamlSettingsService(AppPaths.DataDirectory, Log, AppPaths.BackupDirectory);
         Options = Settings.Load();
 
+        // 日志服务在配置读取前先用默认值启动，读到真实配置后立即更新滚动大小、份数与内存容量
+        ApplyLogOptions();
+
         // 开发者日志开关来自 app.yaml；配置读取完成后立即生效，之后的启动过程才会记录 Debug 细节
         Log.SetVerbose(Options.Logging.DeveloperLog);
         if (Options.Logging.DeveloperLog)
@@ -174,7 +177,7 @@ public sealed class AppServices : IAppServices, IDisposable
         Connectivity = new ConnectivityViewModel(NetworkDetector);
 
         // 不在校园网（外网可达、认证服务器不可达）时暂停两个 hosts 功能，回到校园网后恢复
-        _campusGuard = new CampusEnvironmentGuard(Connectivity, NetworkDetector, HostsFile, SniFix, UiSettings, Log);
+        _campusGuard = new CampusEnvironmentGuard(Connectivity, NetworkDetector, HostsFile, SniFix, UiSettings, Log, NetworkWriteGate.Shared);
 
         // 视图模型工厂放在组合根末尾：此时服务与共享的 Connectivity 都已就绪，
         // 页面构造时直接取用，不再重复传参
@@ -208,7 +211,8 @@ public sealed class AppServices : IAppServices, IDisposable
         HttpClient previous = _updateHttp;
         _updateHttp = CreateUpdateHttpClient();
         UpdateChecker = new GitHubUpdateChecker(_updateHttp, Log, AppVersion.Value, channel);
-        previous.Dispose();
+        // 检查可能仍在用旧检查器发请求：延迟释放旧连接池，避免切换通道瞬间打断在飞请求
+        _ = DisposeHttpClientLaterAsync(previous, TimeSpan.FromSeconds(60));
 
         Log.Info($"更新通道已切换为 {UpdateChannelParser.ToValue(channel)}", "更新");
     }
@@ -426,6 +430,18 @@ public sealed class AppServices : IAppServices, IDisposable
         }
     }
 
+    /// <summary>把当前 Options 的日志滚动参数应用到已创建的日志服务。</summary>
+    private void ApplyLogOptions()
+    {
+        if (Log is FileLogService fileLog)
+        {
+            fileLog.ApplyLimits(
+                Options.Logging.MaxFileSizeMb,
+                Options.Logging.RetainedFileCount,
+                Options.Logging.InMemoryCapacity);
+        }
+    }
+
     /// <summary>
     /// 重新加载配置文件并应用到现有服务。
     /// <para>
@@ -464,6 +480,11 @@ public sealed class AppServices : IAppServices, IDisposable
 
         // 与保存共用同一套原地同步：持有 Options 引用的服务能立即读到新值
         Options.CopyFrom(loaded);
+        ApplyLogOptions();
+        if (DnsService is WindowsDnsService dnsService)
+        {
+            dnsService.UpdateProviders(Options.Dns.Providers);
+        }
 
         if (previousTimeout != Options.Auth.HttpTimeoutSeconds)
         {
@@ -518,7 +539,14 @@ public sealed class AppServices : IAppServices, IDisposable
         // 先取消进程级标记：在飞的登录、注销与下载立刻收到通知，之后再开始清理服务
         CancelLifetimeToken();
 
-        _campusGuard.Dispose();
+        try
+        {
+            _campusGuard.Dispose();
+        }
+        catch
+        {
+            // 守卫释放异常不应阻止其他服务释放
+        }
 
         try
         {
@@ -570,9 +598,9 @@ public sealed class AppServices : IAppServices, IDisposable
     }
 
     /// <summary>延迟释放被替换的 HttpClient，给在飞请求留出收尾时间。</summary>
-    private static async Task DisposeHttpClientLaterAsync(HttpClient client)
+    private static async Task DisposeHttpClientLaterAsync(HttpClient client, TimeSpan? delay = null)
     {
-        await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        await Task.Delay(delay ?? TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         client.Dispose();
     }
 
