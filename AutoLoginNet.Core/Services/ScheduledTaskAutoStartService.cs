@@ -268,10 +268,10 @@ public sealed class ScheduledTaskAutoStartService : IAutoStartService
         public static readonly SystemSchTasksRunner Instance = new();
 
         public Task<ProcessOutcome> RunAsync(CancellationToken cancellationToken, params string[] args)
-            => ProcessRunner.RunAsync("schtasks.exe", args, SchTasksTimeoutMs, cancellationToken);
+            => ProcessRunner.RunAsync("schtasks.exe", args, SchTasksTimeoutMs, cancellationToken, ProcessRunner.SystemAnsiEncoding);
 
         public ProcessOutcome Run(params string[] args)
-            => ProcessRunner.Run("schtasks.exe", args, SchTasksTimeoutMs);
+            => ProcessRunner.Run("schtasks.exe", args, SchTasksTimeoutMs, outputEncoding: ProcessRunner.SystemAnsiEncoding);
     }
 
     private AutoStartMarker? ReadMarker()

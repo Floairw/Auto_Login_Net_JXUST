@@ -28,14 +28,16 @@ public readonly record struct ProcessOutcome(int ExitCode, string StdOut, string
 /// </summary>
 public static class ProcessRunner
 {
-    /// <summary>控制台程序输出使用系统 ANSI/OEM 代码页（中文系统为 GBK）。</summary>
-    private static readonly Encoding ConsoleEncoding = GetConsoleEncoding();
+    /// <summary>
+    /// 系统 ANSI 代码页（中文 Windows 为 GBK）；只有明确按 ANSI 输出的旧工具才需要显式传入。
+    /// </summary>
+    internal static Encoding SystemAnsiEncoding { get; } = GetSystemAnsiEncoding();
 
     /// <summary>执行并捕获输出。</summary>
     /// <param name="outputEncoding">
-    /// 子进程输出的解码方式。netsh 等原生工具按控制台 OEM 代码页输出（中文系统为 GBK），
-    /// 而 PowerShell 在被重定向时按 UTF-8 输出——两者混用会导致中文变成乱码，
-    /// 因此必须由调用方显式指定。
+    /// 子进程输出的解码方式；默认 UTF-8。Windows 11 的 netsh、sc 实测按 UTF-8 输出中文，
+    /// 不能按控制台代码页猜测；仍按系统 ANSI 输出的旧工具（如 schtasks）由调用方显式传入
+    /// <see cref="SystemAnsiEncoding"/>。
     /// </param>
     public static Task<ProcessOutcome> RunAsync(
         string fileName,
@@ -78,7 +80,7 @@ public static class ProcessRunner
         Encoding? outputEncoding,
         IReadOnlyDictionary<string, string>? environment)
     {
-        Encoding encoding = outputEncoding ?? ConsoleEncoding;
+        Encoding encoding = outputEncoding ?? Encoding.UTF8;
         try
         {
             var startInfo = new ProcessStartInfo(fileName)
@@ -220,15 +222,14 @@ public static class ProcessRunner
         }
     }
 
-    private static Encoding GetConsoleEncoding()
+    private static Encoding GetSystemAnsiEncoding()
     {
         EncodingCompatibility.EnsureRegistered();
 
         try
         {
-            // 注册 CodePages 后 GetEncoding(0) 才可取到系统 ANSI 代码页（中文系统为 936）。netsh 等控制台程序在
-            // 重定向输出时按 ANSI/OEM 代码页写字节，必须用同一代码页解码，
-            // 否则中文网卡名与路由表列名会变成乱码（曾踩过，见 CHANGELOG 2.0.0）。
+            // 注册 CodePages 后 GetEncoding(0) 才可取到系统 ANSI 代码页（中文系统为 936）。
+            // schtasks 等旧工具仍按该代码页输出，需由对应调用方显式指定。
             return Encoding.GetEncoding(0);
         }
         catch

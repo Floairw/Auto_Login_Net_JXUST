@@ -18,9 +18,8 @@ public static class ProcessRunner
 {
     /// <summary>执行并捕获输出。</summary>
     /// <param name="outputEncoding">
-    /// 子进程输出的解码方式。netsh 等原生工具按控制台 OEM 代码页输出（中文系统为 GBK），
-    /// 而 PowerShell 在被重定向时按 UTF-8 输出——两者混用会导致中文变成乱码，
-    /// 因此必须由调用方显式指定。
+    /// 子进程输出的解码方式；默认 UTF-8。Windows 11 的 netsh、sc 实测按 UTF-8 输出中文，
+    /// 仍按系统 ANSI 输出的旧工具由调用方显式指定。
     /// </param>
     public static Task<ProcessOutcome> RunAsync(
         string fileName,

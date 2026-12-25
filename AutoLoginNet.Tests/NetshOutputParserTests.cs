@@ -1,4 +1,5 @@
 using AutoLoginNet.Network;
+using AutoLoginNet.Processes;
 using AutoLoginNet.Windows;
 
 namespace AutoLoginNet.Tests;
@@ -298,5 +299,23 @@ public sealed class NetshOutputParserTests
 
         Assert.AreEqual(1, routes.Count, "网关是 On-link 的默认路由没法用 set route 定位，必须跳过");
         Assert.AreEqual("10.48.164.237", routes[0].Gateway);
+    }
+
+    [TestMethod]
+    public async Task RealNetshOutput_DefaultProcessRunner_DecodesInterfaceTable()
+    {
+        ProcessOutcome outcome = await AutoLoginNet.Processes.ProcessRunner.RunAsync(
+            "netsh.exe",
+            new[] { "interface", "ipv4", "show", "interfaces" },
+            10000);
+        if (outcome.ExitCode != 0)
+        {
+            Assert.Inconclusive("当前测试宿主无法执行 netsh：" + outcome.Diagnostic);
+        }
+
+        IReadOnlyList<NetshOutputParser.NetshInterfaceRow> rows =
+            NetshOutputParser.ParseInterfaceTable(outcome.StdOut);
+
+        Assert.IsTrue(rows.Count > 0, "真实 netsh 输出的中文表头与网卡状态必须能正常解析，默认解码不能用 GBK 把 UTF-8 输出解乱");
     }
 }

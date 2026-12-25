@@ -230,7 +230,11 @@ public sealed class ScheduledTaskAutoStartTests
     /// <summary>测试宿主为低完整性（如沙箱）时 schtasks 无法访问任务计划程序，真实集成用例应跳过而非误报实现失败。</summary>
     private static void RequireSchTasksAvailable()
     {
-        ProcessOutcome outcome = AutoLoginNet.Processes.ProcessRunner.Run("schtasks.exe", new[] { "/Query", "/FO", "CSV", "/NH" }, 10000);
+        ProcessOutcome outcome = AutoLoginNet.Processes.ProcessRunner.Run(
+            "schtasks.exe",
+            new[] { "/Query", "/FO", "CSV", "/NH" },
+            10000,
+            outputEncoding: AutoLoginNet.Processes.ProcessRunner.SystemAnsiEncoding);
         if (outcome.ExitCode != 0)
         {
             Assert.Inconclusive("当前测试宿主无法调用 schtasks（通常是低完整性或沙箱环境）：" + outcome.Diagnostic);
@@ -401,15 +405,11 @@ public sealed class ProcessRunnerTests
     }
 
     [TestMethod]
-    public async Task RunAsync_DefaultEncoding_DecodesSystemAnsiBytes()
+    public async Task RunAsync_DefaultEncoding_DecodesUtf8Bytes()
     {
-        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        Encoding systemAnsi = Encoding.GetEncoding(0);
-
-        // 取一个系统 ANSI 可表示的非 ASCII 样本（中文系统为「中文」），验证默认解码确实使用 ANSI/GBK
-        string sample = new[] { "中文", "café", "Привет", "日本語" }
-            .First(text => systemAnsi.GetString(systemAnsi.GetBytes(text)) == text);
-        string rawBytes = string.Join(",", systemAnsi.GetBytes(sample).Select(b => b.ToString()));
+        // netsh/sc 在 Windows 11 上按 UTF-8 输出中文；默认不能按控制台代码页 GBK 解码
+        const string sample = "中文";
+        string rawBytes = string.Join(",", Encoding.UTF8.GetBytes(sample).Select(b => b.ToString()));
         string command = "$b=[byte[]](" + rawBytes + ");$s=[Console]::OpenStandardOutput();$s.Write($b,0,$b.Length);$s.Flush()";
 
         ProcessOutcome outcome = await ProcessRunner.RunAsync(
@@ -418,6 +418,25 @@ public sealed class ProcessRunnerTests
             timeoutMs: 15000);
 
         Assert.AreEqual(0, outcome.ExitCode, outcome.Diagnostic);
-        Assert.AreEqual(sample, outcome.StdOut, "子进程默认应按系统 ANSI/GBK 解码，不能回退 UTF-8");
+        Assert.AreEqual(sample, outcome.StdOut, "子进程默认应按 UTF-8 解码中文");
+    }
+
+    [TestMethod]
+    public async Task RunAsync_ExplicitSystemAnsiEncoding_DecodesGbkBytes()
+    {
+        Encoding systemAnsi = AutoLoginNet.Processes.ProcessRunner.SystemAnsiEncoding;
+        string sample = new[] { "中文", "café", "Привет", "日本語" }
+            .First(text => systemAnsi.GetString(systemAnsi.GetBytes(text)) == text);
+        string rawBytes = string.Join(",", systemAnsi.GetBytes(sample).Select(b => b.ToString()));
+        string command = "$b=[byte[]](" + rawBytes + ");$s=[Console]::OpenStandardOutput();$s.Write($b,0,$b.Length);$s.Flush()";
+
+        ProcessOutcome outcome = await ProcessRunner.RunAsync(
+            "powershell.exe",
+            new[] { "-NoProfile", "-NonInteractive", "-Command", command },
+            timeoutMs: 15000,
+            outputEncoding: systemAnsi);
+
+        Assert.AreEqual(0, outcome.ExitCode, outcome.Diagnostic);
+        Assert.AreEqual(sample, outcome.StdOut, "schtasks 等显式指定系统 ANSI 的调用应按 GBK 解码");
     }
 }
