@@ -183,7 +183,7 @@ MSI 打完后会读安装包的表逐项校验（`Setup\Test-InstallerLocalizati
 
 程序的数据、日志、备份都在**安装目录**下的三个子目录（`Appdata` / `Log` / `Backup`），具体文件清单见 [README 的「数据与安全」](../README.md#数据与安全)。
 
-- **升级安装**：Windows Installer 自动卸载已安装版本并原地覆盖；卸载旧版时**跳过删除** `Appdata` / `Log` / `Backup`，配置、日志与恢复记录保留。
+- **升级安装**：Windows Installer 自动卸载已安装版本并原地覆盖；正在运行的客户端会响应 Restart Manager 的结束会话请求，先停止校园网守卫、移除 hosts 托管块并退出，再由安装器继续；卸载旧版时**跳过删除** `Appdata` / `Log` / `Backup`，配置、日志与恢复记录保留。
 - **卸载**：删除安装目录下 `Appdata` / `Log` / `Backup` 及其全部内容。
 - **从旧版数据目录迁移**：首次启动时若发现旧数据目录 `%AppData%\AutologinForDrcom`（程序自动识别），会按类别把文件复制到安装目录的 `Appdata` / `Log` / `Backup`（目标已存在则跳过）；**复制成功后删除旧文件，旧目录清空后自动删除**（处理失败的文件保留在旧目录，下次启动重试）。已运行过「数据已在安装目录、但备份类文件仍在 Appdata」版本的用户，首次启动会自动把备份类文件搬到 `Backup`。
 - **打包/验证时的数据隔离**：环境变量 `AUTOLOGIN_DATA_DIR` 可把数据根目录指向别处，打包验证脚本用它避免写坏真实数据。

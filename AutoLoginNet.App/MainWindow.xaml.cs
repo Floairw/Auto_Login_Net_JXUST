@@ -21,6 +21,8 @@ public sealed partial class MainWindow : Window, ITrayShellHost
 {
     private const uint WM_SYSCOMMAND = 0x0112;
     private const uint SC_MINIMIZE = 0xF020;
+    private const uint WM_QUERYENDSESSION = 0x0011;
+    private const uint WM_ENDSESSION = 0x0016;
 
     /// <summary>窗口子类化标识（同一窗口内的唯一 id，随便取的固定值）。</summary>
     private const uint SubclassId = 0xA11;
@@ -354,12 +356,17 @@ public sealed partial class MainWindow : Window, ITrayShellHost
     }
 
     /// <summary>
-    /// 给主窗口挂一层原生子类过程，拦截「最小化」命令。
+    /// 给主窗口挂一层原生子类过程，处理最小化到托盘与系统、安装器的结束会话请求。
     /// <para>
     /// WinUI 3 没有「最小化到托盘」的原生入口，也拿不到可重写的 WndProc；
     /// 这里用 <c>SetWindowSubclass</c> 截 <c>WM_SYSCOMMAND / SC_MINIMIZE</c>，
     /// 直接藏进托盘并吞掉该命令（窗口不会先缩到任务栏再消失）。
     /// 子类化失败时由 <see cref="OnAppWindowChanged"/> 兜底。
+    /// </para>
+    /// <para>
+    /// 升级安装时 Restart Manager 先发 <c>WM_QUERYENDSESSION</c> 询问能否关闭，
+    /// 确认后再发 <c>WM_ENDSESSION</c>；收到结束会话请求必须执行退出清理，
+    /// 不能走「关闭到托盘」把窗口藏起来，否则安装程序无法自动关闭旧版进程。
     /// </para>
     /// </summary>
     private void InstallMinimizeInterceptor()
@@ -385,7 +392,7 @@ public sealed partial class MainWindow : Window, ITrayShellHost
                 return;
             }
 
-            _subclassProc = MinimizeSubclassProc;
+            _subclassProc = WindowSubclassProc;
             SetWindowSubclass(_hwnd, _subclassProc, SubclassId, 0);
         }
         catch
@@ -394,7 +401,7 @@ public sealed partial class MainWindow : Window, ITrayShellHost
         }
     }
 
-    private IntPtr MinimizeSubclassProc(
+    private IntPtr WindowSubclassProc(
         IntPtr hWnd,
         uint msg,
         IntPtr wParam,
@@ -402,6 +409,22 @@ public sealed partial class MainWindow : Window, ITrayShellHost
         uint idSubclass,
         IntPtr refData)
     {
+        if (msg == WM_QUERYENDSESSION)
+        {
+            // 查询阶段只表示「可以关闭」，真正退出在 WM_ENDSESSION 里执行
+            return (IntPtr)1;
+        }
+
+        if (msg == WM_ENDSESSION)
+        {
+            if (wParam != IntPtr.Zero)
+            {
+                BeginSystemShutdown();
+            }
+
+            return IntPtr.Zero;
+        }
+
         // 标题栏的最小化按钮（含 Alt+Space 菜单、Win+↓）：直接藏进托盘
         if (msg == WM_SYSCOMMAND && (uint)(wParam.ToInt64() & 0xFFF0) == SC_MINIMIZE)
         {
@@ -417,6 +440,24 @@ public sealed partial class MainWindow : Window, ITrayShellHost
         }
 
         return DefSubclassProc(hWnd, msg, wParam, lParam);
+    }
+
+    /// <summary>
+    /// 响应系统结束会话（含升级安装的 Restart Manager）：绕过关闭到托盘分支，直接执行退出清理。
+    /// <para>
+    /// 安装器只接受进程真正退出；清理会先停校园网守卫并移除 hosts 托管块，再结束进程。
+    /// </para>
+    /// </summary>
+    private void BeginSystemShutdown()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        _exiting = true;
+        DisposeTray();
+        _ = ExitAsync(installerPath: null);
     }
 
     /// <summary>子类化没生效（或最小化由系统直接触发）时的兜底：感知到最小化后改成藏托盘。</summary>
@@ -591,53 +632,59 @@ public sealed partial class MainWindow : Window, ITrayShellHost
     /// </summary>
     private async Task ExitAsync(string? installerPath)
     {
-        // 守卫必须先于 hosts 清理停下：它只要还活着，一次连通性刷新就可能触发 ResumeAsync
-        // 重新写入校内托管块并拉起代理，与下面的清理交错，程序退出后托管块会残留在系统 hosts 里。
-        if (App.Services is not null)
+        try
         {
+            // 守卫必须先于 hosts 清理停下：它只要还活着，一次连通性刷新就可能触发 ResumeAsync
+            // 重新写入校内托管块并拉起代理，与下面的清理交错，程序退出后托管块会残留在系统 hosts 里。
+            if (App.Services is not null)
+            {
+                try
+                {
+                    await App.Services.QuiesceForExitAsync();
+                }
+                catch (Exception ex)
+                {
+                    App.Services.Log.Warn($"退出前停止校园网环境守卫失败：{ex.Message}", "网络");
+                }
+            }
+
+            // hosts 被占用或安全软件锁定时，清理可能长时间不返回：最多等 5 秒，超时就跳过清理退出
             try
             {
-                await App.Services.QuiesceForExitAsync();
+                await CleanupHostsBlockAsync().WaitAsync(ExitCleanupTimeout);
             }
-            catch (Exception ex)
+            catch (TimeoutException)
             {
-                App.Services.Log.Warn($"退出前停止校园网环境守卫失败：{ex.Message}", "网络");
+                App.Services?.Log.Warn(
+                    $"退出前清理 hosts 托管块超过 {ExitCleanupTimeout.TotalSeconds:0} 秒，已跳过清理直接退出",
+                    "hosts");
+            }
+
+            _allowClose = true;
+            try
+            {
+                Close();
+            }
+            catch
+            {
+                // 关窗口失败时下面直接结束进程
+            }
+
+            // 先释放后台监听、SNI 服务与连接池，再结束进程：
+            // 只靠进程退出回收会让「退出到重新启动」之间的文件句柄与监听残留
+            App.Services?.Dispose();
+
+            // 升级安装：等清理全部完成后再启动安装器；启动失败也会提示手动安装并继续退出
+            if (installerPath is not null)
+            {
+                ShellHelper.RunInstallerOrReport(installerPath);
             }
         }
-
-        // hosts 被占用或安全软件锁定时，清理可能长时间不返回：最多等 5 秒，超时就跳过清理退出
-        try
+        finally
         {
-            await CleanupHostsBlockAsync().WaitAsync(ExitCleanupTimeout);
+            // 无论清理或释放是否抛出异常，都必须结束进程，避免安装器一直等待
+            Environment.Exit(0);
         }
-        catch (TimeoutException)
-        {
-            App.Services?.Log.Warn(
-                $"退出前清理 hosts 托管块超过 {ExitCleanupTimeout.TotalSeconds:0} 秒，已跳过清理直接退出",
-                "hosts");
-        }
-
-        _allowClose = true;
-        try
-        {
-            Close();
-        }
-        catch
-        {
-            // 关窗口失败时下面直接结束进程
-        }
-
-        // 先释放后台监听、SNI 服务与连接池，再结束进程：
-        // 只靠进程退出回收会让「退出到重新启动」之间的文件句柄与监听残留
-        App.Services?.Dispose();
-
-        // 升级安装：等清理全部完成后再启动安装器；启动失败也会提示手动安装并继续退出
-        if (installerPath is not null)
-        {
-            ShellHelper.RunInstallerOrReport(installerPath);
-        }
-
-        Environment.Exit(0);
     }
 
     /// <summary>退出前撤销程序写过的全部 hosts 托管块；失败只记日志，不阻止退出。</summary>

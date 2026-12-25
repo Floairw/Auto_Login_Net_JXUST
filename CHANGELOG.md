@@ -19,6 +19,7 @@ v2.0 是一次彻底重构。
 - **DNS**：写入与恢复自动获取都按完整地址列表回读校验，读取失败不再当作成功；增加非中英系统 DNS 小节的结构化解析兜底。
 - **工程**：命令行解析与退出码逻辑迁至 Presentation 并补单元测试；应用清单版本号与工程版本同步；CI 增加 App 与框架依赖安装包构建。
 - **安装包**：直接运行 `Export-Installer.ps1` 时把 `Setup\UiWizard.wxs` 与产品定义、组件清单一并交给 WiX 编译，并移除已不再引用的 `WixToolset.UI.wixext`，修复 `WIX0094`（找不到 `WixUI:UiWizard`）。
+- **升级安装**：主窗口响应 Restart Manager 的 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，绕过「关闭时收进托盘」执行退出清理后结束进程，避免升级时提示「安装程序无法自动关闭所有请求的应用程序」；退出路径保证清理或释放异常时也会结束进程。
 
 ---
 
