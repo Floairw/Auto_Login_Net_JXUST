@@ -478,6 +478,46 @@ public sealed class WindowsDnsServiceRollbackTests
         Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
     }
 
+    [TestMethod]
+    public async Task ApplyAsync_WhenStaleThirdDnsAddressSurvivesReadBack_RestoresFullListAndFails()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115", "114.114.116.116");
+        // 清空旧列表被忽略（退出码 0 但配置未变）：新主备之后仍残留旧的第 3 条地址
+        fake.DhcpResetIgnored = true;
+        fake.StaticSetKeepsBackup = true;
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
+
+        Assert.IsFalse(ok, "回读地址数量与期望不一致（多出旧的第 3 条）时必须判定失败");
+        Assert.IsTrue(log.Contains("DNS 设置未生效", LogLevel.Error));
+        Assert.IsTrue(log.Contains("已恢复原 DNS 配置", LogLevel.Warning));
+        Assert.IsTrue(
+            fake.Commands.Any(command => command.Contains("address=114.114.116.116", StringComparison.Ordinal)
+                && command.Contains("index=3", StringComparison.Ordinal)),
+            "按原完整列表回滚时必须写回第 3 条 DNS");
+    }
+
+    [TestMethod]
+    public async Task ResetToAutomaticAsync_WhenReadBackCommandFails_ReturnsFalseAndLogsError()
+    {
+        var log = new RecordingLogService();
+        var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
+        // 复位命令本身成功清掉静态配置，但随后回读命令失败：读取失败不能当作自动获取成功
+        fake.ShowFails = true;
+        var service = new WindowsDnsService(
+            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+
+        bool ok = await service.ResetToAutomaticAsync(Adapter);
+
+        Assert.IsFalse(ok, "复位后回读命令失败时必须返回 false");
+        Assert.IsFalse(fake.HasStaticDns, "前置条件：复位命令应已清掉静态配置");
+        Assert.IsTrue(log.Contains("改为自动获取后读取 DNS 失败", LogLevel.Error), "回读失败应记 Error 说明未确认生效");
+        Assert.IsTrue(log.Contains("无法确认是否已生效", LogLevel.Error));
+    }
+
 }
 
 /// <summary>

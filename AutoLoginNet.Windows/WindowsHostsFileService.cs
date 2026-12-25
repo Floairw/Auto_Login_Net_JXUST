@@ -18,8 +18,9 @@ namespace AutoLoginNet.Windows;
 /// <para>
 /// 为什么不走「同目录临时文件 + 改名替换」：<c>drivers\etc</c> 目录里对 hosts 做同目录改名，
 /// 会被安全软件的 HIPS 驱动拦截并返回 <c>Access denied</c>——火绒实测如此。
-/// 因此临时文件写在<b>备份目录</b>（不同目录，不受那条规则限制），写完落盘再改名覆盖目标；
-/// 同卷时改名是原子的，中途崩溃不会留下 0 字节的 hosts。
+/// 因此临时文件写在<b>备份目录</b>（不同目录，不受那条规则限制），写完落盘后优先用
+/// <c>File.Replace</c>（Win32 <c>ReplaceFile</c>）替换目标，保留 hosts 原有的 ACL 与属性；
+/// 跨卷、平台不支持或替换失败时退回改名覆盖。同卷替换是原子的，中途崩溃不会留下 0 字节的 hosts。
 /// </para>
 /// </summary>
 public sealed class WindowsHostsFileService : IHostsFileService
@@ -617,7 +618,8 @@ public sealed class WindowsHostsFileService : IHostsFileService
     }
 
     /// <summary>
-    /// 原子替换 hosts：先把完整内容写进备份目录的临时文件并落盘，再用改名覆盖目标。
+    /// 原子替换 hosts：先把完整内容写进备份目录的临时文件并落盘，再用 <c>File.Replace</c> 替换目标
+    /// （保留 hosts 原有的 ACL 与属性），跨卷、平台不支持或替换失败时退回改名覆盖。
     /// <para>
     /// 早期实现是原地截断写入（<c>FileMode.Create</c>）：进程被杀或掉电会让系统 hosts 变成
     /// 0 字节，而程序刻意不做自动恢复（误改用户文件的风险更大），只能等用户手动还原。
@@ -648,7 +650,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tempPath, FilePath, overwrite: true);
+            ReplaceOrMoveIntoPlace(tempPath);
         }
         catch
         {
@@ -656,6 +658,42 @@ public sealed class WindowsHostsFileService : IHostsFileService
             throw;
         }
     }
+
+    /// <summary>
+    /// 把已落盘的临时文件放到 hosts 位置。
+    /// <para>
+    /// 目标存在且与临时文件同卷时优先 <c>File.Replace</c>（Win32 <c>ReplaceFile</c>）：
+    /// 新内容沿用 hosts 原有的 ACL、属性与创建时间，避免备份目录临时文件的继承 ACL 覆盖系统 hosts 的保护。
+    /// 目标不存在、跨卷、平台不支持或替换失败时退回 <c>File.Move(overwrite: true)</c>：
+    /// 跨卷移动会退化为「复制 + 删除」，但完整内容已在临时文件落盘，不会留下 0 字节 hosts；
+    /// 失败仍交给调用方用写入前的原始字节回滚。
+    /// </para>
+    /// </summary>
+    private void ReplaceOrMoveIntoPlace(string tempPath)
+    {
+        if (File.Exists(FilePath) && IsSameVolume(tempPath, FilePath))
+        {
+            try
+            {
+                File.Replace(tempPath, FilePath, destinationBackupFileName: null);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+            {
+                // ReplaceFile 不可用或目标拒绝替换时退回改名覆盖；写入失败由调用方的回滚兜底。
+                _log.Debug($"hosts 替换改用改名覆盖（{ex.GetType().Name}：{ex.Message}）", "HOSTS");
+            }
+        }
+
+        File.Move(tempPath, FilePath, overwrite: true);
+    }
+
+    /// <summary>判断两个路径是否位于同一个卷根（跨卷时 ReplaceFile 不可用）。</summary>
+    private static bool IsSameVolume(string firstPath, string secondPath)
+        => string.Equals(
+            Path.GetPathRoot(Path.GetFullPath(firstPath)),
+            Path.GetPathRoot(Path.GetFullPath(secondPath)),
+            StringComparison.OrdinalIgnoreCase);
 
     /// <summary>替换失败后清掉临时文件；删不掉不影响调用方的错误处理。</summary>
     private void TryDeleteTempFile(string tempPath)

@@ -14,8 +14,8 @@ namespace AutoLoginNet.Network;
 ///    <b>不接受</b> <c>idx=</c> 参数（会直接报 “'idx' is not a valid argument”），
 ///    只接受位置参数形式的接口名。名称单独作为 argv 传参即可，由 .NET 负责加引号，
 ///    因此不需要也不应该手工拼接引号。
-/// 2) 写入后立即回读并比对（首选与配置的备选都要一致），只有真正生效才报告成功——避免
-///    「命令退出码为 0 但设置未生效」这种最容易误导用户的假成功。
+/// 2) 写入后立即回读并比对完整地址列表（命令成功、静态配置、数量与每一项都与期望一致），
+///    只有真正生效才报告成功——避免「命令退出码为 0 但设置未生效」这种最容易误导用户的假成功。
 /// </para>
 /// </summary>
 public sealed class WindowsDnsService : IDnsService
@@ -228,22 +228,20 @@ public sealed class WindowsDnsService : IDnsService
                 || await TryApplyWithPowerShellAsync(adapter, dns, cancellationToken).ConfigureAwait(false))
             {
                 // 回读确认，避免「命令成功但设置未生效」的假成功。
-                // 必须同时校验：静态配置、首选一致、备选与期望一致；
-                // 期望没有备选时也要确认当前没有残留备选——清空旧列表失败留下的旧备选同样会生效。
-                DnsPair? applied = await GetCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
-                if (applied is DnsPair current
-                    && current.IsStatic
-                    && AddressesMatch(current.Primary, dns.Primary)
-                    && (string.IsNullOrWhiteSpace(dns.Backup)
-                        ? string.IsNullOrWhiteSpace(current.Backup)
-                        : AddressesMatch(current.Backup, dns.Backup)))
+                // 必须校验命令成功、当前为静态配置，且完整地址列表（主 + 可选备选）在数量与每一项上都与期望一致：
+                // 旧静态列表第 3 条及以后清理失败时，只比对主备会把多出的旧地址误判成成功。
+                DnsProbeResult applied = await ProbeCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
+                if (MatchesAppliedDns(applied, dns))
                 {
-                    _log.Info($"已将 {adapter.Display} 的 DNS 设置为 {current.AddressText}", "DNS");
+                    _log.Info($"已将 {adapter.Display} 的 DNS 设置为 {dns.AddressText}", "DNS");
                     return true;
                 }
 
+                string actualText = applied.CommandSucceeded
+                    ? (applied.Addresses.Count > 0 ? string.Join(" / ", applied.Addresses) : "无")
+                    : "读取失败";
                 _log.Error(
-                    $"DNS 设置未生效（{adapter.Display}）：期望 {dns.AddressText}，实际 {applied?.AddressText ?? "无"}",
+                    $"DNS 设置未生效（{adapter.Display}）：期望 {dns.AddressText}，实际 {actualText}",
                     "DNS");
                 await TryRestorePreviousDnsAsync(adapter, previous, previousAddresses, CancellationToken.None).ConfigureAwait(false);
                 return false;
@@ -355,11 +353,17 @@ public sealed class WindowsDnsService : IDnsService
             return false;
         }
 
-        // 退出码为 0 不代表真的变成了自动获取：必须回读确认静态配置已被清空，
-        // 否则组策略/驱动拒绝写入时会向用户报告「假成功」。
-        // 解析不到任何 DNS（null）按「没有静态配置」处理：DHCP 没下发 DNS 时 netsh 就显示 None。
-        DnsPair? current = await GetCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
-        if (current is { IsStatic: true } currentDns)
+        // 退出码为 0 不代表真的变成了自动获取：必须回读确认读取命令成功且静态配置已被清空，
+        // 否则组策略/驱动拒绝写入、或回读失败都会向用户报告「假成功」。
+        // 命令成功但没有解析到任何 DNS（null）才算「没有静态配置」；读取失败不能当作自动获取成功。
+        DnsProbeResult current = await ProbeCurrentDnsAsync(adapter, cancellationToken).ConfigureAwait(false);
+        if (!current.CommandSucceeded)
+        {
+            _log.Error($"改为自动获取后读取 DNS 失败（{adapter.Display}），无法确认是否已生效", "DNS");
+            return false;
+        }
+
+        if (current.Value is { IsStatic: true } currentDns)
         {
             _log.Error($"改为自动获取未生效（{adapter.Display}）：仍为静态 {currentDns.AddressText}", "DNS");
             return false;
@@ -623,6 +627,36 @@ public sealed class WindowsDnsService : IDnsService
         }
 
         return string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 回读结果是否与期望完全一致：命令成功、当前确为静态配置，且完整地址列表（主 + 可选备选）
+    /// 在数量与每一项上都匹配（容忍 IPv6 映射前缀等写法差异）。
+    /// </summary>
+    private static bool MatchesAppliedDns(DnsProbeResult applied, DnsPair expected)
+    {
+        if (!applied.CommandSucceeded || applied.Value is not { IsStatic: true })
+        {
+            return false;
+        }
+
+        string[] expectedAddresses = string.IsNullOrWhiteSpace(expected.Backup)
+            ? new[] { expected.Primary }
+            : new[] { expected.Primary, expected.Backup };
+        if (applied.Addresses.Count != expectedAddresses.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < expectedAddresses.Length; i++)
+        {
+            if (!AddressesMatch(applied.Addresses[i], expectedAddresses[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>解析 netsh 的 DNS 配置输出（实现见 <see cref="NetshOutputParser"/>）。</summary>

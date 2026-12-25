@@ -661,6 +661,40 @@ public sealed class WindowsHostsFileServiceTests
     }
 
     [TestMethod]
+    public async Task Apply_PreservesHostsFileAttributes()
+    {
+        // ReplaceFile 会沿用被替换 hosts 的属性；若退回备份目录临时文件的改名覆盖，Hidden 等属性会丢失。
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        string backupDir = Path.Combine(dir.Path, "backup");
+        Directory.CreateDirectory(backupDir);
+        await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
+
+        FileAttributes originalAttributes = File.GetAttributes(hostsPath);
+        File.SetAttributes(hostsPath, originalAttributes | FileAttributes.Hidden);
+        try
+        {
+            var options = new AppOptions();
+            options.Normalize();
+            var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, backupDir);
+
+            HostsApplyResult applied = await service.ApplyAsync();
+
+            Assert.IsTrue(applied.Success, applied.Message);
+            Assert.IsTrue(
+                File.GetAttributes(hostsPath).HasFlag(FileAttributes.Hidden),
+                "替换 hosts 后应保留目标原有属性，不能继承备份目录临时文件的属性");
+        }
+        finally
+        {
+            if (File.Exists(hostsPath))
+            {
+                File.SetAttributes(hostsPath, originalAttributes);
+            }
+        }
+    }
+
+    [TestMethod]
     public async Task Apply_WhenReplaceFails_LeavesOriginalHostsIntact()
     {
         // 原子替换的核心保证：替换动作失败时 hosts 必须保持完整的原内容。

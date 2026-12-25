@@ -166,7 +166,23 @@ internal static partial class NetshOutputParser
             return (staticAddresses, true);
         }
 
-        return (ExtractSection(output, IsDhcpDnsHeader), false);
+        List<string> dhcpAddresses = ExtractSection(output, IsDhcpDnsHeader);
+        if (dhcpAddresses.Count > 0)
+        {
+            return (dhcpAddresses, false);
+        }
+
+        // 既有中英标题一条地址都没拿到时，交给结构化兜底再判一次：
+        // 纯 None 的中英输出没有可确认的地址候选，兜底同样返回空，不会误判；
+        // 非中英输出则可能只有别的本地化静态标题带地址，不能因为英文 DHCP 关键词偶然命中就提前放弃。
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            return (dhcpAddresses, false);
+        }
+
+        return TryParseByStructure(output, out List<string> fallbackAddresses, out bool fallbackIsStatic)
+            ? (fallbackAddresses, fallbackIsStatic)
+            : (new List<string>(), false);
     }
 
     /// <summary>
@@ -189,33 +205,25 @@ internal static partial class NetshOutputParser
     /// <summary>从一个 DNS 小节标题行开始收集 IPv4 地址，遇到不含地址的行即结束。</summary>
     private static List<string> ExtractSection(string output, Func<string, bool> isHeader)
     {
-        var addresses = new List<string>();
         if (string.IsNullOrWhiteSpace(output))
         {
-            return addresses;
+            return new List<string>();
         }
 
         string[] lines = output.Split('\n');
+        int headerIndex = Array.FindIndex(lines, line => isHeader(line));
+        return headerIndex < 0
+            ? new List<string>()
+            : ExtractAddresses(lines, headerIndex);
+    }
 
-        int headerIndex = -1;
-        for (int i = 0; i < lines.Length; i++)
-        {
-            if (isHeader(lines[i]))
-            {
-                headerIndex = i;
-                break;
-            }
-        }
-
-        if (headerIndex < 0)
-        {
-            return addresses;
-        }
-
-        // 从标题行开始收集：首地址与标题同行，后续为缩进续行；遇到不含地址的行即结束
+    /// <summary>从指定标题行开始收集 IPv4 地址（含标题同行与缩进续行），遇到不含地址的行即结束。</summary>
+    private static List<string> ExtractAddresses(string[] lines, int headerIndex)
+    {
+        var addresses = new List<string>();
         for (int i = headerIndex; i < lines.Length; i++)
         {
-            var matches = IPv4Regex().Matches(lines[i]);
+            MatchCollection matches = IPv4Regex().Matches(lines[i]);
             if (matches.Count == 0)
             {
                 break;
@@ -229,6 +237,91 @@ internal static partial class NetshOutputParser
 
         return addresses.Distinct().ToList();
     }
+
+    /// <summary>
+    /// 语言无关的 DNS 小节识别兜底；识别不唯一或结构不明确时返回 false，调用方按原有空结果处理。
+    /// <para>
+    /// 仅在既有中英标题解析没有拿到任何地址时调用。结构约束：标题行是「标签: 值」，标签含 <c>DNS</c> 字样，
+    /// 值以 IPv4 地址或 <c>None</c> 类占位词开头。标签含 <c>DHCP</c> 归为自动获取小节，否则归为静态候选；
+    /// 不含 DNS 或值结构不符的行（接口名、注册后缀等）忽略。只有占位词、没有 IPv4 的候选不产出地址；
+    /// 同一类候选出现多条视为歧义并整体放弃，避免猜错。
+    /// </para>
+    /// </summary>
+    private static bool TryParseByStructure(
+        string output,
+        out List<string> addresses,
+        out bool isStatic)
+    {
+        addresses = new List<string>();
+        isStatic = false;
+
+        string[] lines = output.Split('\n');
+        StructuralDnsHeader? staticCandidate = null;
+        StructuralDnsHeader? dhcpCandidate = null;
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            Match match = DnsHeaderRegex().Match(lines[i]);
+            if (!match.Success)
+            {
+                continue;
+            }
+
+            string label = match.Groups["label"].Value;
+            if (!label.Contains("DNS", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string value = match.Groups["value"].Value.Trim();
+            Match address = IPv4Regex().Match(value);
+            bool hasAddress = address.Success && address.Index == 0;
+            if (!hasAddress && !NoneLikePlaceholderRegex().IsMatch(value))
+            {
+                continue;
+            }
+
+            var candidate = new StructuralDnsHeader(i, hasAddress);
+            bool isDhcpSection = label.Contains("DHCP", StringComparison.OrdinalIgnoreCase);
+            if (isDhcpSection)
+            {
+                if (dhcpCandidate is not null)
+                {
+                    return false;
+                }
+
+                dhcpCandidate = candidate;
+            }
+            else
+            {
+                if (staticCandidate is not null)
+                {
+                    return false;
+                }
+
+                staticCandidate = candidate;
+            }
+        }
+
+        // 静态小节有地址时优先静态（与既有语义一致）；否则看 DHCP 小节。
+        if (staticCandidate is { HasAddress: true } staticHeader)
+        {
+            addresses = ExtractAddresses(lines, staticHeader.LineIndex);
+            isStatic = true;
+            return addresses.Count > 0;
+        }
+
+        if (dhcpCandidate is { HasAddress: true } dhcpHeader)
+        {
+            addresses = ExtractAddresses(lines, dhcpHeader.LineIndex);
+            return addresses.Count > 0;
+        }
+
+        return false;
+    }
+
+    /// <summary>结构化兜底识别出的 DNS 小节标题：所在行号与标题同行是否带 IPv4 地址。</summary>
+    private readonly record struct StructuralDnsHeader(int LineIndex, bool HasAddress);
 
     /// <summary>判断是否为「已静态配置的 DNS 服务器」小节标题。</summary>
     private static bool IsStaticDnsHeader(string line)
@@ -251,4 +344,12 @@ internal static partial class NetshOutputParser
 
     [GeneratedRegex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", RegexOptions.CultureInvariant)]
     private static partial Regex IPv4Regex();
+
+    /// <summary>结构化兜底的标题行：「标签: 值」，兼容全角冒号与冒号前空格。</summary>
+    [GeneratedRegex(@"^\s*(?<label>[^:：]+?)\s*[:：](?<value>.*)$", RegexOptions.CultureInvariant)]
+    private static partial Regex DnsHeaderRegex();
+
+    /// <summary>None 类占位词：不含数字的单个字母词（允许末尾句点），如 None / Keine / Aucun / なし。</summary>
+    [GeneratedRegex(@"^[\p{L}\p{M}]+\.?$", RegexOptions.CultureInvariant)]
+    private static partial Regex NoneLikePlaceholderRegex();
 }

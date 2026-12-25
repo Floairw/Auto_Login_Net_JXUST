@@ -167,6 +167,42 @@ public sealed class NetshOutputParserTests
     }
 
     [TestMethod]
+    public void ParseDnsConfiguration_NonEnglishLocalizedOutput_DistinguishesStaticAndDhcpByStructure()
+    {
+        // 非中英系统（示例为德语）既有中英标题都识别不到：按「含 DNS 的标签: 值」结构兜底区分静态与 DHCP 小节
+        const string staticOutput = """
+            Konfiguration für Schnittstelle "Ethernet"
+                Statisch konfigurierte DNS-Server:    114.114.114.114
+                                                       223.5.5.5
+                Durch DHCP konfigurierte DNS-Server:  Keine
+                Mit welchem Suffix registrieren:      Nur primär
+            """;
+
+        DnsPair? staticDns = NetshOutputParser.ParseDnsConfiguration(staticOutput);
+
+        Assert.IsNotNull(staticDns);
+        Assert.IsTrue(staticDns!.Value.IsStatic, "标签不含 DHCP 的 DNS 小节应归为静态配置");
+        Assert.AreEqual("114.114.114.114", staticDns.Value.Primary);
+        Assert.AreEqual("223.5.5.5", staticDns.Value.Backup);
+
+        // 静态小节为 None 类占位时，同一结构下 DHCP 小节应识别为自动获取，而不是误判为静态或无配置
+        const string dhcpOutput = """
+            Konfiguration für Schnittstelle "Ethernet"
+                Statisch konfigurierte DNS-Server:    Keine
+                Durch DHCP konfigurierte DNS-Server:  10.16.1.3
+                                                       10.16.1.2
+                Mit welchem Suffix registrieren:      Nur primär
+            """;
+
+        DnsPair? dhcpDns = NetshOutputParser.ParseDnsConfiguration(dhcpOutput);
+
+        Assert.IsNotNull(dhcpDns);
+        Assert.IsFalse(dhcpDns!.Value.IsStatic, "标签含 DHCP 的 DNS 小节应归为自动获取");
+        Assert.AreEqual("10.16.1.3", dhcpDns.Value.Primary);
+        Assert.AreEqual("10.16.1.2", dhcpDns.Value.Backup);
+    }
+
+    [TestMethod]
     public void ParseDnsConfiguration_NoneOnly_ReturnsNull()
     {
         const string output = """
