@@ -64,7 +64,7 @@ pwsh -NoProfile -File .\Setup\Export-Installer.ps1 -FrameworkDependent -BundleRu
 | --- | --- |
 | 运行 | Windows 10 1809+（x64）；框架依赖形态还需 Windows App Runtime 1.8 与 .NET 10 桌面运行时 |
 | 构建 | .NET 10 SDK |
-| 打包 | PowerShell 7（`pwsh`，**不能用 Windows PowerShell 5.1**）；WiX v5（全局工具 + UI 扩展） |
+| 打包 | PowerShell 7（`pwsh`，**不能用 Windows PowerShell 5.1**）；Visual Studio 生成工具（含 C++ 工具集与 Windows SDK，编译原生自定义动作）；WiX 5 由 NuGet 自动还原，无需全局安装 wix 或 UI 扩展 |
 
 ---
 
@@ -80,16 +80,9 @@ dotnet build Auto_Login_Net_JXUST.sln -c Release
 
 > 该产物是**非打包 + 框架依赖**形态（csproj 里 `SelfContained` 与 `WindowsAppSDKSelfContained` 均为 `false`），直接运行得起来是因为开发机安装了运行时。命令行上的 `--self-contained` 会覆盖 csproj 的 `<SelfContained>`，所以两种交付形态全靠打包脚本显式传参区分。
 
-### 3.1 准备 WiX v5
+### 3.1 打包依赖
 
-一次性准备：
-
-```powershell
-dotnet tool install --global wix --version 5.0.2
-wix extension add -g WixToolset.UI.wixext/5.0.2
-```
-
-> 安装向导使用 `Setup\UiWizard.wxs` 里的自定义对话框集（WiX 5 不允许修改或替换内置对话框），但编译时仍引用 `WixToolset.UI.wixext`，所以上面的扩展必须安装。
+无需手工安装全局 `wix` 工具或 UI 扩展：`Setup\AutoLoginNet.Setup.wixproj` 使用 `WixToolset.Sdk/5.0.2`，由 NuGet 还原；安装向导使用 `Setup\UiWizard.wxs` 的自定义对话框集。原生自定义动作（`Setup\CustomActions.Native\UpgradeLocation.cpp`）需要 MSVC C++ 工具链与 Windows SDK，打包脚本会自动调用 `vcvars64.bat`。
 
 ### 3.2 打安装包
 
@@ -148,7 +141,7 @@ dotnet build Setup\AutoLoginNet.Setup.wixproj -c Release -p:SetupFlavor=Framewor
 - **默认跳过「裁剪后可用性验证」**：那一步会真的启动应用做 UI 自动化探测，IDE 里每次生成都跑太重；想跑就加 `-p:SetupSkipVerify=false`。命令行直接跑 `Export-Installer.ps1` 时它仍然是默认开启的。
 - **增量**：应用源码或打包输入没变就整段跳过（不重新发布/裁剪/编译），实测重复生成 2 秒；改了源码或换了形态才重跑。
 - **前提**：机器上有 PowerShell 7（`pwsh`）。脚本是无 BOM 的 UTF-8 且用了 PowerShell 7 语法，**不能用 Windows PowerShell 5.1 代替**；没有 `pwsh` 时工程会先探测再给出明确报错，也可以用 `-p:PowerShellHost=D:\path\pwsh.exe` 指定。
-- **不需要任何 WiX 的 VS 扩展**：SDK 式 `.wixproj` 靠 NuGet 还原（`WixToolset.Sdk` / `WixToolset.UI.wixext`），`dotnet build` 就能出 MSI。反过来，装成 WiX **v3** 的 Votive 扩展对本项目没用（它按 v3 语法提供 IntelliSense，编译不了 v4/v5 语法的 `Product.wxs.template`）。
+- **不需要任何 WiX 的 VS 扩展**：SDK 式 `.wixproj` 靠 NuGet 还原 `WixToolset.Sdk`，`dotnet build` 就能出 MSI；不引用 `WixToolset.UI.wixext`。反过来，装成 WiX **v3** 的 Votive 扩展对本项目没用（它按 v3 语法提供 IntelliSense，编译不了 v4/v5 语法的 `Product.wxs.template`）。
 - 新加入解决方案的工程，要先在 VS 里**重新加载解决方案**才会出现。
 - WiX 的直接产物是 `Setup\bin\<配置>\AutoLoginNet.Setup.msi`，`-FinalizeMsi` 再把它校验、复制成 `dist\AutoLoginNet-<版本>[-was-fd]-x64.msi`。
 
@@ -212,10 +205,11 @@ $env:AUTOLOGIN_TEST_TEMP = "D:\temp\aln-test"
 dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
 ```
 
-当前 **582 个用例**，覆盖认证响应解析与限长（含 charset 回退）、凭据加解密、日志脱敏（分号/JSON 转义/账号）、配置校验与回退（含保存失败上报、迁移不覆盖已有 YAML）、网络判定、hosts 托管块生成与写入（原地写入、编码保真、旧标记迁移、备份还原）、系统首选网卡的跃点计划与回滚、DNS 写入回滚与备选清理、SNI 分片（含首包超时）、协议伪装选项与配置化参数、更新检查（版本比较、GitHub 响应解析与失败处理、安装包资产选择与 SHA256 下载校验）、开发者日志级别过滤。
+当前 **600 个用例**，覆盖认证响应解析与限长（含 charset 回退）、凭据加解密、日志脱敏（分号/JSON 转义/账号）、配置校验与回退（含保存失败上报、加载失败体检、副本保存与热重载自动重试、迁移不覆盖已有 YAML）、网络判定、hosts 托管块生成与替换（保留文件属性、编码保真、旧标记迁移、备份还原）、系统首选网卡的跃点计划与回滚、DNS 完整列表回读与回滚/解析兜底、SNI 分片（含首包超时）、协议伪装选项与配置化参数、更新检查（版本比较、GitHub 响应解析与失败处理、安装包资产选择与 SHA256 下载校验）、命令行解析与退出码、开发者日志级别过滤。
 
 ### 6.2 打包验证
 
+- CI（`.github/workflows/ci.yml`）在 windows-latest 上还原依赖、构建并直接运行测试可执行程序，然后构建 WinUI App 与框架依赖安装包（跳过会启动应用的裁剪后可用性验证），最后运行版本文档一致性校验。
 - 裁剪后可用性验证（3.2 节）会真实启动应用做 UI 自动化探测，默认在 `Export-Installer.ps1` 中开启。
 - 安装包中文化断言见 3.4 节。
 - 安装/升级相关验证脚本：`Setup\Verify-ElevatedUpgrade.ps1`、`Setup\Test-CustomActionActivation.ps1`、`Setup\Test-NativeDetection.ps1` 等，按需手动执行。
