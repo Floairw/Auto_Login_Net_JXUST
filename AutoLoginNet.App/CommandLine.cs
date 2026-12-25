@@ -5,23 +5,9 @@ using AutoLoginNet.Auth;
 using AutoLoginNet.Credentials;
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
+using AutoLoginNet.Presentation.Cli;
 
 namespace AutoLoginNet.App;
-
-/// <summary>命令行模式。</summary>
-public enum CommandLineMode
-{
-    /// <summary>不是命令行模式（正常启动界面）。</summary>
-    None,
-
-    Login,
-
-    Logout,
-
-    Status,
-
-    Diagnose,
-}
 
 /// <summary>
 /// 命令行模式：不创建窗口，执行一次操作后以退出码返回。
@@ -32,40 +18,14 @@ public enum CommandLineMode
 /// </summary>
 public static class CommandLine
 {
-    public const string LoginArgument = "--login";
-    public const string LogoutArgument = "--logout";
-    public const string StatusArgument = "--status";
-    public const string DiagnoseArgument = "--diagnose";
+    public const string LoginArgument = CommandLineParser.LoginArgument;
+    public const string LogoutArgument = CommandLineParser.LogoutArgument;
+    public const string StatusArgument = CommandLineParser.StatusArgument;
+    public const string DiagnoseArgument = CommandLineParser.DiagnoseArgument;
 
     /// <summary>从命令行参数中识别模式；同时给多个时按「登录 &gt; 注销 &gt; 状态 &gt; 诊断」优先。</summary>
     public static CommandLineMode Parse(IEnumerable<string>? arguments)
-    {
-        if (arguments is null)
-        {
-            return CommandLineMode.None;
-        }
-
-        var set = new HashSet<string>(
-            arguments.Select(argument => argument.Trim().ToLowerInvariant()),
-            StringComparer.Ordinal);
-
-        if (set.Contains(LoginArgument))
-        {
-            return CommandLineMode.Login;
-        }
-
-        if (set.Contains(LogoutArgument))
-        {
-            return CommandLineMode.Logout;
-        }
-
-        if (set.Contains(StatusArgument))
-        {
-            return CommandLineMode.Status;
-        }
-
-        return set.Contains(DiagnoseArgument) ? CommandLineMode.Diagnose : CommandLineMode.None;
-    }
+        => CommandLineParser.Parse(arguments);
 
     /// <summary>执行命令行模式并返回退出码。</summary>
     public static async Task<int> RunAsync(CommandLineMode mode, AppServices services)
@@ -100,7 +60,7 @@ public static class CommandLine
         {
             CommandLineConsole.Write("没有已保存的凭据，请先在图形界面登录一次。");
             services.Log.Warn("命令行登录被跳过：没有已保存的凭据", "命令行");
-            return 2;
+            return CommandLineExitCodes.NoSavedCredential;
         }
 
         // 直接认证、不经过 LoginService：命令行不写本地凭据，
@@ -113,7 +73,7 @@ public static class CommandLine
             $"状态 {result.Status}，耗时 {result.Elapsed.TotalMilliseconds:F0} ms，HTTP {result.HttpStatusCode}");
         services.Log.Info($"命令行登录结束：{result.Status}", "命令行");
 
-        return result.IsSuccess ? 0 : 1;
+        return CommandLineExitCodes.ForLogin(result);
     }
 
     private static async Task<int> RunLogoutAsync(AppServices services)
@@ -124,7 +84,7 @@ public static class CommandLine
         services.Log.Info($"命令行注销结束：{result.Status}", "命令行");
 
         // 「本来就不在线」按幂等成功处理：脚本重复执行注销不应报失败
-        return result.IsSuccess || result.Status == LogoutStatus.NotOnline ? 0 : 1;
+        return CommandLineExitCodes.ForLogout(result);
     }
 
     private static async Task<int> RunStatusAsync(AppServices services)
@@ -143,7 +103,7 @@ public static class CommandLine
         services.Log.Info($"命令行状态查询：{snapshot.Conclusion}", "命令行");
 
         // 两个探测都不可达时返回 1：脚本据此判断「当前确实没有网络」
-        return snapshot.Campus.Reachable || snapshot.External.Reachable ? 0 : 1;
+        return CommandLineExitCodes.ForStatus(snapshot);
     }
 
     private static async Task<int> RunDiagnoseAsync(AppServices services)
@@ -162,7 +122,7 @@ public static class CommandLine
 
         DiagnosticsBundleResult result = await bundle.CreateAsync(outputDirectory).ConfigureAwait(false);
         CommandLineConsole.Write(result.Message);
-        return result.Succeeded ? 0 : 1;
+        return CommandLineExitCodes.ForDiagnose(result);
     }
 
     private static string Describe(ProbeResult probe)

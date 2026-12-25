@@ -1,8 +1,12 @@
 # AutoLoginNet 持续集成
 #
-# 触发：推送与拉取请求。流程：安装 .NET 10 SDK → 构建测试项目 → 直接运行测试可执行程序 → 校验版本文档一致性。
+# 触发：推送与拉取请求。流程：安装 .NET 10 SDK → 还原全部工程 → 构建测试项目 → 直接运行测试可执行程序
+# → 构建 App（WinUI）→ 构建 Setup（WiX 安装包）→ 校验版本文档一致性。
 # 测试项目基于 MSTest + Microsoft.Testing.Platform，本身是可执行程序；
 # 直接跑 exe 可避开 dotnet test 在受限环境下的命名管道问题（见 docs/DEPLOYMENT.md 的「测试与验证」）。
+# Setup 从全新检出重新发布并裁剪载荷，不依赖 dist 中已有的产物；CI 选用轻量的框架依赖形态，
+# 跳过会启动应用并需要交互桌面的裁剪后可用性验证，只做构建期与安装包中文化校验。
+# 原生自定义动作由 windows-latest 自带的 MSVC 工具链编译，WiX SDK 经 NuGet 还原。
 
 name: CI
 
@@ -24,11 +28,22 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: 还原依赖（含 App 与 WiX 工程）
+        run: dotnet restore Auto_Login_Net_JXUST.sln
+
       - name: 构建测试项目
-        run: dotnet build AutoLoginNet.Tests/AutoLoginNet.Tests.csproj -c Release
+        run: dotnet build AutoLoginNet.Tests/AutoLoginNet.Tests.csproj -c Release --no-restore
 
       - name: 运行单元测试
         run: ./AutoLoginNet.Tests/bin/Release/net10.0-windows/AutoLoginNet.Tests.exe
+
+      - name: 构建 App（WinUI）
+        run: dotnet build AutoLoginNet.App/AutoLoginNet.App.csproj -c Release --no-restore
+
+      # 框架依赖形态减小 CI 载荷体积；不传 SetupSkipPublish，保证全新检出也会重新发布与裁剪。
+      # SetupSkipVerify=true 跳过启动应用做 UI 探测的 Verify-PrunedPublish，runner 无需交互桌面。
+      - name: 构建安装包（WiX，框架依赖）
+        run: dotnet build Setup/AutoLoginNet.Setup.wixproj -c Release -p:SetupFlavor=FrameworkDependent -p:SetupSkipVerify=true --no-restore
 
       - name: 校验版本文档一致性
         shell: pwsh
