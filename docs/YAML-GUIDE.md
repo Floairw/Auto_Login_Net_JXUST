@@ -201,7 +201,7 @@ entries:
 - 列表为空时回退内置 17 条；想完全停用请改 `enabled`。
 - 程序只维护 hosts 里带标记的托管块，不会动你自己手写的条目。
 
-### 3.5 sni-fix.yaml —— 游戏平台 SNI 修复
+### 3.5 sni-fix.yaml —— SNI 修复
 
 ```yaml
 enabled: true
@@ -221,6 +221,12 @@ groups:
     domains:
       - host: dns.qq.com
         fallbackIp: "119.29.29.229"
+  qoder-cn:
+    enabled: false
+    domains:
+      - host: gateway.qoder.com.cn
+        fallbackIp: "120.24.46.217"
+        preferFallbackIp: true
 
 uu:
   tcpChunkSize: 10
@@ -237,8 +243,9 @@ udpDns:
   cacheSeconds: 300
 ```
 
-- `groups` 下的键名**固定**为 `uu-remote` / `uu-accelerator` / `tencent-httpdns`，写错名字该分组不生效（会被忽略）。
+- `groups` 下的键名**固定**为 `uu-remote` / `uu-accelerator` / `tencent-httpdns` / `qoder-cn`，写错名字该分组不生效（会被忽略）。
 - 分组开关默认全部关闭；界面上「UU」开关同时控制 UU 两个分组。
+- `preferFallbackIp: true` 让该域名固定走 `fallbackIp` 而不查 DNS；Qoder CN 默认用可达 GA 入口 `120.24.46.217`。开启该标记必须同时填写合法 `fallbackIp`，否则配置体检报错。
 - `uu` 与 `udpDns` 是协议伪装与 UDP 解析参数，**一般不需要改**：默认值即实测有效值。
 - 改这两个节点后需重启程序（参数在服务重建时读取）；`hostIps` 目前不校验 IP 格式，填错会导致协议伪装启动失败并降级为仅 TLS 分片（日志会记录）。
 

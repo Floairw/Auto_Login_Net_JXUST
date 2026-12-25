@@ -112,6 +112,9 @@ internal sealed class SniFixDomainFileModel
     public string Host { get; set; } = string.Empty;
 
     public string FallbackIp { get; set; } = string.Empty;
+
+    /// <summary>固定使用 FallbackIp；未写时保持域名解析优先的旧行为。</summary>
+    public bool? PreferFallbackIp { get; set; }
 }
 
 /// <summary>tools.yaml 的根结构。</summary>

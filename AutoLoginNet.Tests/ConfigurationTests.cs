@@ -28,6 +28,7 @@ public sealed class AppOptionsTests
         Assert.AreEqual("baidu.com", options.Probes.ExternalProbeHost);
         Assert.IsTrue(options.Hosts.Enabled, "默认启用校内域名解析");
         Assert.IsTrue(options.SniFix.Enabled, "默认启用 SNI 修复");
+        Assert.IsFalse(options.SniFix.IsGroupEnabled(SniFixGroup.QoderCn), "Qoder CN 分组默认关闭");
         Assert.AreEqual(5, options.Dns.Providers.Count, "默认 5 个公共 DNS 提供商");
         Assert.AreEqual(UpdateChannel.Stable, options.Update.Channel, "更新通道默认稳定版");
     }
@@ -175,6 +176,8 @@ public sealed class AppOptionsTests
         Assert.IsTrue(
             options.SniFix.GetDomains(SniFixGroup.UuAccelerator).Any(d => d.Host == "baike.uu.163.com"),
             "版本升级后新增的内置域名应补进已有配置");
+        SniFixDomain qoderGateway = options.SniFix.GetDomains(SniFixGroup.QoderCn).Single(d => d.Host == "gateway.qoder.com.cn");
+        Assert.IsTrue(qoderGateway.PreferFallbackIp, "升级补入的 Qoder CN 域名应固定使用可达入口");
     }
 
     [TestMethod]
@@ -468,6 +471,7 @@ public sealed class YamlSettingsServiceTests
         options.Hosts.Entries = new List<HostsEntry> { new("10.16.10.4", "info.jxust.edu.cn", "资源列表") };
         options.SniFix.SetGroupEnabled(SniFixGroup.UuRemote, true);
         options.SniFix.SetGroupEnabled(SniFixGroup.TencentHttpDns, false);
+        options.SniFix.SetGroupEnabled(SniFixGroup.QoderCn, true);
         options.Logging.DeveloperLog = true;
         service.Save(options);
 
@@ -482,6 +486,10 @@ public sealed class YamlSettingsServiceTests
         Assert.IsTrue(reloaded.Hosts.Entries.Any(e => e.HostName == "info.jxust.edu.cn"));
         Assert.IsTrue(reloaded.SniFix.IsGroupEnabled(SniFixGroup.UuRemote));
         Assert.IsFalse(reloaded.SniFix.IsGroupEnabled(SniFixGroup.TencentHttpDns));
+        Assert.IsTrue(reloaded.SniFix.IsGroupEnabled(SniFixGroup.QoderCn));
+        SniFixDomain reloadedGateway = reloaded.SniFix.GetDomains(SniFixGroup.QoderCn).Single(d => d.Host == "gateway.qoder.com.cn");
+        Assert.AreEqual("120.24.46.217", reloadedGateway.FallbackIp, "Qoder CN 固定上游应随配置保存");
+        Assert.IsTrue(reloadedGateway.PreferFallbackIp, "固定上游标记应随配置读回");
         Assert.IsTrue(reloaded.Logging.DeveloperLog, "开发者日志开关应随 app.yaml 持久化");
     }
 

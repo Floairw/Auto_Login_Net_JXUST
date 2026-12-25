@@ -393,7 +393,7 @@ public sealed class SniFragmentProxy : IAsyncDisposable
             else if (!_targets.TryGetValue(sni.HostName, out SniFixDomain? target) || target is null)
             {
                 // hosts 里残留的域名或别的组：按域名自己解析后原样透传，避免把正常连接掐断
-                upstreamAddress = await ResolveUpstreamAsync(sni.HostName, null, cancellationToken).ConfigureAwait(false);
+                upstreamAddress = await ResolveUpstreamAsync(sni.HostName, null, preferFallbackIp: false, cancellationToken).ConfigureAwait(false);
                 if (upstreamAddress is null)
                 {
                     CountFailure($"域名 {sni.HostName} 不在 SNI 修复列表，且无法解析", warning: false);
@@ -403,8 +403,8 @@ public sealed class SniFragmentProxy : IAsyncDisposable
             }
             else
             {
-                // 上游地址：先做 A 记录查询，失败再退回域名表里的兜底 IP
-                upstreamAddress = await ResolveUpstreamAsync(target.Host, target.FallbackIp, cancellationToken).ConfigureAwait(false);
+                // 上游地址：默认先做 A 记录查询、失败退回兜底 IP；固定入口的域名直接使用兜底 IP
+                upstreamAddress = await ResolveUpstreamAsync(target.Host, target.FallbackIp, target.PreferFallbackIp, cancellationToken).ConfigureAwait(false);
                 if (upstreamAddress is null)
                 {
                     CountFailure($"无法解析 {target.Host}，且没有可用的兜底地址", warning: true);
@@ -473,9 +473,19 @@ public sealed class SniFragmentProxy : IAsyncDisposable
         }
     }
 
-    /// <summary>解析上游地址：优先 A 记录查询，失败后用兜底 IP。</summary>
-    private async Task<IPAddress?> ResolveUpstreamAsync(string host, string? fallbackIp, CancellationToken cancellationToken)
+    /// <summary>
+    /// 解析上游地址：<paramref name="preferFallbackIp"/> 为 true 且兜底地址是合法 IPv4 时直接使用兜底 IP；
+    /// 否则优先 A 记录查询，失败后用兜底 IP。
+    /// </summary>
+    private async Task<IPAddress?> ResolveUpstreamAsync(string host, string? fallbackIp, bool preferFallbackIp, CancellationToken cancellationToken)
     {
+        if (preferFallbackIp
+            && IPAddress.TryParse(fallbackIp, out IPAddress? preferred)
+            && preferred.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return preferred;
+        }
+
         try
         {
             IPAddress? resolved = await _resolver.ResolveAsync(host, cancellationToken).ConfigureAwait(false);

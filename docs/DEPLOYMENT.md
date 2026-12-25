@@ -213,7 +213,7 @@ $env:AUTOLOGIN_TEST_TEMP = "D:\temp\aln-test"
 dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
 ```
 
-当前 **592 个用例**，覆盖认证响应解析与限长（含 charset 回退）、凭据加解密、日志脱敏（分号/JSON 转义/账号）、配置校验与回退（含保存失败上报、加载失败体检、副本保存与热重载自动重试、迁移不覆盖已有 YAML）、网络判定、hosts 托管块生成与替换（保留文件属性、编码保真、旧标记迁移、备份还原）、系统首选网卡的跃点计划与回滚、DNS 完整列表回读与回滚/解析兜底、SNI 分片（含首包超时）、协议伪装选项与配置化参数、更新检查（版本比较、GitHub 响应解析与失败处理、安装包资产选择与 SHA256 下载校验）、命令行解析与退出码、开发者日志级别过滤。
+当前 **592 个用例**，覆盖认证响应解析与限长（含 charset 回退）、凭据加解密、日志脱敏（分号/JSON 转义/账号）、配置校验与回退（含保存失败上报、加载失败体检、副本保存与热重载自动重试、迁移不覆盖已有 YAML）、网络判定、hosts 托管块生成与替换（保留文件属性、编码保真、旧标记迁移、备份还原）、系统首选网卡的跃点计划与回滚、DNS 完整列表回读与回滚/解析兜底、SNI 分片（含首包超时）、Qoder CN 固定入口配置与持久化、协议伪装选项与配置化参数、更新检查（版本比较、GitHub 响应解析与失败处理、安装包资产选择与 SHA256 下载校验）、命令行解析与退出码、开发者日志级别过滤。
 
 ### 6.2 打包验证
 
@@ -245,4 +245,5 @@ dotnet run --project AutoLoginNet.Tests/AutoLoginNet.Tests.csproj
 - [README](../README.md)：功能、界面操作、配置、数据与安全、项目结构。
 - [CHANGELOG](../CHANGELOG.md)：版本变更记录。
 - [免责声明.txt](../免责声明.txt)：安装向导许可协议全文（维护入口）。
-- [uu-blocking-analysis-report.md](uu-blocking-analysis-report.md)、[uu-blocking-bypass.md](uu-blocking-bypass.md)：游戏平台 SNI 修复的技术记录。
+- [uu-blocking-analysis-report.md](uu-blocking-analysis-report.md)、[uu-blocking-bypass.md](uu-blocking-bypass.md)：SNI 修复（游戏平台）的技术记录。
+- [qoder-cn-blocking-analysis.md](qoder-cn-blocking-analysis.md)：Qoder CN 阻断抓包与固定 GA 入口修复记录，抓包证据见 [qoder-cn-blocking.pcapng](captures/qoder-cn-blocking.pcapng)。

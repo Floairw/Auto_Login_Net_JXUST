@@ -459,7 +459,8 @@ public sealed class YamlSettingsService : ISettingsService
                             .Where(d => !string.IsNullOrWhiteSpace(d.Host))
                             .Select(d => new SniFixDomain(
                                 d.Host.Trim(),
-                                d.FallbackIp?.Trim() ?? string.Empty))
+                                d.FallbackIp?.Trim() ?? string.Empty,
+                                d.PreferFallbackIp ?? false))
                             .ToList(),
                     };
                 }
@@ -807,6 +808,7 @@ public sealed class YamlSettingsService : ISettingsService
                     {
                         Host = d.Host,
                         FallbackIp = d.FallbackIp ?? string.Empty,
+                        PreferFallbackIp = d.PreferFallbackIp ? true : null,
                     })
                     .ToList(),
             },

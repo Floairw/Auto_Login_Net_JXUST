@@ -18,6 +18,9 @@ public enum SniFixGroup
 
     /// <summary>腾讯 HTTPDNS（QQ / 微信等使用）的解析接口。</summary>
     TencentHttpDns = 3,
+
+    /// <summary>Qoder CN 客户端网关、开放接口与官网。</summary>
+    QoderCn = 4,
 }
 
 /// <summary>一条需要修复的域名，以及该域名的兜底上游地址。</summary>
@@ -25,10 +28,13 @@ public enum SniFixGroup
 /// <param name="FallbackIp">
 /// 兜底 IPv4 地址。域名解析失败时直接连这里；留空表示只能靠解析结果。
 /// </param>
-public sealed record SniFixDomain(string Host, string FallbackIp);
+/// <param name="PreferFallbackIp">
+/// 为 true 时固定使用兜底 IP，不再查询 DNS。用于上游域名解析到不可达入口、但同服务存在可达接入 IP 的情况。
+/// </param>
+public sealed record SniFixDomain(string Host, string FallbackIp, bool PreferFallbackIp = false);
 
 /// <summary>
-/// 游戏平台 SNI 修复的分组定义与 hosts 映射生成。
+/// 网络 SNI 修复的分组定义与 hosts 映射生成。
 /// <para>
 /// 为什么用本机透明转发而不是改 DNS：阻断发生在 TLS 握手的 SNI 字段上，
 /// 换解析结果没有用。把域名在 hosts 里指向本机监听地址，由代理把 ClientHello
@@ -57,6 +63,7 @@ public static class SniFixTargets
         SniFixGroup.UuRemote,
         SniFixGroup.UuAccelerator,
         SniFixGroup.TencentHttpDns,
+        SniFixGroup.QoderCn,
     };
 
     /// <summary>分组的界面名称。</summary>
@@ -65,6 +72,7 @@ public static class SniFixTargets
         SniFixGroup.UuRemote => "UU 远程",
         SniFixGroup.UuAccelerator => "UU 加速器",
         SniFixGroup.TencentHttpDns => "腾讯 HTTPDNS",
+        SniFixGroup.QoderCn => "Qoder CN",
         _ => group.ToString(),
     };
 
@@ -74,6 +82,7 @@ public static class SniFixTargets
         SniFixGroup.UuRemote => "uu-remote",
         SniFixGroup.UuAccelerator => "uu-accelerator",
         SniFixGroup.TencentHttpDns => "tencent-httpdns",
+        SniFixGroup.QoderCn => "qoder-cn",
         _ => string.Empty,
     };
 

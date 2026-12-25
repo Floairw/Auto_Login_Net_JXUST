@@ -14,7 +14,7 @@
 | `app.yaml` | 日志滚动与启动/重试策略 |
 | `dns.yaml` | DNS 优选的提供商列表 |
 | `hosts.yaml` | 校内域名解析（hosts 注入）映射 |
-| `sni-fix.yaml` | 游戏平台 SNI 修复的总开关、分组域名表与协议伪装参数 |
+| `sni-fix.yaml` | SNI 修复的总开关、分组域名表、固定入口与协议伪装参数 |
 | `tools.yaml` | 工具页外链与诊断目标 |
 
 缩进统一两个空格，字段名 camelCase，域名与 IP 一律写成字符串。下面各文件的示例取自内置默认值（`hosts.yaml` 为节选；`sni-fix.yaml` 的分组开关默认全部关闭，示例展示的是开启后的样子）。
@@ -110,9 +110,9 @@ entries:
 
 ---
 
-## sni-fix.yaml —— 游戏平台 SNI 修复
+## sni-fix.yaml —— SNI 修复
 
-`enabled` 是功能总开关（关闭时界面整块隐藏）；`groups` 下的键名固定为 `uu-remote` / `uu-accelerator` / `tencent-httpdns`，分组开关默认全部关闭，需要时把对应分组的 `enabled` 改为 `true`。`domains` 里 `host` 是要接管的域名，`fallbackIp` 是它的兜底地址：
+`enabled` 是功能总开关（关闭时界面整块隐藏）；`groups` 下的键名固定为 `uu-remote` / `uu-accelerator` / `tencent-httpdns` / `qoder-cn`，分组开关默认全部关闭，需要时把对应分组的 `enabled` 改为 `true`。`domains` 里 `host` 是要接管的域名，`fallbackIp` 是它的兜底地址；`preferFallbackIp: true` 表示固定使用该地址、不查 DNS（Qoder CN 用它绕过默认 GA 入口不可达，默认指向 `120.24.46.217`；入口变化时直接改这里）：
 
 ```yaml
 enabled: true
@@ -134,6 +134,12 @@ groups:
     domains:
       - host: dns.qq.com
         fallbackIp: "119.29.29.229"
+  qoder-cn:
+    enabled: false
+    domains:
+      - host: gateway.qoder.com.cn
+        fallbackIp: "120.24.46.217"
+        preferFallbackIp: true
 ```
 
 ### 协议伪装与 UDP 解析参数（可选）

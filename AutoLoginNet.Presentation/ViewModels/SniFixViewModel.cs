@@ -14,7 +14,7 @@ using ObservableObject = AutoLoginNet.Presentation.Mvvm.ObservableObject;
 namespace AutoLoginNet.Presentation.ViewModels;
 
 /// <summary>
-/// 网络工具页的「游戏平台 SNI 修复」视图模型：分组开关、hosts 接管状态与分片代理状态。
+/// 网络工具页的「SNI 修复」视图模型：分组开关、hosts 接管状态与分片代理状态。
 /// <para>
 /// 从 NetworkToolsViewModel 拆成独立视图模型：本功能自带服务（SniFixService）与提权子命令，
 /// 单独成类后不再依赖根视图模型里的其它成员。
@@ -35,7 +35,7 @@ public sealed partial class SniFixViewModel : ObservableObject
 
     /// <summary>
     /// SNI 开关操作的排队闸：同一时间只接受一次开关写入。
-    /// <para>两个开关各自独立，后到的点击排队执行而不是被丢弃。</para>
+    /// <para>各开关相互独立，后到的点击排队执行而不是被丢弃。</para>
     /// </summary>
     private readonly SemaphoreSlim _sniFixToggleGate = new(1, 1);
 
@@ -63,6 +63,9 @@ public sealed partial class SniFixViewModel : ObservableObject
 
     /// <summary>腾讯 HTTPDNS 分组的开关状态。</summary>
     public bool SniFixTencentHttpDns => _core.SniFix.Settings.IsGroupEnabled(SniFixGroup.TencentHttpDns);
+
+    /// <summary>Qoder CN 分组的开关状态。</summary>
+    public bool SniFixQoderCn => _core.SniFix.Settings.IsGroupEnabled(SniFixGroup.QoderCn);
 
     /// <summary>当前启用的分组要接管的域名（界面预览）。</summary>
     public IReadOnlyList<HostsEntry> SniFixEntries => _core.SniFix.BuildEntries(_core.SniFix.EnabledGroups);
@@ -155,6 +158,9 @@ public sealed partial class SniFixViewModel : ObservableObject
             case SniFixGroup.TencentHttpDns:
                 settings.SetGroupEnabled(SniFixGroup.TencentHttpDns, enabled);
                 break;
+            case SniFixGroup.QoderCn:
+                settings.SetGroupEnabled(SniFixGroup.QoderCn, enabled);
+                break;
             default:
                 return;
         }
@@ -240,6 +246,7 @@ public sealed partial class SniFixViewModel : ObservableObject
         OnPropertiesChanged(
             nameof(SniFixUu),
             nameof(SniFixTencentHttpDns),
+            nameof(SniFixQoderCn),
             nameof(SniFixEntries),
             nameof(SniFixEntryCountText));
 

@@ -351,6 +351,15 @@ public static class ConfigValidator
                         $"域名 {host} 的兜底地址「{fallback}」不是合法 IP",
                         ConfigIssueSeverity.Error));
                 }
+
+                if (domain.PreferFallbackIp && fallback.Length == 0)
+                {
+                    issues.Add(new ConfigIssue(
+                        SniFixFileName,
+                        $"sni-fix.groups.{groupKey}.preferFallbackIp",
+                        $"域名 {host} 设置了 preferFallbackIp，但没有填写 fallbackIp",
+                        ConfigIssueSeverity.Error));
+                }
             }
         }
     }

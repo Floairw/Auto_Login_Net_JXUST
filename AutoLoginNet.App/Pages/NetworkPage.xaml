@@ -313,7 +313,7 @@
                 </StackPanel>
             </Border>
             <!--
-                游戏平台 SNI 修复。
+                SNI 修复（含 Qoder CN）。
                 阻断发生在 TLS 握手的 SNI 字段上，换 DNS 没有用：这里把域名在 hosts 里
                 指向本机回环地址，由本机代理把 ClientHello 从域名正中间切成两条 TLS Record
                 再转发，中间设备无法按完整 SNI 匹配；不换证书、不做中间人。
@@ -332,9 +332,9 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Spacing="4">
-                            <TextBlock Text="游戏平台 SNI 修复" Style="{StaticResource SectionTitleTextStyle}" />
+                            <TextBlock Text="SNI 修复" Style="{StaticResource SectionTitleTextStyle}" />
                             <TextBlock
-                                Text="UU 远程、UU 加速器、腾讯 HTTPDNS 的连接被按 SNI 阻断时，由本机分片代理转发握手，恢复连接。不换证书、不做中间人，其它网站不受影响。"
+                                Text="UU 远程、UU 加速器、腾讯 HTTPDNS 被按 SNI 阻断，或 Qoder CN 默认接入点不可达时，由本机代理接管并恢复连接。不换证书、不做中间人，其它网站不受影响。"
                                 Style="{StaticResource CaptionTextStyle}" />
                         </StackPanel>
 
@@ -351,6 +351,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
@@ -384,6 +385,21 @@
                             OffContent="已关闭"
                             IsOn="{x:Bind ViewModel.Sni.SniFixTencentHttpDns, Mode=OneWay}"
                             Toggled="SniTencentHttpDns_Toggled" />
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Spacing="2">
+                            <TextBlock Text="Qoder CN" />
+                            <TextBlock
+                                Text="客户端网关、开放接口与官网"
+                                Style="{StaticResource CaptionTextStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            Grid.Row="2"
+                            Grid.Column="1"
+                            x:Name="SniQoderCnToggle"
+                            OnContent="已开启"
+                            OffContent="已关闭"
+                            IsOn="{x:Bind ViewModel.Sni.SniFixQoderCn, Mode=OneWay}"
+                            Toggled="SniQoderCn_Toggled" />
                     </Grid>
 
                     <ItemsControl ItemsSource="{x:Bind ViewModel.Sni.SniFixEntries, Mode=OneWay}">

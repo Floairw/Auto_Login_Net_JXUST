@@ -242,12 +242,22 @@ public sealed class ConfigValidatorTests
         {
             [key] = new()
             {
-                Domains = new List<SniFixDomain> { new("api.nrd.nie.163.com", "not-an-ip") },
+                Domains = new List<SniFixDomain>
+                {
+                    new("api.nrd.nie.163.com", "not-an-ip"),
+                    new("gateway.qoder.com.cn", string.Empty, PreferFallbackIp: true),
+                },
             },
         };
 
+        ConfigCheckReport report = ConfigValidator.Validate(options);
+
         Assert.IsTrue(
-            HasIssue(ConfigValidator.Validate(options), "sni-fix.yaml", $"sni-fix.groups.{key}.fallbackIp", ConfigIssueSeverity.Error));
+            HasIssue(report, "sni-fix.yaml", $"sni-fix.groups.{key}.fallbackIp", ConfigIssueSeverity.Error),
+            "非法兜底 IP 应报错");
+        Assert.IsTrue(
+            HasIssue(report, "sni-fix.yaml", $"sni-fix.groups.{key}.preferFallbackIp", ConfigIssueSeverity.Error),
+            FormatIssues(report));
     }
 
     [TestMethod]

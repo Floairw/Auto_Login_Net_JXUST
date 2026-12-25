@@ -8,6 +8,10 @@ v2.0 是一次彻底重构。
 
 ## 2026-12-25
 
+### 新增
+
+- **Qoder CN 修复**：抓包确认默认 GA 入口在 TCP SYN 阶段无应答后，新增 `qoder-cn` 分组与网络工具页开关；域名表支持 `preferFallbackIp` 固定走 `fallbackIp`（默认 `120.24.46.217`），由现有分片代理接管 `gateway.qoder.com.cn`、`openapi.qoder.com.cn`、`api.qoder.com.cn`、`qoder.com.cn`、`www.qoder.com.cn`、`qoder.cn`、`www.qoder.cn`、`mobile.qoder.cn`；配置体检校验固定入口必须有合法地址；配置测试覆盖默认值与 `sni-fix.yaml` 往返。
+
 ### 修复
 
 - **UU 协议伪装**：TCP 首包拆分中途异常时，只有尚未发出任何分段才补发原包；已发出分段后不再补发整包，避免上游收到重复字节。

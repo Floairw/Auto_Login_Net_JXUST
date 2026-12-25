@@ -2,13 +2,13 @@ using AutoLoginNet.SniFix;
 
 namespace AutoLoginNet.Configuration;
 
-/// <summary>游戏平台 SNI 修复配置（sni-fix.yaml）。</summary>
+/// <summary>网络 SNI 修复配置（sni-fix.yaml）。</summary>
 public sealed class SniFixOptions
 {
     /// <summary>配置项是否允许使用该功能（关闭时界面整块隐藏）。</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>按分组稳定键名（uu-remote / uu-accelerator / tencent-httpdns）保存的分组配置。</summary>
+    /// <summary>按分组稳定键名（uu-remote / uu-accelerator / tencent-httpdns / qoder-cn）保存的分组配置。</summary>
     public Dictionary<string, SniFixGroupOptions> Groups { get; set; } = CreateDefaultGroups();
 
     /// <summary>UU 协议伪装参数（TCP 首包拆分与 UDP 节点探测）。</summary>
@@ -132,6 +132,25 @@ public sealed class SniFixOptions
                 new("dns.wechat.com", "43.152.112.101"),
             },
         },
+
+        // Qoder CN：客户端网关、开放接口、官网与移动页。
+        // 2026-12-25 实测本机 DNS 经 Aliyun GA CNAME 返回的 47.116.142.188、8.153.206.47 在 TCP SYN 阶段无应答；
+        // 同实例其他地域 GA 入口（120.24.46.217）证书匹配且接口可用，因此固定走可达入口，不再使用本机 DNS 结果。
+        // static/download/mcp/docs 等域名走可达 CDN，不在此列；一旦接管反而会把正常连接指向不可用上游。
+        [SniFixTargets.ToKey(SniFixGroup.QoderCn)] = new()
+        {
+            Domains = new List<SniFixDomain>
+            {
+                new("gateway.qoder.com.cn", "120.24.46.217", PreferFallbackIp: true),
+                new("openapi.qoder.com.cn", "120.24.46.217", PreferFallbackIp: true),
+                new("api.qoder.com.cn", "120.24.46.217", PreferFallbackIp: true),
+                new("qoder.com.cn", "120.24.46.217", PreferFallbackIp: true),
+                new("www.qoder.com.cn", "120.24.46.217", PreferFallbackIp: true),
+                new("qoder.cn", "120.24.46.217", PreferFallbackIp: true),
+                new("www.qoder.cn", "120.24.46.217", PreferFallbackIp: true),
+                new("mobile.qoder.cn", "120.24.46.217", PreferFallbackIp: true),
+            },
+        },
     };
 
     /// <summary>
@@ -167,7 +186,7 @@ public sealed class SniFixOptions
                     continue;
                 }
 
-                domains.Add(new SniFixDomain(host, domain.FallbackIp?.Trim() ?? string.Empty));
+                domains.Add(new SniFixDomain(host, domain.FallbackIp?.Trim() ?? string.Empty, domain.PreferFallbackIp));
             }
 
             // 与 hosts 内置规则一致：版本升级后新增的内置域名自动补进已有配置，用户改过的条目按 host 判重保留

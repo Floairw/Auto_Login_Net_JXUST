@@ -110,6 +110,10 @@ public sealed partial class NetworkPage : Page
         => ToggleWithWriteBack(sender, "设置 SNI 修复分组时出错", "SNI修复",
             isOn => ViewModel.Sni.ToggleSniFixGroupAsync(SniFixGroup.TencentHttpDns, isOn));
 
+    private void SniQoderCn_Toggled(object sender, RoutedEventArgs e)
+        => ToggleWithWriteBack(sender, "设置 SNI 修复分组时出错", "SNI修复",
+            isOn => ViewModel.Sni.ToggleSniFixGroupAsync(SniFixGroup.QoderCn, isOn));
+
     /// <summary>开关事件：先记下用户意图再交给视图模型排队，最后按真实状态回写开关。</summary>
     private void ToggleWithWriteBack(object sender, string operation, string category, Func<bool, Task> apply)
     {
@@ -133,12 +137,13 @@ public sealed partial class NetworkPage : Page
         });
     }
 
-    /// <summary>把三个开关回写为视图模型里的真实状态（写入失败时尤其重要）。</summary>
+    /// <summary>把四个开关回写为视图模型里的真实状态（写入失败时尤其重要）。</summary>
     private void WriteToggles()
     {
         HostsToggle.IsOn = ViewModel.Hosts.HostsIsOn;
         SniUuToggle.IsOn = ViewModel.Sni.SniFixUu;
         SniTencentHttpDnsToggle.IsOn = ViewModel.Sni.SniFixTencentHttpDns;
+        SniQoderCnToggle.IsOn = ViewModel.Sni.SniFixQoderCn;
     }
 
     /// <summary>用记事本打开 hosts 文件，并确保记事本具有管理员权限（否则无法保存修改）。</summary>
