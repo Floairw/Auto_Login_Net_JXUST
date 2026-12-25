@@ -15,6 +15,7 @@ public sealed class TrayNotificationService : INotificationService
     private readonly Func<TrayIcon?> _trayProvider;
     private readonly ILogService _log;
 
+    /// <summary>创建基于托盘气泡的通知服务。</summary>
     /// <param name="trayProvider">
     /// 延迟取托盘实例：组合根构造时主窗口还不存在，不能在这里直接抓一个引用。
     /// </param>

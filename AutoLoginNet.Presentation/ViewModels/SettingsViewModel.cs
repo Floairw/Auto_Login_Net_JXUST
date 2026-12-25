@@ -28,7 +28,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private long _downloadSizeBytes;
     private string? _downloadDigest;
 
-    // 绑定字段：源生成器按 _camelCase 生成 PascalCase 同名属性
+    /// <summary>界面主题绑定字段；源生成器按 <c>_camelCase</c> 生成 PascalCase 同名属性。</summary>
     [ObservableProperty]
     private ThemeMode _theme;
 
@@ -328,7 +328,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         private set => SetProperty(ref _configCheckText, value);
     }
 
-    // 打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观
+    /// <summary>打开安装目录：Appdata / Log / Backup 三个子目录都在它下面，看起来更直观。</summary>
     [RelayCommand]
     private void OpenDataFolder() => _ui.Shell.OpenFolder(AppPaths.RootDirectory);
 

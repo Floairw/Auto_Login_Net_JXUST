@@ -19,6 +19,10 @@ namespace AutoLoginNet.Tests;
 /// 两者互不联动，才能模拟出「接口改了但路由没改」的真实状态。
 /// </para>
 /// </summary>
+/// <remarks>
+/// netsh 输出的纯解析契约（接口表 / 默认路由表 / DNS 配置 / 多地址列表）集中由 <see cref="NetshOutputParserTests"/> 覆盖；
+/// 此处的 ParseInterfaceTable / ParseRouteTable 只是直通委托，不再重复同一批样本，避免同一行为维护两套会各自漂移的断言。
+/// </remarks>
 [TestClass]
 public sealed class AdapterPriorityServiceTests
 {
@@ -27,14 +31,6 @@ public sealed class AdapterPriorityServiceTests
     private const string ShowRoute = "interface ipv4 show route";
     private const string FlushDestinationCache = "interface ipv4 delete destinationcache";
     private const string FlushDestinationCacheLog = "已清空系统目标缓存";
-
-    // ===================== 解析器 =====================
-
-    // netsh 输出的纯解析契约（接口表 / 默认路由表 / DNS 配置 / 多地址列表）集中由
-    // NetshOutputParserTests 覆盖；此处的 ParseInterfaceTable / ParseRouteTable 只是直通委托，
-    // 不再重复同一批样本，避免同一行为维护两套会各自漂移的断言。
-
-    // ===================== ReadStateAsync =====================
 
     [TestMethod]
     public async Task ReadStateAsync_MergesIpv6MetricsAndUsesMinusOneWhenMissing()
@@ -89,8 +85,6 @@ public sealed class AdapterPriorityServiceTests
         Assert.IsTrue(fixture.Log.Contains("IPv6", LogLevel.Warning));
     }
 
-    // ===================== ReadRoutesAsync =====================
-
     [TestMethod]
     public async Task ReadRoutesAsync_MapsIndexToAdapterNameAndSkipsLoopback()
     {
@@ -107,8 +101,6 @@ public sealed class AdapterPriorityServiceTests
         Assert.AreEqual(25, routes.Single(r => r.AdapterName == "以太网 2").Metric);
         CollectionAssert.AreEqual(new[] { ShowRoute, ShowIpv4 }, fixture.Netsh.Commands);
     }
-
-    // ===================== ApplyPreferredAsync =====================
 
     [TestMethod]
     public async Task ApplyPreferred_SetsMetricsSavesSnapshotAndReportsSuccess()
@@ -199,8 +191,6 @@ public sealed class AdapterPriorityServiceTests
         Assert.AreEqual(35, snapshot.RoutesOrEmpty.Single(r => r.AdapterName == "WLAN").Metric);
         Assert.AreEqual(5000, snapshot.RoutesOrEmpty.Single(r => r.AdapterName == "vEthernet (Default Switch)").Metric);
     }
-
-    // ===================== 目标缓存（点完立刻生效）=====================
 
     [TestMethod]
     public async Task ApplyPreferred_ClearsDestinationCacheSoNewConnectionsUseItImmediately()
@@ -501,8 +491,6 @@ public sealed class AdapterPriorityServiceTests
         Assert.AreEqual(0, fixture.Netsh.RouteMetricOf("WLAN"));
     }
 
-    // ===================== RestoreAsync =====================
-
     [TestMethod]
     public async Task Restore_RestoresOriginalMetricsAndDeletesSnapshot()
     {
@@ -771,8 +759,6 @@ public sealed class AdapterPriorityServiceTests
         AdapterPriorityOutcome firstResult = await first;
         Assert.IsTrue(firstResult.Success, firstResult.Message);
     }
-
-    // ===================== 测试替身 =====================
 
     /// <summary>按给定网卡表生成旧式快照（不含默认路由记录）；IPv6 一律按缺失约定记 -1。</summary>
     private static AdapterPrioritySnapshot Snapshot(string preferredName, params (string Name, int Metric)[] adapters)

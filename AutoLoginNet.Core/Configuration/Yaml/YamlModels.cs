@@ -1,9 +1,10 @@
 namespace AutoLoginNet.Configuration.Yaml;
 
-// YAML 反序列化目标：普通可变类（YamlDotNet 不支持 record 主构造器）。
-// 这些类型只在配置读写层使用，运行时统一映射回 Configuration 下的领域类型。
-
 /// <summary>auth.yaml 的根结构。</summary>
+/// <remarks>
+/// YAML 反序列化目标：普通可变类（YamlDotNet 不支持 record 主构造器）。
+/// 这些类型只在配置读写层使用，运行时统一映射回 Configuration 下的领域类型。
+/// </remarks>
 internal sealed class AuthFileModel
 {
     public AuthOptions? Auth { get; set; }

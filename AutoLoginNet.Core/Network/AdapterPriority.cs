@@ -157,7 +157,7 @@ public static class AdapterPriorityPlanner
 
     /// <summary>
     /// 生成「把 <paramref name="preferredName"/> 设为首选网卡」的计划：
-    /// 首选网卡到 <see cref="PreferredMetric"/>，其余<b>已连接</b>网卡到 <see cref="SecondaryMetric"/>；
+    /// 首选网卡到 <see cref="PreferredMetric"/>，其余已连接网卡到 <see cref="SecondaryMetric"/>；
     /// 已断开网卡不动。已经等于目标值的网卡不产生命令，避免无谓的系统写入。
     /// </summary>
     public static AdapterPriorityPlan CreateApplyPlan(IReadOnlyList<AdapterMetricState> states, string preferredName)
@@ -250,7 +250,7 @@ public static class AdapterPriorityPlanner
     /// 生成「默认路由跃点」修改计划：首选网卡的路由调到 <see cref="PreferredRouteMetric"/>，
     /// 其余网卡的路由调到 <see cref="SecondaryRouteMetric"/>。
     /// <para>
-    /// 这里<b>不判断网卡是否已连接</b>，只按传入的路由列表计算：是否连上由平台层决定。
+    /// 这里不判断网卡是否已连接，只按传入的路由列表计算：是否连上由平台层决定。
     /// 实际实现只传入「当前已连接」网卡的路由——断开接口上执行 <c>set route</c> 不可靠，
     /// 而断开网卡不写也不会抢路（选路按「路由跃点 + 接口跃点」，它仍明显更大）。
     /// </para>
@@ -334,7 +334,7 @@ public static class AdapterPriorityPlanner
     /// <summary>
     /// 生成要落盘的恢复快照。
     /// <para>
-    /// 关键点：如果已经有旧快照（说明用户之前设过、还没恢复），必须<b>保留旧快照里的原值</b>，
+    /// 关键点：如果已经有旧快照（说明用户之前设过、还没恢复），必须保留旧快照里的原值，
     /// 不能用「当前值」当原值——否则重复点「设为系统首选网卡」会把已经改过的值记成原始值，
     /// 之后「恢复」就回不到真正的出厂状态（真机验证时就踩到这个坑）。
     /// </para>

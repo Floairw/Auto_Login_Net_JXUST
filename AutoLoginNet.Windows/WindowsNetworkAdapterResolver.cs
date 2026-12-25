@@ -11,7 +11,7 @@ namespace AutoLoginNet.Network;
 /// <summary>
 /// 解析「当前真正用于上网」的网卡。
 /// <para>
-/// 关键点：优先使用 Windows 路由表为<b>具体目标地址</b>选网卡（等价于 Find-NetRoute）。
+/// 关键点：优先使用 Windows 路由表为具体目标地址选网卡（等价于 Find-NetRoute）。
 /// 仅看默认网关会误选 Hyper-V / WSL / VPN 等虚拟网卡——在这些网卡上改 DNS 不仅无效，
 /// 还可能直接切断网络。
 /// </para>

@@ -94,6 +94,7 @@ public sealed class TrayIcon : IDisposable
     private bool _disposed;
     private uint _taskbarCreatedMessage;
 
+    /// <summary>创建托盘图标并注册其消息窗口。</summary>
     /// <param name="toolTip">鼠标悬停时的提示文字（过长会自动截断）。</param>
     /// <param name="showRequested">用户要求显示主窗口（左键 / 双击 / 菜单第一项）。</param>
     /// <param name="exitRequested">用户在托盘菜单里选择「退出程序」。</param>

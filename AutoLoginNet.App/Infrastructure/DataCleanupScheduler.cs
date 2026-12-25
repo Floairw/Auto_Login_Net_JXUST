@@ -23,6 +23,7 @@ public sealed class DataCleanupScheduler : IDisposable
     private Task? _loop;
     private bool _disposed;
 
+    /// <summary>创建清理调度器，指定清理器、日志与清理间隔。</summary>
     /// <param name="cleaner">实际执行清理的对象。</param>
     /// <param name="log">日志（清理结果与失败原因都写这里）。</param>
     /// <param name="interval">清理间隔；测试可传更短的值，生产默认 24 小时。</param>

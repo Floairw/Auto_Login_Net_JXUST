@@ -315,8 +315,6 @@ internal sealed class FakeServices : IAppServices
         set => _connectivity = value;
     }
 
-    // ---------------- ICoreServices ----------------
-
     public ISettingsService Settings
     {
         get => Core.Settings;
@@ -417,8 +415,6 @@ internal sealed class FakeServices : IAppServices
 
     public ReloadOptionsResult ReloadOptions() => Core.ReloadOptions();
 
-    // ---------------- IAuthServices ----------------
-
     public ICredentialStore CredentialStore
     {
         get => Auth.CredentialStore;
@@ -442,8 +438,6 @@ internal sealed class FakeServices : IAppServices
         get => Auth.LogoutService;
         set => Auth.LogoutService = value;
     }
-
-    // ---------------- INetworkToolsServices ----------------
 
     public INetworkDetector NetworkDetector
     {
@@ -481,8 +475,6 @@ internal sealed class FakeServices : IAppServices
         set => Network.AdapterPriority = value;
     }
 
-    // ---------------- IUpdateServices ----------------
-
     public IUpdateChecker UpdateChecker
     {
         get => Update.UpdateChecker;
@@ -496,8 +488,6 @@ internal sealed class FakeServices : IAppServices
     }
 
     public void SetUpdateChannel(UpdateChannel channel) => Update.SetUpdateChannel(channel);
-
-    // ---------------- IUiServices ----------------
 
     public UiSettingsStore UiSettings
     {

@@ -121,6 +121,7 @@ public sealed class SniFixSelfCheck
     private readonly Func<SniHostsBlockState> _queryHostsBlock;
     private readonly Func<SniDriverStatus> _queryDriverStatus;
 
+    /// <summary>注入配置与各状态查询委托，构造自检器。</summary>
     /// <param name="options">SNI 修复配置。</param>
     /// <param name="queryProxyStatus">查询分片代理状态（是否运行、监听地址与端口）。</param>
     /// <param name="probePortAsync">对监听地址与端口做一次 TCP 连接探测，能连上返回 true。</param>

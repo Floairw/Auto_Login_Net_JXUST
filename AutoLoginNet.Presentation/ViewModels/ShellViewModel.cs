@@ -48,6 +48,7 @@ public sealed class ShellViewModel : ObservableObject
     private bool _trayPromotionSettled;
     private TimeSpan _trayPromotionInterval = TrayPromotionRetryInterval;
 
+    /// <summary>构造外壳视图模型，初始化侧栏状态并订阅连接状态变化。</summary>
     /// <param name="services">组合根服务；用于写界面侧日志。</param>
     /// <param name="connectivity">进程级连接状态实例（首页与侧栏共用）。</param>
     /// <param name="adapterSwitch">上网网卡切换服务，由主窗口传入，视图模型内部不再新建。</param>

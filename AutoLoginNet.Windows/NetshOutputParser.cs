@@ -78,8 +78,8 @@ internal static partial class NetshOutputParser
     /// <summary>
     /// 解析 <c>netsh interface ipv4 show route</c> 的表格，只返回 IPv4 默认路由（0.0.0.0/0）。
     /// <para>
-    /// 列布局固定为 Publish Type Met Prefix Idx Gateway/Interface Name，但 **Publish 与 Type
-    /// 两列是本地化文本**：英文系统是 <c>No Manual</c>，中文系统是 <c>否 手动</c>（真机就是中文系统，
+    /// 列布局固定为 Publish Type Met Prefix Idx Gateway/Interface Name，但 <c>Publish</c> 与 <c>Type</c>
+    /// 两列是本地化文本：英文系统是 <c>No Manual</c>，中文系统是 <c>否 手动</c>（真机就是中文系统，
     /// 早期版本按英文 No/Yes/Age 匹配，导致中文系统一条路由都解析不出来，功能直接失败）。
     /// 因此这里不依赖 Publish/Type 的取值，改为「按空白切词 + 定位前缀列 0.0.0.0/0」，
     /// 前缀前一个词是 Met、后两个词是 Idx 与网关，列语义与语言无关。
@@ -151,7 +151,7 @@ internal static partial class NetshOutputParser
     }
 
     /// <summary>
-    /// 解析 DNS 配置输出里的<b>完整</b>服务器列表（静态小节优先，其次 DHCP）。
+    /// 解析 DNS 配置输出里的完整服务器列表（静态小节优先，其次 DHCP）。
     /// 写入前会清空全部静态配置，只记前两条会让第 3 条及以后在回滚时永久丢失。
     /// </summary>
     internal static IReadOnlyList<string> ParseDnsServerAddresses(string output)

@@ -84,6 +84,7 @@ public sealed class DataDirectoryCleaner
     {
     }
 
+    /// <summary>用数据目录、hosts 备份目录与清理策略构造清理器。</summary>
     /// <param name="directoryPath">数据目录（提权结果文件所在处）。</param>
     /// <param name="backupDirectoryPath">hosts 备份所在目录；为空时与数据目录相同。</param>
     /// <param name="log">日志。</param>

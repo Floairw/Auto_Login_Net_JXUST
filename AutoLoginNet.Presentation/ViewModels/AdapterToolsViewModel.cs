@@ -251,9 +251,6 @@ public sealed partial class AdapterToolsViewModel : ObservableObject
             : "未解析到上网网卡，无法测试或修改 DNS。";
     }
 
-    // ---------------- 系统首选网卡（IPv4 接口跃点 + 默认路由跃点） ----------------
-
-    // 不带确认对话框的程序化入口：命令 SetSystemPreferredCommand 在确认后才调用这里。
     /// <summary>
     /// 把当前上网网卡设为系统首选：该网卡 IPv4 接口跃点改为 10、默认路由跃点改为 0，
     /// 其余网卡的接口跃点与其默认路由跃点都改为 9000。
@@ -265,6 +262,7 @@ public sealed partial class AdapterToolsViewModel : ObservableObject
     /// 应用清单为 requireAdministrator，进程始终以管理员身份运行，直接修改即可。
     /// </para>
     /// </summary>
+    /// <remarks>不带确认对话框的程序化入口：命令 <see cref="SetSystemPreferredCommand"/> 在确认后才调用这里。</remarks>
     public Task SetSystemPreferredAsync()
         => _gate.RunAsync(SetSystemPreferredCoreAsync, message => AdapterPriorityStatus = message);
 
@@ -287,8 +285,8 @@ public sealed partial class AdapterToolsViewModel : ObservableObject
         RaiseNetworkCommandsCanExecute();
     }
 
-    // 不带确认对话框的程序化入口：命令 RestoreAdapterPriorityCommand 在确认后才调用这里。
     /// <summary>按应用前快照恢复原跃点；没有快照时说明原因而不是静默返回。</summary>
+    /// <remarks>不带确认对话框的程序化入口：命令 <see cref="RestoreAdapterPriorityCommand"/> 在确认后才调用这里。</remarks>
     public Task RestoreAdapterPriorityAsync()
         => _gate.RunAsync(RestoreAdapterPriorityCoreAsync, message => AdapterPriorityStatus = message);
 

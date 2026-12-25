@@ -53,14 +53,14 @@ public sealed record LogoutResult(
 /// <summary>
 /// 解析 Dr.COM 门户的注销响应。
 /// <para>
-/// 该门户的注销返回 <b>HTML</b>。实测（在线注销 vs 离线注销各执行一次）得到：
+/// 该门户的注销返回 HTML。实测（在线注销 vs 离线注销各执行一次）得到：
 /// </para>
 /// <list type="table">
 ///   <item><description>真正的注销成功：<c>Logout succeed.</c></description></item>
 ///   <item><description>本就不在线：<c>Logout failed.</c></description></item>
 /// </list>
 /// <para>
-/// <b>关键结论：<c>Dr.COMWebLoginID_n.htm</c> 标记对注销没有区分能力</b>——上述两种情况的
+/// 关键结论：<c>Dr.COMWebLoginID_n.htm</c> 标记对注销没有区分能力——上述两种情况的
 /// 标记都是 <c>_2</c>，所以它不能用来判定成败（门户配置里的
 /// <c>authsuccess/_3</c>、<c>authfail/_2</c> 是针对登录页的，不适用于注销）。
 /// 因此以正文的 succeed/failed 文案为准，标记仅作为文案缺失时的兜底。

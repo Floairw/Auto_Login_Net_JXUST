@@ -58,6 +58,7 @@ public sealed class SniFragmentProxy : IAsyncDisposable
     /// <summary>没有 SNI 时使用的默认上游：域名表里第一个带兜底 IP 的目标。</summary>
     private readonly IPAddress? _defaultUpstreamAddress;
 
+    /// <summary>用域名表、日志服务与监听、DNS 解析参数构造分片代理。</summary>
     /// <param name="targets">需要分片修复的域名表；域名匹配不区分大小写。</param>
     /// <param name="log">日志服务。</param>
     /// <param name="listenAddress">监听地址，默认 127.0.0.2（整个 127.0.0.0/8 都是回环网段）。</param>

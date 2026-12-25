@@ -68,7 +68,7 @@ public sealed partial class SettingsViewModel
     /// 下一次「保存设置」就会把界面上的旧值原样写回磁盘，把刚生效的外部修改或默认值覆盖掉。
     /// </para>
     /// </summary>
-    // 字段在声明处已初始化为空串；回填后由 OnPropertiesChanged 通知界面，无需 MemberNotNull
+    /// <remarks>字段在声明处已初始化为空串；回填后由 <c>OnPropertiesChanged</c> 通知界面，无需 <c>MemberNotNull</c>。</remarks>
     private void LoadFromOptions()
     {
         AppOptions options = _core.Options;

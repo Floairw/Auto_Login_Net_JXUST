@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window, ITrayShellHost
     private bool _activateRetryHooked;
     private DispatcherQueueTimer? _trayPromotionTimer;
 
+    /// <summary>创建主窗口，并初始化主题、外壳导航、托盘与窗口事件。</summary>
     /// <param name="enableTray">是否创建托盘图标。</param>
     /// <param name="startHidden">是否启动即藏进托盘（开机自启且勾选了「最小化到托盘」时使用）。</param>
     public MainWindow(bool enableTray = true, bool startHidden = false)

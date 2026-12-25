@@ -39,6 +39,7 @@ public sealed class AppServices : IAppServices, IDisposable
     /// <summary>进程级取消源：进程退出时取消，通知在飞的登录、注销与下载尽快结束。</summary>
     private readonly CancellationTokenSource _lifetimeCts = new();
 
+    /// <summary>构造应用服务集合：准备目录、迁移旧数据、加载配置，并初始化日志与各业务服务。</summary>
     /// <param name="enableHotReload">
     /// 命令行模式传 false：一次性的命令不需要监听配置变化，
     /// 也能避免与正在运行的图形实例重复监听同一批文件。

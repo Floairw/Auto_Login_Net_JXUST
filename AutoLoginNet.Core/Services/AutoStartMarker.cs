@@ -10,7 +10,7 @@ namespace AutoLoginNet.Services;
 /// 顶层 + 显式 <see cref="JsonPropertyNameAttribute"/> 让键名不再依赖命名策略。
 /// </para>
 /// <para>
-/// <see cref="TaskName"/> 故意<b>不设</b>初始化器：反序列化失败时它会是 null，
+/// <see cref="TaskName"/> 故意不设初始化器：反序列化失败时它会是 null，
 /// 调用方必须显式兜底，从而不会掩盖问题。
 /// </para>
 /// </summary>

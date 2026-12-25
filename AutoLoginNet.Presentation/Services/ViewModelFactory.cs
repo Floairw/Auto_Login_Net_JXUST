@@ -20,6 +20,7 @@ public sealed class ViewModelFactory : IViewModelFactory
     /// <summary>全局网络连接状态：与外壳侧栏共用同一实例。</summary>
     private readonly ConnectivityViewModel _connectivity;
 
+    /// <summary>构造视图模型工厂并保存聚合服务与全局连接状态。</summary>
     /// <param name="services">组合根暴露的聚合服务集合（只是一个门面，这里按职责拆开保存）。</param>
     /// <param name="connectivity">全局网络连接状态，必须与外壳侧栏是同一份实例。</param>
     public ViewModelFactory(IAppServices services, ConnectivityViewModel connectivity)

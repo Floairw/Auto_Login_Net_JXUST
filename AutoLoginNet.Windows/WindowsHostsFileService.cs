@@ -10,7 +10,7 @@ namespace AutoLoginNet.Windows;
 /// Windows hosts 文件读写实现。
 /// <para>
 /// 安全约束（改坏 hosts 会影响整机域名解析，因此格外保守）：
-/// 1) 只维护带哨兵注释的托管区块，<b>绝不触碰用户手写的任何条目</b>，多个托管块互不影响；
+/// 1) 只维护带哨兵注释的托管区块，绝不触碰用户手写的任何条目，多个托管块互不影响；
 /// 2) 内容有变化时先把原文件备份到数据目录，文件名带时间戳；内容没变化既不写也不备份，与已有备份相同则复用旧备份；
 /// 3) 写入后读回校验，校验不过立刻用原内容回滚；
 /// 4) 保留原文件的换行风格与原有编码（UTF-8 BOM 保留；ANSI/GBK 等非 UTF-8 文件按原始字节保真写回）。
@@ -18,7 +18,7 @@ namespace AutoLoginNet.Windows;
 /// <para>
 /// 为什么不走「同目录临时文件 + 改名替换」：<c>drivers\etc</c> 目录里对 hosts 做同目录改名，
 /// 会被安全软件的 HIPS 驱动拦截并返回 <c>Access denied</c>——火绒实测如此。
-/// 因此临时文件写在<b>备份目录</b>（不同目录，不受那条规则限制），写完落盘后优先用
+/// 因此临时文件写在备份目录（不同目录，不受那条规则限制），写完落盘后优先用
 /// <c>File.Replace</c>（Win32 <c>ReplaceFile</c>）替换目标，保留 hosts 原有的 ACL 与属性；
 /// 跨卷、平台不支持或替换失败时退回改名覆盖。同卷替换是原子的，中途崩溃不会留下 0 字节的 hosts。
 /// </para>
@@ -55,6 +55,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
     /// <summary>串行化所有 hosts 写入：自动暂停/恢复与界面手动开关可能同时到达。</summary>
     private readonly SemaphoreSlim _writeGate = new(1, 1);
 
+    /// <summary>创建 hosts 文件服务实例；未指定路径与备份目录时使用默认位置。</summary>
     /// <param name="backupDirectory">
     /// 备份目录，默认 <see cref="AppPaths.BackupDirectory"/>（安装目录下的 Backup）；
     /// 测试与便携部署可指向别处，避免污染真实数据。

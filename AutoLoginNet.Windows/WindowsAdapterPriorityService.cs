@@ -8,7 +8,7 @@ namespace AutoLoginNet.Network;
 /// <summary>
 /// 基于 <c>netsh</c> 的接口跃点（metric）与 IPv4 默认路由跃点读写实现。
 /// <para>
-/// 为什么必须同时改<b>两套</b>跃点（真机实测证据）：
+/// 为什么必须同时改两套跃点（真机实测证据）：
 /// 只改接口跃点时，以太网 2 的接口跃点已经变成 10、WLAN 变成 9000，但
 /// <c>Find-NetRoute 8.8.8.8</c> / <c>Test-NetConnection</c> 仍然走 WLAN——
 /// <c>Get-NetRoute 0.0.0.0/0</c> 显示 WLAN 的默认路由跃点是 0、以太网 2 的是 25，
@@ -19,7 +19,7 @@ namespace AutoLoginNet.Network;
 /// </para>
 /// <para>
 /// 其余取舍：
-/// 1) 网卡与下一跳都只作为<b>单独一个 argv</b> 传入（名称可含空格、括号），由 .NET 负责加引号，不手工拼命令行；
+/// 1) 网卡与下一跳都只作为单独一个 <c>argv</c> 传入（名称可含空格、括号），由 .NET 负责加引号，不手工拼命令行；
 /// 2) 写入后立即回读并逐项比对（接口一套、路由一套），只有真正生效才报告成功；
 /// 3) 路由跃点用 <c>store=active</c> 写入：只改当前运行配置、不写持久化注册表，重启后由 DHCP 重新生成默认路由，
 ///    不会在系统里留下难清理的改动，与「可随时恢复」的定位一致；
@@ -85,7 +85,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
 
     /// <summary>
     /// 测试用构造：注入命令执行器，单元测试就能完整验证「发什么命令、失败怎么回滚」，
-    /// 而<b>不必真的执行 netsh set</b>（那会改动运行测试的机器的网络设置）。
+    /// 而不必真的执行 <c>netsh set</c>（那会改动运行测试的机器的网络设置）。
     /// </summary>
     internal WindowsAdapterPriorityService(
         ILogService log,
@@ -839,7 +839,7 @@ public sealed class WindowsAdapterPriorityService : IAdapterPriorityService
         return AdapterPriorityOutcome.Failure(message);
     }
 
-    /// <summary>恢复失败后的收尾：回滚本次已恢复的接口与路由，但<b>保留</b>快照供重试。</summary>
+    /// <summary>恢复失败后的收尾：回滚本次已恢复的接口与路由，但保留快照供重试。</summary>
     private async Task<AdapterPriorityOutcome> FailRestoreWithRollbackAsync(
         string reason,
         IReadOnlyList<AdapterMetricChange> appliedInterfaces,

@@ -5,10 +5,12 @@ using AutoLoginNet.Services;
 
 namespace AutoLoginNet.Tests;
 
-// 视图模型测试共用的小替身。
-// 整个 IAppServices 的实现已按小接口拆分到 FakeServices.cs；
-// 这里只保留与具体业务无关的叶子替身（通知、界面、登录、自启、网络探测）。
-
+/// <summary>记录通知调用的通知服务替身。</summary>
+/// <remarks>
+/// 视图模型测试共用的小替身。
+/// 整个 IAppServices 的实现已按小接口拆分到 FakeServices.cs；
+/// 这里只保留与具体业务无关的叶子替身（通知、界面、登录、自启、网络探测）。
+/// </remarks>
 internal sealed class FakeNotificationService : INotificationService
 {
     public List<(string Title, string Message, NotificationLevel Level)> Notifications { get; } = new();

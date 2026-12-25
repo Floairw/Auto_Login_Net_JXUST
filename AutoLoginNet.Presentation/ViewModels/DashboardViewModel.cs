@@ -80,8 +80,6 @@ public sealed partial class DashboardViewModel : ObservableObject
         RefreshSessionProperties();
     }
 
-    // ---------------- 会话状态 ----------------
-
     /// <summary>
     /// 是否已有可展示的操作结果。注销成功后 <see cref="Stage"/> 会回到 Idle，
     /// 只看 Stage 会让提示条当场消失，用户看不到「已注销」的结论。
@@ -147,8 +145,6 @@ public sealed partial class DashboardViewModel : ObservableObject
             : $"{duration.Minutes} 分 {duration.Seconds:00} 秒";
     }
 
-    // ---------------- 开机自启 ----------------
-
     /// <summary>是否已启用开机自启。</summary>
     [ObservableProperty]
     private bool _autoStartEnabled;
@@ -204,8 +200,6 @@ public sealed partial class DashboardViewModel : ObservableObject
             ? (enabled ? "已注册「登录时」触发的高优先级计划任务。" : "已移除开机自启计划任务。")
             : _core.AutoStart.LastError ?? "未知错误";
     }
-
-    // ---------------- 账号与表单 ----------------
 
     [ObservableProperty]
     private string _userName = string.Empty;

@@ -66,7 +66,7 @@ public sealed class AppOptions
     /// <summary>
     /// 登录请求的查询串（不含前导 <c>?</c>），已对账号与密码做 URL 编码。
     /// <para>
-    /// 实测结论：本校园网 ePortal 的 <c>/eportal/portal/login</c> <b>只从查询串读取账号</b>，
+    /// 实测结论：本校园网 ePortal 的 <c>/eportal/portal/login</c> 只从查询串读取账号，
     /// 完全不解析 POST body（把账号放在 body 里会得到「无法获取用户认证账号！」）。
     /// 密码同样需要出现在查询串中，否则返回「无法获取用户认证密码！」。
     /// 因此这里把两者都编码进查询串——这是服务器端的既有约定，客户端没有别的选择。

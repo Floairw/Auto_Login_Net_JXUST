@@ -59,6 +59,7 @@ public sealed class UdpAddressResolver : IDnsAResolver
     /// <summary>缓存上限（秒）；内部可见以便单元测试断言构造参数。</summary>
     internal int CacheSeconds => _cacheSeconds;
 
+    /// <summary>用 DNS 服务器列表、查询超时与缓存上限构造解析器。</summary>
     /// <param name="servers">DNS 服务器地址列表；为空时使用默认的 223.5.5.5 与 114.114.114.114。</param>
     /// <param name="timeoutMs">单台服务器查询超时（毫秒）。</param>
     /// <param name="cacheSeconds">缓存最长保留秒数；与实际应答 TTL 取小值。</param>

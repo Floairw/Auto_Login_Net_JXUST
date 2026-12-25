@@ -12,8 +12,6 @@ public sealed class UpdateCheckerTests
     /// <summary>下载器只放行 GitHub 域名，用例里的合法地址统一用它。</summary>
     private const string GitHubAssetUrl = "https://github.com/Floairw/Auto_Login_Net_JXUST/releases/download/v2.2.0.5/app.msi";
 
-    // ---------------- 版本比较 ----------------
-
     [TestMethod]
     [DataRow("2.2.0.4", "v2.2.0.5", 1)]
     [DataRow(CurrentVersion, "2.2.1.0", 1)]
@@ -36,8 +34,6 @@ public sealed class UpdateCheckerTests
         Assert.IsNull(VersionComparer.Compare("2.2.0.4", "latest"));
         Assert.IsNull(VersionComparer.Compare(string.Empty, "2.2.0.5"));
     }
-
-    // ---------------- 检查服务 ----------------
 
     [TestMethod]
     public async Task CheckAsync_NewRelease_ReportsUpdate()
@@ -258,8 +254,6 @@ public sealed class UpdateCheckerTests
 
     private static string Json(string tag, bool prerelease = false, bool draft = false)
         => $"{{\"tag_name\":\"{tag}\",\"prerelease\":{(prerelease ? "true" : "false")},\"draft\":{(draft ? "true" : "false")}}}";
-    // ---------------- 安装包资产选择与下载 ----------------
-
     [TestMethod]
     public async Task CheckAsync_ReleaseWithAssets_PrefersBundledInstaller()
     {

@@ -7,8 +7,8 @@ namespace AutoLoginNet.Auth;
 /// <summary>
 /// Dr.COM ePortal 认证实现。
 /// <para>
-/// <b>实测得出的调用约定</b>：本校园网门户的 <c>/eportal/portal/login</c> 只从
-/// <b>查询串</b>读取账号与密码，完全不解析 POST body。曾经把凭据放进 POST body，
+/// 实测得出的调用约定：本校园网门户的 <c>/eportal/portal/login</c> 只从
+/// 查询串读取账号与密码，完全不解析 POST body。曾经把凭据放进 POST body，
 /// 服务器会直接返回 <c>{"result":0,"msg":"无法获取用户认证账号！"}</c>——这正是之前
 /// 登录失败的原因。因此现在账号与密码都编码进查询串（见
 /// <see cref="Configuration.AppOptions.BuildLoginQuery"/>），密码的泄漏面由日志脱敏收敛。

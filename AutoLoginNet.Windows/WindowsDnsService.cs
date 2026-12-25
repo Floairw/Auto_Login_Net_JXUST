@@ -10,8 +10,8 @@ namespace AutoLoginNet.Network;
 /// 基于 <c>netsh</c> 的 DNS 读写实现。
 /// <para>
 /// 两个关键取舍：
-/// 1) 网卡只用 <b>名称</b> 定位。实测 <c>netsh interface ipv4 show|set dnsservers</c>
-///    <b>不接受</b> <c>idx=</c> 参数（会直接报 “'idx' is not a valid argument”），
+/// 1) 网卡只用名称定位。实测 <c>netsh interface ipv4 show|set dnsservers</c>
+///    不接受 <c>idx=</c> 参数（会直接报 “'idx' is not a valid argument”），
 ///    只接受位置参数形式的接口名。名称单独作为 argv 传参即可，由 .NET 负责加引号，
 ///    因此不需要也不应该手工拼接引号。
 /// 2) 写入后立即回读并比对完整地址列表（命令成功、静态配置、数量与每一项都与期望一致），
@@ -52,6 +52,7 @@ public sealed class WindowsDnsService : IDnsService
     /// <summary>PowerShell 脚本执行器；参数走环境变量，测试可注入并断言脚本与环境变量。</summary>
     private readonly Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>> _runPowerShellScriptAsync;
 
+    /// <summary>创建使用默认命令执行器的 DNS 服务实例；候选提供商可由配置层注入。</summary>
     /// <param name="providers">
     /// 候选 DNS 提供商；未注入时使用配置层内置列表，组合根按 dns.yaml 注入自定义列表。
     /// </param>
@@ -66,7 +67,7 @@ public sealed class WindowsDnsService : IDnsService
 
     /// <summary>
     /// 测试用构造：注入命令执行器，单元测试就能验证「写失败恢复原值、复位后回读确认」，
-    /// 而<b>不必真的改动机器网络设置</b>。
+    /// 而不必真的改动机器网络设置。
     /// </summary>
     internal WindowsDnsService(
         INetworkAdapterResolver resolver,
@@ -109,7 +110,7 @@ public sealed class WindowsDnsService : IDnsService
 
     /// <summary>
     /// 读取当前 DNS：命令是否成功、解析出的配置（<c>Value</c> 为 null 表示没有配置），
-    /// 以及<b>完整</b>的地址列表（<c>Value</c> 只装得下主备两条，回滚需要全部）。
+    /// 以及完整的地址列表（<c>Value</c> 只装得下主备两条，回滚需要全部）。
     /// </summary>
     internal readonly record struct DnsProbeResult(bool CommandSucceeded, DnsPair? Value, IReadOnlyList<string> Addresses);
 
@@ -507,7 +508,7 @@ public sealed class WindowsDnsService : IDnsService
     }
 
     /// <summary>
-    /// 备用路径：DnsClient 模块的 cmdlet，按接口<b>索引</b>寻址，
+    /// 备用路径：DnsClient 模块的 cmdlet，按接口索引寻址，
     /// 与 netsh 完全独立——两者同时失效的概率极低。
     /// <para>
     /// 脚本正文固定不变，索引与地址经环境变量传入：命令行里不出现任何外部数据，
