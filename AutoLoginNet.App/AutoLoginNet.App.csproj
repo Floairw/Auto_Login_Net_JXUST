@@ -33,7 +33,7 @@
     <Nullable>enable</Nullable>
 
     <!--
-      仅保留简体中文（用户要求：程序去除多语言支持）。
+      仅保留简体中文。
       本项目是 exe，中性资源本来就直接嵌在主程序集里，本属性防的是两个坑：
       1. 将来加 .resx/.resw 时，那些附属资源程序集会按系统语言去找，本属性把它们钉死在 zh-Hans；
       2. 依赖项自带的附属资源程序集（若将来引入）同样只留简体中文，发布目录不会再冒出别的语言目录。
@@ -54,11 +54,10 @@
       InformationalVersion；打包脚本用 InformationalVersion 作产物文件名（AutoLoginNet-2.0.9.5.dev-was-fd-x64.msi），
       用 Version 写 MSI（ARP 里显示 2.0.9.5）——两者自动对应，不会写出 WiX 编不过的包。
     -->
-    <Version>2.3.0.4</Version>
-    <!-- AssemblyVersion/FileVersion 最多 4 段：2.1.0.1 已经是四段，不能再补 .0 -->
-    <AssemblyVersion>2.3.0.4</AssemblyVersion>
-    <FileVersion>2.3.0.4</FileVersion>
-    <InformationalVersion>2.3.0.4</InformationalVersion>
+    <Version>2.3.1.0</Version>
+    <AssemblyVersion>2.3.1.0</AssemblyVersion>
+    <FileVersion>2.3.1.0</FileVersion>
+    <InformationalVersion>2.3.1.0</InformationalVersion>
     <!-- 别让 SDK 往 InformationalVersion 后面追加 "+<git sha>"，否则界面会显示 2.1.0.1.dev+81fbfa3 -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>校园网认证客户端</Product>
