@@ -40,5 +40,6 @@
 ## 4. 使用与维护
 
 - 在网络工具页打开「Qoder CN」开关；若 Qoder CN 客户端或 CLI 已在运行，重启它让新连接生效（该功能依赖本程序保持运行，并遵循校园网环境守卫与退出清理规则）。
+- hosts 托管块含中文注释：只有带 UTF-8 BOM 的 hosts 才会被中文系统（CP936）的解析器采用。无 BOM 时文件看似写入成功，但系统仍把域名解析到公网地址，表现为 Qoder CN 依旧连接超时；当前版本写入时自动补 BOM，旧版本写出的无 BOM 托管块需用新版本重新开关一次 SNI 修复。
 - 默认上游写在 `sni-fix.yaml` 的 `qoder-cn` 分组：改 `fallbackIp` 即可更换可达入口；`preferFallbackIp: true` 时必须填写合法 IP，配置体检会拦截空值。
 - 若某天这些 GA IP 也不可达，可用上文 ECS 方法重新获取当前地域外的入口 IP 并更新 `fallbackIp`；不要接管 `static`/`download` 等可达 CDN 域名。

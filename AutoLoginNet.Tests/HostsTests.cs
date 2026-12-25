@@ -421,11 +421,15 @@ public sealed class WindowsHostsFileServiceTests
         Assert.IsTrue(applied.Success, applied.Message);
         Assert.AreEqual(HostsState.Applied, applied.State);
 
-        string content = await File.ReadAllTextAsync(hostsPath);
+        byte[] appliedBytes = await File.ReadAllBytesAsync(hostsPath);
+        CollectionAssert.AreEqual(
+            new byte[] { 0xEF, 0xBB, 0xBF },
+            appliedBytes[..3],
+            "含中文托管块的 UTF-8 hosts 必须带 BOM，否则中文系统 DNS 客户端不采用托管块");
+        string content = Encoding.UTF8.GetString(appliedBytes);
         Assert.IsTrue(content.Contains("127.0.0.1 localhost", StringComparison.Ordinal), "用户条目必须保留");
         Assert.IsTrue(content.Contains("jw.jxust.edu.cn", StringComparison.Ordinal));
         Assert.IsTrue(content.Contains("2001:250:6c0b:6010::10:50", StringComparison.Ordinal), "IPv6 规则也要写入");
-        Assert.IsFalse(content.StartsWith('\uFEFF'), "hosts 文件不应带 BOM");
 
         // 重复注入保持幂等
         await service.ApplyAsync();
@@ -440,6 +444,33 @@ public sealed class WindowsHostsFileServiceTests
         string final = await File.ReadAllTextAsync(hostsPath);
         Assert.IsFalse(final.Contains("jw.jxust.edu.cn", StringComparison.Ordinal));
         Assert.IsTrue(final.Contains("127.0.0.1 localhost", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task Apply_Utf8NoBomManagedBlock_AddsBom()
+    {
+        using var dir = new TempDirectory();
+        string hostsPath = dir.File("hosts");
+        var options = new AppOptions();
+        options.Normalize();
+        var service = new WindowsHostsFileService(options, new RecordingLogService(), hostsPath, dir.Path);
+
+        // 旧版写入的托管块：文本与配置一致，但整份文件是无 BOM 的 UTF-8，系统解析器会忽略该块。
+        string legacyContent = HostsFile.ApplyBlock("127.0.0.1 localhost\r\n", HostsBlocks.Campus, service.DefaultEntries);
+        await File.WriteAllBytesAsync(hostsPath, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(legacyContent));
+
+        HostsApplyResult applied = await service.ApplyAsync();
+
+        Assert.IsTrue(applied.Success, applied.Message);
+        byte[] after = await File.ReadAllBytesAsync(hostsPath);
+        CollectionAssert.AreEqual(
+            new byte[] { 0xEF, 0xBB, 0xBF },
+            after[..3],
+            "文本未变但缺少 BOM 的旧托管块应补写 BOM");
+        Assert.IsFalse(string.IsNullOrEmpty(applied.BackupPath), "补写 BOM 前必须留下备份");
+
+        HostsApplyResult second = await service.ApplyAsync();
+        Assert.AreEqual(string.Empty, second.BackupPath, "补写 BOM 后重复应用不应再重写");
     }
 
     [TestMethod]
@@ -931,7 +962,7 @@ public sealed class WindowsHostsFileServiceTests
     {
         using var dir = new TempDirectory();
         string hostsPath = dir.File("hosts");
-        await File.WriteAllTextAsync(hostsPath, "# 用户条目\r\n127.0.0.1 localhost\r\n");
+        await File.WriteAllTextAsync(hostsPath, "# user comment\r\n127.0.0.1 localhost\r\n");
 
         var service = new WindowsHostsFileService(new AppOptions(), new RecordingLogService(), hostsPath, dir.Path);
 
@@ -1279,4 +1310,3 @@ public sealed class HostsDualBlockTests
         Assert.IsFalse(shrunk.Contains("dns.qq.com", StringComparison.Ordinal), "取消的分组域名必须从托管块中消失");
     }
 }
-

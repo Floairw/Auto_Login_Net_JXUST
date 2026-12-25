@@ -13,7 +13,7 @@ namespace AutoLoginNet.Windows;
 /// 1) 只维护带哨兵注释的托管区块，绝不触碰用户手写的任何条目，多个托管块互不影响；
 /// 2) 内容有变化时先把原文件备份到数据目录，文件名带时间戳；内容没变化既不写也不备份，与已有备份相同则复用旧备份；
 /// 3) 写入后读回校验，校验不过立刻用原内容回滚；
-/// 4) 保留原文件的换行风格与原有编码（UTF-8 BOM 保留；ANSI/GBK 等非 UTF-8 文件按原始字节保真写回）。
+/// 4) 保留原文件的换行风格；UTF-8 按内容选 BOM（含非 ASCII 带 BOM，纯 ASCII 不带）；ANSI/GBK 等非 UTF-8 文件按原始字节保真写回。
 /// </para>
 /// <para>
 /// 为什么不走「同目录临时文件 + 改名替换」：<c>drivers\etc</c> 目录里对 hosts 做同目录改名，
@@ -48,6 +48,12 @@ public sealed class WindowsHostsFileService : IHostsFileService
     private readonly AppOptions _options;
     private readonly ILogService _log;
     private readonly string _backupDirectory;
+
+    /// <summary>带 BOM 的 UTF-8：中文系统（CP936）的 hosts 解析器只识别带 BOM 的非 ASCII UTF-8 内容。</summary>
+    private static readonly Encoding Utf8WithBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+
+    /// <summary>无 BOM 的 UTF-8：纯 ASCII 的 hosts 保持该形式，还原后不多出 BOM。</summary>
+    private static readonly Encoding Utf8WithoutBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>「hosts 疑似被外部截断」是否已告警：状态是轮询的，同一问题只提示一次。</summary>
     private int _truncationWarned;
@@ -471,11 +477,14 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
             // 写入编码可能无法表示托管块里的字符（Latin1 回退时中文注释会被替换成 '?'）：
             // 先按写入编码归一化，保证「内容是否变化」的判断与磁盘字节一致，重复应用不会每次重写。
-            updated = NormalizeForEncoding(updated, encoding);
+            Encoding writeEncoding = SelectWriteEncoding(updated, encoding);
+            updated = NormalizeForEncoding(updated, writeEncoding);
+            byte[] updatedBytes = EncodeContent(updated, writeEncoding);
 
             // 内容本来就一致：既不需要备份，也不需要重写文件。
             // 否则用户每次点「开启/关闭」都会堆一份内容相同的备份。
-            if (string.Equals(updated, original, StringComparison.Ordinal))
+            // 按写入字节比较：文本相同但需要补 BOM 的旧文件也必须真正重写。
+            if (updatedBytes.SequenceEqual(originalBytes))
             {
                 _log.Info($"{action} hosts 托管块：内容没有变化，跳过写入与备份", "HOSTS");
                 // 文件本来就对，但解析缓存里可能还留着旧地址，照样刷一次
@@ -497,11 +506,10 @@ public sealed class WindowsHostsFileService : IHostsFileService
             string backupPath = createdBackup;
 
             _log.Debug(
-                $"{action} hosts 托管块：{expectedEntries.Count} 条规则，{original.Length} 字符 → {updated.Length} 字符，编码 {encoding.WebName}，备份 {backupPath}",
+                $"{action} hosts 托管块：{expectedEntries.Count} 条规则，{original.Length} 字符 → {updated.Length} 字符，编码 {writeEncoding.WebName}，备份 {backupPath}",
                 "HOSTS");
 
             step = "写入 hosts 文件";
-            byte[] updatedBytes = EncodeContent(updated, encoding);
             try
             {
                 await WriteContentAsync(updatedBytes, cancellationToken).ConfigureAwait(false);
@@ -557,6 +565,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
     /// 非 UTF-8 字节变成 U+FFFD，再按 UTF-8 写回就会永久丢失用户原有字节（典型是中文注释）。
     /// 判定顺序：有 UTF-8 BOM 按带 BOM 的 UTF-8 解码；无 BOM 先按严格 UTF-8 解码；
     /// 严格解码失败则回退 Latin1（ISO-8859-1，字节 1:1 映射），写回时逐字节还原。
+    /// 无 BOM UTF-8 是否在写回时补 BOM 由 <see cref="SelectWriteEncoding"/> 决定。
     /// </para>
     /// </summary>
     private async Task<(string Content, byte[] Bytes, Encoding WriteEncoding)> ReadContentAsync(
@@ -573,8 +582,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
 
         if (hasBom)
         {
-            var utf8WithBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
-            return (utf8WithBom.GetString(bytes, bom.Length, bytes.Length - bom.Length), bytes, utf8WithBom);
+            return (Utf8WithBom.GetString(bytes, bom.Length, bytes.Length - bom.Length), bytes, Utf8WithBom);
         }
 
         var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -589,7 +597,7 @@ public sealed class WindowsHostsFileService : IHostsFileService
     }
 
     /// <summary>
-    /// 按读取时判定的编码生成完整写入字节（UTF-8 无 BOM 保持无 BOM，带 BOM 的补回 BOM，
+    /// 按选定编码生成完整写入字节（带 BOM 的编码补回 BOM，
     /// 非 UTF-8（Latin1 回退）逐字节还原用户原有字节）。
     /// </summary>
     private static byte[] EncodeContent(string content, Encoding encoding)
@@ -616,6 +624,22 @@ public sealed class WindowsHostsFileService : IHostsFileService
         byte[] bytes = EncodeContent(content, encoding);
         byte[] preamble = encoding.GetPreamble();
         return encoding.GetString(bytes, preamble.Length, bytes.Length - preamble.Length);
+    }
+
+    /// <summary>
+    /// 选择逐字节写入编码：UTF-8 内容含非 ASCII 字符时用带 BOM 的 UTF-8，纯 ASCII 用无 BOM UTF-8；
+    /// 非 UTF-8 保持原编码。
+    /// Windows 中文系统按 ANSI 读取无 BOM hosts，遇到托管块里的 UTF-8 中文注释后不采用该块及后续映射，
+    /// 表现为 hosts 写入成功但客户端仍连原地址；含中文注释的托管块必须带 BOM 才会被系统采用。
+    /// </summary>
+    private static Encoding SelectWriteEncoding(string content, Encoding readEncoding)
+    {
+        if (readEncoding.CodePage != Encoding.UTF8.CodePage)
+        {
+            return readEncoding;
+        }
+
+        return content.Any(c => c > 0x7F) ? Utf8WithBom : Utf8WithoutBom;
     }
 
     /// <summary>
