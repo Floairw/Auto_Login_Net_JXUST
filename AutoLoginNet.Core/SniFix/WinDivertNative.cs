@@ -77,6 +77,14 @@ internal static class WinDivertNative
         out uint sendLength,
         IntPtr address);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool WinDivertHelperCalcChecksums(
+        byte[] packet,
+        uint packetLength,
+        IntPtr address,
+        ulong flags);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool WinDivertClose(IntPtr handle);

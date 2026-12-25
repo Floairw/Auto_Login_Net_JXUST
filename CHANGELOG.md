@@ -10,11 +10,12 @@ v2.0 是一次彻底重构。
 
 ### 新增
 
-- **Qoder CN 修复**：抓包确认默认 GA 入口在 TCP SYN 阶段无应答后，新增 `qoder-cn` 分组与网络工具页开关；域名表支持 `preferFallbackIp` 固定走 `fallbackIp`（默认 `120.24.46.217`），由现有分片代理接管 `gateway.qoder.com.cn`、`openapi.qoder.com.cn`、`api.qoder.com.cn`、`qoder.com.cn`、`www.qoder.com.cn`、`qoder.cn`、`www.qoder.cn`、`mobile.qoder.cn`；配置体检校验固定入口必须有合法地址；配置测试覆盖默认值与 `sni-fix.yaml` 往返。
+- **Qoder CN 修复**：抓包确认默认 GA 入口在 TCP SYN 阶段无应答；新增 `qoder-cn` 分组与网络工具页开关，hosts 域名表支持 `preferFallbackIp` 固定走 `fallbackIp`（默认 `120.24.46.217`）。由于 Qoder CN 解析器绕过 hosts，且本机 DNS Client 未重新加载新增 hosts 映射，实际修复由 `QoderCnRedirector`（WinDivert）将发往 `47.116.142.188`、`8.153.206.47` 的 TCP 443 流量改写到可达入口并还原回包；随 Qoder CN 分组启停，界面状态显示重定向层。
 
 ### 修复
 
-- **hosts 中文托管块不生效**：旧版在托管块行尾写中文注释，Windows hosts 解析器遇到非 ASCII 字节后不采用该块及后续映射（补 UTF-8 BOM 仍无效），表现为 SNI 修复写入成功但系统仍解析到原地址；Qoder CN 开关开启后模型列表仍加载失败即由此导致。托管块改为只写 ASCII 的 IP 与域名、不写行尾注释；UTF-8 输出按内容选 BOM（含非 ASCII 带 BOM、纯 ASCII 无 BOM），重写旧中文块时去掉残留 BOM；测试用例由 592 增至 593。
+- **Qoder CN 仍连接超时**：hosts 的纯 ASCII 化/去 BOM 不能解决 Qoder CN 自行解析并固定公网 IP 的问题；增加不依赖 DNS/hosts 的 WinDivert 目标 IP 重定向与入站还原（显式重算校验和），保留 hosts 分片代理作为 hosts 生效环境的备用路径。
+- **hosts 中文托管块不生效**：旧版在托管块行尾写中文注释，Windows hosts 解析器遇到非 ASCII 字节后不采用该块及后续映射（补 UTF-8 BOM 仍无效），表现为 SNI 修复写入成功但系统仍解析到原地址。托管块改为只写 ASCII 的 IP 与域名、不写行尾注释；UTF-8 输出按内容选 BOM（含非 ASCII 带 BOM、纯 ASCII 无 BOM），重写旧中文块时去掉残留 BOM；测试用例由 592 增至 593。
 - **UU 协议伪装**：TCP 首包拆分中途异常时，只有尚未发出任何分段才补发原包；已发出分段后不再补发整包，避免上游收到重复字节。
 - **配置热重载**：自写抑制窗口内按写入后的内容快照比对，不再丢弃真实外部修改；读取失败保留待处理并自动重试（连续失败日志节流）。
 - **配置加载失败可见**：损坏或不可读的 YAML 以错误级问题进入体检与日志；重新加载失败时保留运行配置并提示原因，恢复默认值后重新加载失败也会提示。

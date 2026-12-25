@@ -6,15 +6,15 @@ using AutoLoginNet.SniFix;
 namespace AutoLoginNet.Presentation.Services;
 
 /// <summary>
-/// 游戏平台 SNI 修复的本机服务：按开关维护「TLS 分片代理 + UU 协议伪装」的生命周期。
+/// 网络 SNI 修复的本机服务：按开关维护「TLS 分片代理 + UU 协议伪装 + Qoder CN 入口重定向」的生命周期。
 /// <para>
 /// 职责边界：按分组启动/重启/停止本机代理，并在需要时把 hosts 托管块与代理状态一起改写；
 /// 写入走调用方传入的 IHostsFileService（应用清单为 requireAdministrator，进程始终以管理员身份运行）。
 /// </para>
 /// <para>
-/// 两层是互补的：TLS 分片代理处理 443 上的 SNI 阻断；UU 协议伪装处理 8764/8080 等
-/// 私有协议与 UDP 节点探测。后者依赖 WinDivert 驱动，可能被安全软件拦截，
-/// 因此启动失败时降级为「仅 TLS 层」，不影响已可用的部分。
+/// 各层是互补的：TLS 分片代理处理 443 上的 SNI 阻断；UU 协议伪装处理 8764/8080 等
+/// 私有协议与 UDP 节点探测；Qoder CN 入口重定向处理 TCP SYN 即被丢弃、且客户端自行固定 IP 的入口阻断。
+/// 后两层依赖 WinDivert 驱动，可能被安全软件拦截，启动失败时记录原因并降级，不影响已可用的部分。
 /// </para>
 /// <para>
 /// 两者都跟随应用进程运行：进程退出即消失，不注册计划任务、不残留后台进程与驱动。
@@ -31,6 +31,7 @@ public sealed class SniFixService : IAsyncDisposable
 
     private SniFragmentProxy? _proxy;
     private UuProtocolDisguiser? _disguiser;
+    private QoderCnRedirector? _qoderRedirector;
     private IReadOnlyList<SniFixGroup> _activeGroups = Array.Empty<SniFixGroup>();
 
     public SniFixService(AppOptions options, ILogService log)
@@ -81,6 +82,15 @@ public sealed class SniFixService : IAsyncDisposable
     /// <summary>协议伪装不可用的原因（正常时为 null）。</summary>
     public string? DisguiseError { get; private set; }
 
+    /// <summary>Qoder CN 入口重定向层是否在运行（WinDivert）。</summary>
+    public bool IsQoderRedirectRunning => _qoderRedirector?.IsRunning == true;
+
+    /// <summary>Qoder CN 入口重定向已改写的出站报文数。</summary>
+    public long QoderRedirectedOutboundPackets => _qoderRedirector?.RewrittenOutboundPackets ?? 0;
+
+    /// <summary>Qoder CN 入口重定向不可用的原因（正常时为 null）。</summary>
+    public string? QoderRedirectError { get; private set; }
+
     /// <summary>设置里的分组开关。</summary>
     public SniFixOptions Settings => _options.SniFix;
 
@@ -130,6 +140,12 @@ public sealed class SniFixService : IAsyncDisposable
             if (groups.Contains(SniFixGroup.UuAccelerator))
             {
                 await StartDisguiserCoreAsync().ConfigureAwait(false);
+            }
+
+            // Qoder CN 的解析器直接按被阻断的公网 IP 建连，不经过系统 hosts；用 WinDivert 在网络层改写到可达入口
+            if (groups.Contains(SniFixGroup.QoderCn))
+            {
+                await StartQoderRedirectorCoreAsync().ConfigureAwait(false);
             }
         }
     }
@@ -324,6 +340,8 @@ public sealed class SniFixService : IAsyncDisposable
 
     private async Task StopProxyCoreAsync()
     {
+        await StopQoderRedirectorCoreAsync().ConfigureAwait(false);
+
         // 先停协议伪装：它依赖驱动，异常退出时也不该拖累 TLS 代理的停止流程
         await StopDisguiserCoreAsync().ConfigureAwait(false);
 
@@ -380,6 +398,47 @@ public sealed class SniFixService : IAsyncDisposable
         catch (Exception ex)
         {
             _log.Warn($"停止 UU 协议伪装失败：{ex.Message}", "SNI修复");
+        }
+    }
+
+    /// <summary>
+    /// 启动 Qoder CN 入口重定向。失败只降级并记录原因，不阻断已有代理与 hosts 流程。
+    /// </summary>
+    private async Task StartQoderRedirectorCoreAsync()
+    {
+        QoderRedirectError = null;
+
+        try
+        {
+            string targetIp = _options.SniFix.GetDomains(SniFixGroup.QoderCn)
+                .FirstOrDefault(d => string.Equals(d.Host, "gateway.qoder.com.cn", StringComparison.OrdinalIgnoreCase))?.FallbackIp
+                ?? QoderCnRedirector.DefaultTargetAddress;
+            _qoderRedirector ??= new QoderCnRedirector(_log, targetIp);
+            await _qoderRedirector.StartAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            QoderRedirectError = ex.Message;
+            _log.Warn($"Qoder CN 入口重定向不可用：{ex.Message}", "SNI修复");
+        }
+    }
+
+    private async Task StopQoderRedirectorCoreAsync()
+    {
+        QoderCnRedirector? redirector = _qoderRedirector;
+        _qoderRedirector = null;
+        if (redirector is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await redirector.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"停止 Qoder CN 入口重定向失败：{ex.Message}", "SNI修复");
         }
     }
 

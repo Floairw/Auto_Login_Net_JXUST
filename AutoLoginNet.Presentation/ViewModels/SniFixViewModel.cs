@@ -402,8 +402,8 @@ public sealed partial class SniFixViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 已接管时的状态说明：TLS 分片与协议伪装分开报数，便于判断卡在哪一层。
-    /// 两层解决的是不同层面的封锁，任一层失效都会让客户端出现不同症状。
+    /// 已接管时的状态说明：TLS 分片、协议伪装与 Qoder CN 入口重定向分开报数，便于判断卡在哪一层。
+    /// 各层解决不同层面的封锁，任一层失效都会让客户端出现不同症状。
     /// </summary>
     private string BuildAppliedStatus(int entryCount, string proxyText)
     {
@@ -427,7 +427,17 @@ public sealed partial class SniFixViewModel : ObservableObject
             disguise = "协议伪装层未运行。";
         }
 
-        return $"已接管 {entryCount} 个域名，{proxyText}。{tls}{disguise}"
+        string qoder = string.Empty;
+        if (_core.SniFix.EnabledGroups.Contains(SniFixGroup.QoderCn))
+        {
+            qoder = _core.SniFix.IsQoderRedirectRunning
+                ? $"Qoder CN 入口重定向运行中：已改写 {_core.SniFix.QoderRedirectedOutboundPackets} 个出站报文。"
+                : !string.IsNullOrEmpty(_core.SniFix.QoderRedirectError)
+                    ? "Qoder CN 入口重定向不可用：" + _core.SniFix.QoderRedirectError
+                    : "Qoder CN 入口重定向未运行。";
+        }
+
+        return $"已接管 {entryCount} 个域名，{proxyText}。{tls}{disguise}{qoder}"
             + "确保接管处于开启状态以及软件后台存在，否则修复失效";
     }
 }
