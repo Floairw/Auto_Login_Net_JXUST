@@ -13,7 +13,7 @@ namespace AutoLoginNet.Windows;
 /// 1) 只维护带哨兵注释的托管区块，绝不触碰用户手写的任何条目，多个托管块互不影响；
 /// 2) 内容有变化时先把原文件备份到数据目录，文件名带时间戳；内容没变化既不写也不备份，与已有备份相同则复用旧备份；
 /// 3) 写入后读回校验，校验不过立刻用原内容回滚；
-/// 4) 保留原文件的换行风格；UTF-8 按内容选 BOM（含非 ASCII 带 BOM，纯 ASCII 不带）；ANSI/GBK 等非 UTF-8 文件按原始字节保真写回。
+/// 4) 保留原文件的换行风格；UTF-8 按内容选 BOM（含非 ASCII 带 BOM，纯 ASCII 不带）；ANSI/GBK 等非 UTF-8 文件按原始字节保真写回。托管块条目只写 ASCII 的 IP 与域名。
 /// </para>
 /// <para>
 /// 为什么不走「同目录临时文件 + 改名替换」：<c>drivers\etc</c> 目录里对 hosts 做同目录改名，
@@ -49,10 +49,10 @@ public sealed class WindowsHostsFileService : IHostsFileService
     private readonly ILogService _log;
     private readonly string _backupDirectory;
 
-    /// <summary>带 BOM 的 UTF-8：中文系统（CP936）的 hosts 解析器只识别带 BOM 的非 ASCII UTF-8 内容。</summary>
+    /// <summary>带 BOM 的 UTF-8：用于保留或写回用户原有的非 ASCII 内容。</summary>
     private static readonly Encoding Utf8WithBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
 
-    /// <summary>无 BOM 的 UTF-8：纯 ASCII 的 hosts 保持该形式，还原后不多出 BOM。</summary>
+    /// <summary>无 BOM 的 UTF-8：纯 ASCII 的 hosts 保持该形式，托管块重写后不残留 BOM。</summary>
     private static readonly Encoding Utf8WithoutBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>「hosts 疑似被外部截断」是否已告警：状态是轮询的，同一问题只提示一次。</summary>
@@ -629,8 +629,8 @@ public sealed class WindowsHostsFileService : IHostsFileService
     /// <summary>
     /// 选择逐字节写入编码：UTF-8 内容含非 ASCII 字符时用带 BOM 的 UTF-8，纯 ASCII 用无 BOM UTF-8；
     /// 非 UTF-8 保持原编码。
-    /// Windows 中文系统按 ANSI 读取无 BOM hosts，遇到托管块里的 UTF-8 中文注释后不采用该块及后续映射，
-    /// 表现为 hosts 写入成功但客户端仍连原地址；含中文注释的托管块必须带 BOM 才会被系统采用。
+    /// 托管块自身只写 ASCII 的 IP 与域名；这里同时会把旧版写入中文注释后残留的 BOM 去掉，
+    /// 使当前 hosts 回到纯 ASCII，避免非 ASCII 行让系统解析器忽略后续映射。
     /// </summary>
     private static Encoding SelectWriteEncoding(string content, Encoding readEncoding)
     {

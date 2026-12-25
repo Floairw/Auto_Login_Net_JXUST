@@ -34,10 +34,15 @@ public sealed record HostsEntry(string IpAddress, string HostName, string Commen
     /// 渲染为 hosts 文件中的一行。
     /// 对齐域名与注释列，便于人工查看——这些内容用户是会直接打开文件看的。
     /// </summary>
-    public string ToLine(int hostNameColumnWidth)
+    /// <param name="hostNameColumnWidth">域名列的最小宽度。</param>
+    /// <param name="includeComment">
+    /// 是否在行尾写注释。写入系统 hosts 的托管块传 false：只写 ASCII 的 IP 与域名，
+    /// 避免 Windows hosts 解析器遇到非 ASCII 注释后忽略映射。
+    /// </param>
+    public string ToLine(int hostNameColumnWidth, bool includeComment = true)
     {
         string padded = HostName.PadRight(Math.Max(hostNameColumnWidth, HostName.Length));
-        return string.IsNullOrWhiteSpace(Comment)
+        return !includeComment || string.IsNullOrWhiteSpace(Comment)
             ? $"{IpAddress} {padded}".TrimEnd()
             : $"{IpAddress} {padded} # {Comment}";
     }
@@ -289,7 +294,7 @@ public static class HostsFile
         builder.Append(block.BeginMarker).Append(newline);
         foreach (HostsEntry entry in entries)
         {
-            builder.Append(entry.ToLine(width)).Append(newline);
+            builder.Append(entry.ToLine(width, includeComment: false)).Append(newline);
         }
 
         builder.Append(block.EndMarker).Append(newline);
