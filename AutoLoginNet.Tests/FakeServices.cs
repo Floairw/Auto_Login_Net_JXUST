@@ -143,15 +143,31 @@ internal sealed class FakeCoreServices : ICoreServices
 
     public void RecreateHttpClient()
     {
-        // 测试不做真实请求，重建 HttpClient 无实际意义
+        // 测试不做真实请求，只记录重建次数用于断言「失败不重建、成功且超时变化才重建」
+        RecreateHttpClientCount++;
     }
+
+    /// <summary><see cref="RecreateHttpClient"/> 被调用的次数。</summary>
+    public int RecreateHttpClientCount { get; private set; }
 
     public SettingsSaveResult SaveSettings(AppOptions options) => Settings.Save(options);
 
-    public void ReloadOptions()
+    public ReloadOptionsResult ReloadOptions()
     {
-        // 与真实实现一致：磁盘上的配置换进内存实例
-        Options = Settings.Load();
+        AppOptions loaded = Settings.Load();
+        if (Settings.LoadFailed)
+        {
+            // 与真实实现一致：读取失败时保留当前生效的配置，只更新体检结果与日志
+            string reason = Settings.LoadErrorDetail ?? "配置文件损坏或不可读";
+            ConfigCheck = Settings.LastLoadReport ?? ConfigLoadReport.Create(null, reason);
+            Log.Error($"重新加载配置失败，已保留当前生效的配置：{reason}", "配置");
+            return ReloadOptionsResult.Fail(reason);
+        }
+
+        // 与真实实现一致：原地同步进共享实例，保留服务持有的 Options 引用
+        Options.CopyFrom(loaded);
+        ConfigCheck = Settings.LastLoadReport ?? ConfigValidator.Validate(Options);
+        return ReloadOptionsResult.Success;
     }
 }
 
@@ -257,9 +273,18 @@ internal sealed class FakeUiServices : IUiServices
 
     public IBusyIndicator Busy { get; set; } = new FakeBusyIndicator();
 
-    public bool ShutdownRequested { get; private set; }
+    /// <summary>最近一次「退出并启动安装器」请求携带的安装包路径；未请求时为 null。</summary>
+    public string? UpdateInstallerPath { get; private set; }
 
-    public void Shutdown() => ShutdownRequested = true;
+    /// <summary>「退出并启动安装器」被请求的次数。</summary>
+    public int ShutdownForUpdateCount { get; private set; }
+
+    public Task ShutdownForUpdateAsync(string installerPath)
+    {
+        UpdateInstallerPath = installerPath;
+        ShutdownForUpdateCount++;
+        return Task.CompletedTask;
+    }
 }
 
 /// <summary>
@@ -390,7 +415,7 @@ internal sealed class FakeServices : IAppServices
 
     public SettingsSaveResult SaveSettings(AppOptions options) => Core.SaveSettings(options);
 
-    public void ReloadOptions() => Core.ReloadOptions();
+    public ReloadOptionsResult ReloadOptions() => Core.ReloadOptions();
 
     // ---------------- IAuthServices ----------------
 
@@ -516,5 +541,5 @@ internal sealed class FakeServices : IAppServices
         set => Ui.Busy = value;
     }
 
-    public void Shutdown() => Ui.Shutdown();
+    public Task ShutdownForUpdateAsync(string installerPath) => Ui.ShutdownForUpdateAsync(installerPath);
 }

@@ -328,18 +328,22 @@ public sealed class AppServices : IAppServices, IDisposable
     public IBusyIndicator Busy { get; }
 
     /// <summary>
-    /// 请求正常退出：升级安装前必须真正结束进程。
+    /// 退出并启动已下载的安装程序：先完成退出清理，再启动安装器并结束进程。
     /// <para>
     /// 不能直接 <c>Close()</c>：开启「关闭到托盘」时那只是把窗口收进托盘，进程仍在，
     /// 安装向导升级时会撞文件占用。
     /// </para>
     /// </summary>
-    public void Shutdown()
+    /// <param name="installerPath">已下载的安装包路径。</param>
+    public async Task ShutdownForUpdateAsync(string installerPath)
     {
         if (App.MainWindow is MainWindow window)
         {
-            _ = window.ExitForUpdateAsync();
+            await window.ShutdownForUpdateAsync(installerPath);
+            return;
         }
+
+        Log.Warn("主窗口尚未创建，无法执行升级安装退出流程", "更新");
     }
 
     private readonly IUiDispatcher _dispatcher;
@@ -426,26 +430,41 @@ public sealed class AppServices : IAppServices, IDisposable
     /// <summary>
     /// 重新加载配置文件并应用到现有服务。
     /// <para>
-    /// 逐节替换到同一个 <see cref="Options"/> 实例上，持有它的服务（认证、探测、SNI）能读到新值；
+    /// 逐节复制到同一个 <see cref="Options"/> 实例上，持有它的服务（认证、探测、SNI）能读到新值；
     /// HTTP 超时变化时重建 HttpClient。SNI 代理与 hosts 托管块需要重新开关一次才按新域名表工作。
+    /// 读取失败时不改动现有配置与相关服务，只更新体检结果并记录错误日志。
     /// </para>
     /// </summary>
-    public void ReloadOptions()
+    public ReloadOptionsResult ReloadOptions()
     {
-        AppOptions loaded = Settings.Load();
+        AppOptions loaded;
+        try
+        {
+            loaded = Settings.Load();
+        }
+        catch (Exception ex)
+        {
+            // 真实实现不会向外抛异常；兜底其他实现，失败时保持当前配置不变
+            string error = ex.Message;
+            ConfigCheck = Settings.LastLoadReport ?? ConfigLoadReport.Create(null, error);
+            Log.Error($"重新加载配置失败，已保留当前生效的配置：{error}", "配置");
+            return ReloadOptionsResult.Fail(error);
+        }
+
+        if (Settings.LoadFailed)
+        {
+            string reason = Settings.LoadErrorDetail ?? "配置文件损坏或不可读";
+            ConfigCheck = Settings.LastLoadReport ?? ConfigLoadReport.Create(null, reason);
+            Log.Error($"重新加载配置失败，已保留当前生效的配置：{reason}", "配置");
+            return ReloadOptionsResult.Fail(reason);
+        }
+
         int previousTimeout = Options.Auth.HttpTimeoutSeconds;
         bool previousDeveloperLog = Options.Logging.DeveloperLog;
         UpdateChannel previousChannel = Options.Update.Channel;
 
-        Options.Auth = loaded.Auth;
-        Options.Probes = loaded.Probes;
-        Options.Logging = loaded.Logging;
-        Options.Startup = loaded.Startup;
-        Options.Tools = loaded.Tools;
-        Options.Dns = loaded.Dns;
-        Options.Hosts = loaded.Hosts;
-        Options.SniFix = loaded.SniFix;
-        Options.Update = loaded.Update;
+        // 与保存共用同一套原地同步：持有 Options 引用的服务能立即读到新值
+        Options.CopyFrom(loaded);
 
         if (previousTimeout != Options.Auth.HttpTimeoutSeconds)
         {
@@ -465,6 +484,7 @@ public sealed class AppServices : IAppServices, IDisposable
         ConfigCheck = Settings.LastLoadReport ?? ConfigValidator.Validate(Options);
         LogConfigIssues(ConfigCheck);
         Log.Info("配置已重新加载", "配置");
+        return ReloadOptionsResult.Success;
     }
 
     /// <summary>

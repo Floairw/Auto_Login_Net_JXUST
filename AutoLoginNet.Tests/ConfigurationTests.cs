@@ -328,6 +328,39 @@ public sealed class AppOptionsTests
             new[] { "223.5.5.5", "114.114.114.114" },
             options.SniFix.UdpDns.Servers.ToArray());
     }
+
+    [TestMethod]
+    public void CloneAndCopyFrom_KeepMutableStateIndependentAndSharedInstancesAlive()
+    {
+        // 保存前在副本上编辑：副本与原配置的嵌套集合互不共享；同步回原实例时保留对象引用
+        var original = new AppOptions();
+        original.Normalize();
+
+        AppOptions clone = original.Clone();
+        clone.Auth.Host = "10.0.0.9";
+        clone.Tools.PingTargets.Clear();
+        clone.Hosts.Entries.Clear();
+        clone.SniFix.Groups.Clear();
+        clone.SniFix.Uu.TcpPorts.Clear();
+
+        Assert.AreEqual("10.17.8.18", original.Auth.Host, "修改副本不得影响原配置");
+        Assert.IsTrue(original.Tools.PingTargets.Count > 0, "修改副本的列表不得影响原配置");
+        Assert.IsTrue(original.Hosts.Entries.Count > 0, "修改副本的 hosts 列表不得影响原配置");
+        Assert.IsTrue(original.SniFix.Groups.Count > 0, "修改副本的 SNI 分组不得影响原配置");
+        Assert.IsTrue(original.SniFix.Uu.TcpPorts.Count > 0, "修改副本的 UU 端口列表不得影响原配置");
+
+        AuthOptions auth = original.Auth;
+        SniFixOptions sniFix = original.SniFix;
+        original.CopyFrom(clone);
+
+        Assert.AreSame(auth, original.Auth, "同步应保留嵌套配置对象的引用");
+        Assert.AreSame(sniFix, original.SniFix, "同步应保留嵌套配置对象的引用");
+        Assert.AreEqual("10.0.0.9", original.Auth.Host);
+        Assert.AreEqual(0, original.Tools.PingTargets.Count);
+        Assert.AreEqual(0, original.SniFix.Groups.Count);
+        Assert.AreNotSame(clone.SniFix.Groups, original.SniFix.Groups, "同步后的集合不得与来源共享");
+        Assert.AreNotSame(clone.Tools.PingTargets, original.Tools.PingTargets, "同步后的集合不得与来源共享");
+    }
 }
 
 [TestClass]
@@ -633,6 +666,13 @@ public sealed class YamlSettingsServiceTests
         Assert.IsTrue(log.Contains("读取配置文件失败（auth.yaml）"), "损坏配置应留下具体日志");
         Assert.IsTrue(service.LoadFailed, "文件损坏时必须记录加载失败，供上层阻止覆盖");
         StringAssert.Contains(service.LoadErrorDetail ?? string.Empty, "auth.yaml");
+
+        ConfigCheckReport report = service.LastLoadReport
+            ?? throw new AssertFailedException("加载失败也必须生成体检报告");
+        ConfigIssue? loadIssue = report.Issues.FirstOrDefault(issue =>
+            issue.Severity == ConfigIssueSeverity.Error && issue.FileName == "auth.yaml");
+        Assert.IsNotNull(loadIssue, "损坏 YAML 应作为错误级问题进入体检报告");
+        StringAssert.Contains(loadIssue!.Message, "读取配置文件失败", "体检问题应带上具体失败说明");
     }
 
     [TestMethod]

@@ -101,8 +101,11 @@ public sealed class YamlSettingsService : ISettingsService
     /// <summary>上一次 Load 是否因文件损坏/不可读而回退默认值。</summary>
     private volatile bool _loadFailed;
 
-    /// <summary>上一次 Load 的失败说明；成功时为 null。</summary>
+    /// <summary>上一次 Load 的失败说明（不含文件名）；成功时为 null。</summary>
     private volatile string? _loadError;
+
+    /// <summary>上一次 Load 失败对应的文件名；整体加载失败时为 null。</summary>
+    private volatile string? _loadErrorFile;
 
     /// <summary>校正前的配置体检结果；校正之后再看就看不到用户写错的值了。</summary>
     private volatile ConfigCheckReport? _lastLoadReport;
@@ -125,7 +128,9 @@ public sealed class YamlSettingsService : ISettingsService
 
     public bool LoadFailed => _loadFailed;
 
-    public string? LoadErrorDetail => _loadError;
+    public string? LoadErrorDetail => _loadError is null
+        ? null
+        : _loadErrorFile is null ? _loadError : $"{_loadErrorFile}：{_loadError}";
 
     public ConfigCheckReport? LastLoadReport => _lastLoadReport;
 
@@ -161,6 +166,7 @@ public sealed class YamlSettingsService : ISettingsService
     {
         _loadFailed = false;
         _loadError = null;
+        _loadErrorFile = null;
         _lastLoadReport = null;
 
         try
@@ -170,7 +176,7 @@ public sealed class YamlSettingsService : ISettingsService
             // 一个 YAML 都没有：要么是全新安装，要么是老版本升级上来的
             if (!FilePaths.Any(File.Exists))
             {
-                return MigrateFromLegacy();
+                return CompleteMigratedLoad(MigrateFromLegacy());
             }
 
             // 上次迁移只写出了一部分文件（旧 JSON 还在、又没有 .bak）：
@@ -180,7 +186,7 @@ public sealed class YamlSettingsService : ISettingsService
                 && !FilePaths.All(File.Exists))
             {
                 _log.Warn("检测到上次配置迁移未完成，正在重新迁移旧 appsettings.json", "配置");
-                return MigrateFromLegacy();
+                return CompleteMigratedLoad(MigrateFromLegacy());
             }
 
             var options = new AppOptions();
@@ -188,7 +194,12 @@ public sealed class YamlSettingsService : ISettingsService
             MigrateUiSniSwitchesIfMissing(options);
 
             // 必须在 Normalize 之前：后者会静默修正数值、丢弃非法条目，之后体检就看不到问题
-            _lastLoadReport = ConfigValidator.Validate(options);
+            // 单个文件解析失败时 ReadYaml 已把 _loadFailed 置位，这里把失败原因并入报告，
+            // 否则启动体检只看到「回退后的默认值没问题」，用户不知道配置其实没读出来。
+            ConfigCheckReport validation = ConfigValidator.Validate(options);
+            _lastLoadReport = _loadFailed
+                ? ConfigLoadReport.Create(validation, _loadErrorFile, _loadError ?? "未知原因")
+                : validation;
             options.Normalize();
 
             _log.Info($"读取配置文件成功（{FileNames.Length} 个 YAML 文件）", "配置");
@@ -198,11 +209,27 @@ public sealed class YamlSettingsService : ISettingsService
         {
             _loadFailed = true;
             _loadError = ex.Message;
+            _loadErrorFile = null;
+            _lastLoadReport = ConfigLoadReport.Create(null, ex.Message);
             _log.Warn($"读取配置文件失败，已回退默认配置：{ex.Message}", "配置");
             var defaults = new AppOptions();
             defaults.Normalize();
             return defaults;
         }
+    }
+
+    /// <summary>旧配置迁移路径的收尾：迁移过程中读 YAML 失败时同样把原因写进体检报告。</summary>
+    private AppOptions CompleteMigratedLoad(AppOptions options)
+    {
+        if (_loadFailed)
+        {
+            _lastLoadReport = ConfigLoadReport.Create(
+                ConfigValidator.Validate(options),
+                _loadErrorFile,
+                _loadError ?? "未知原因");
+        }
+
+        return options;
     }
 
     public SettingsSaveResult Save(AppOptions options)
@@ -224,6 +251,7 @@ public sealed class YamlSettingsService : ISettingsService
         {
             _loadFailed = false;
             _loadError = null;
+            _loadErrorFile = null;
             return SaveCore(options);
         }
     }
@@ -239,7 +267,7 @@ public sealed class YamlSettingsService : ISettingsService
                 .Select(path => Path.GetFileName(path)!)
                 .ToList();
 
-            string refused = $"上次读取配置失败（{_loadError}），已阻止用默认值覆盖原配置：{string.Join("、", protectedFiles)}";
+            string refused = $"上次读取配置失败（{LoadErrorDetail ?? "未提供原因"}），已阻止用默认值覆盖原配置：{string.Join("、", protectedFiles)}";
             _log.Error($"保存配置被阻止：{refused}", "配置");
             return SettingsSaveResult.Fail(protectedFiles, refused);
         }
@@ -519,7 +547,8 @@ public sealed class YamlSettingsService : ISettingsService
         catch (Exception ex)
         {
             _loadFailed = true;
-            _loadError = $"{Path.GetFileName(path)}：{ex.Message}";
+            _loadErrorFile = Path.GetFileName(path);
+            _loadError = ex.Message;
             _log.Warn($"读取配置文件失败（{Path.GetFileName(path)}），该项使用默认值：{ex.Message}", "配置");
             return null;
         }

@@ -1,5 +1,6 @@
 using AutoLoginNet.Configuration;
 using AutoLoginNet.Configuration.Yaml;
+using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Presentation.Preferences;
 using AutoLoginNet.Presentation.Services;
 using AutoLoginNet.Presentation.ViewModels;
@@ -92,21 +93,26 @@ public sealed class SettingsViewModelTests
     }
 
     [TestMethod]
-    public void ResetToDefaults_ReplacesInMemoryOptionsSoLaterSaveCannotUndoIt()
+    public void ResetToDefaults_SyncsSharedOptionsSoLaterSaveCannotUndoIt()
     {
-        // 重置后内存配置必须换成磁盘上的默认值：DNS/hosts/SNI 这些没绑定到界面的配置小节
-        // 若还留着旧值，之后任意一次保存都会把它们写回磁盘，把这次重置抵消掉。
+        // 重置后内存配置必须同步成磁盘上的默认值：DNS/hosts/SNI 这些没绑定到界面的配置小节
+        // 若还留着旧值，之后任意一次保存就会把它们写回磁盘，把这次重置抵消掉。
         using var dir = new TempDirectory();
         var settings = new FakeSettingsService { DirectoryPath = dir.Path };
         var services = CreateServices(dir, settings);
+        services.Options.Auth.Host = "10.9.9.9";
+        services.Options.Logging.DeveloperLog = true;
         var viewModel = new SettingsViewModel(services, services, services);
 
-        AppOptions before = services.Options;
+        AppOptions shared = services.Options;
         viewModel.ResetToDefaults();
         viewModel.Save();
 
-        Assert.AreNotSame(before, services.Options, "重置后内存配置应换成默认值");
-        Assert.AreSame(settings.LastResetOptions, settings.LastSavedOptions, "保存写回的必须是默认值而不是旧配置");
+        Assert.AreSame(shared, services.Options, "原地同步必须保留服务持有的共享配置实例");
+        Assert.AreEqual("10.17.8.18", shared.Auth.Host, "内存配置应同步为默认值");
+        Assert.IsFalse(shared.Logging.DeveloperLog, "内存配置应同步为默认值");
+        Assert.AreEqual("10.17.8.18", settings.LastSavedOptions?.Auth.Host, "保存写回的必须是重置后的默认值而不是旧配置");
+        Assert.IsFalse(settings.LastSavedOptions?.Logging.DeveloperLog ?? true, "保存写回的必须是重置后的默认值而不是旧配置");
     }
 
     [TestMethod]
@@ -128,6 +134,147 @@ public sealed class SettingsViewModelTests
         Assert.AreEqual(hostBefore, viewModel.AuthHost);
         Assert.AreEqual("恢复默认配置失败", viewModel.StatusTitle);
         Assert.IsTrue(viewModel.StatusIsError);
+    }
+
+    [TestMethod]
+    public void Save_WhenWriteFails_KeepsRuntimeOptionsAndDoesNotRecreateHttpClient()
+    {
+        // 保存失败时运行中的共享配置不能被界面值污染，也不能重建 HttpClient
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService
+        {
+            DirectoryPath = dir.Path,
+            SaveResult = SettingsSaveResult.Fail(new[] { "auth.yaml" }, "磁盘只读（测试构造）"),
+        };
+        var services = CreateServices(dir, settings);
+        var viewModel = new SettingsViewModel(services, services, services);
+        AppOptions shared = services.Options;
+        string hostBefore = shared.Auth.Host;
+        string campusUrlBefore = shared.Tools.CampusSpeedTestUrl;
+
+        viewModel.AuthHost = "10.0.0.99";
+        viewModel.AuthPort = 9443;
+        viewModel.HttpTimeoutSeconds = "30";
+        viewModel.CampusSpeedTestUrl = "http://changed.invalid";
+        viewModel.Save();
+
+        Assert.AreEqual(hostBefore, shared.Auth.Host, "保存失败不得修改运行配置");
+        Assert.AreEqual(801, shared.Auth.Port, "保存失败不得修改运行配置");
+        Assert.AreEqual(3, shared.Auth.HttpTimeoutSeconds, "保存失败不得修改运行配置");
+        Assert.AreEqual(campusUrlBefore, shared.Tools.CampusSpeedTestUrl, "保存失败不得修改运行配置");
+        Assert.AreEqual(0, services.Core.RecreateHttpClientCount, "保存失败不得重建 HttpClient");
+        Assert.AreEqual("设置保存失败", viewModel.StatusTitle);
+        Assert.IsTrue(viewModel.StatusIsError);
+    }
+
+    [TestMethod]
+    public void Save_WhenSucceeds_SyncsFormValuesIntoSharedRuntimeOptions()
+    {
+        // 保存成功后共享实例原地更新为界面值；超时变化才重建 HttpClient
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService { DirectoryPath = dir.Path };
+        var services = CreateServices(dir, settings);
+        var viewModel = new SettingsViewModel(services, services, services);
+        AppOptions shared = services.Options;
+
+        viewModel.AuthHost = "10.0.0.88";
+        viewModel.AuthPort = 8443;
+        viewModel.LoginPath = "/eportal/new";
+        viewModel.HttpTimeoutSeconds = "20";
+        viewModel.CampusSpeedTestUrl = "http://speed.example";
+        viewModel.InternetSpeedTestUrl = "http://internet.example";
+        viewModel.Save();
+
+        Assert.AreSame(shared, services.Options, "保存成功应原地更新共享配置实例");
+        Assert.AreEqual("10.0.0.88", shared.Auth.Host);
+        Assert.AreEqual(8443, shared.Auth.Port);
+        Assert.AreEqual("/eportal/new", shared.Auth.LoginPath);
+        Assert.AreEqual(20, shared.Auth.HttpTimeoutSeconds);
+        Assert.AreEqual("http://speed.example", shared.Tools.CampusSpeedTestUrl);
+        Assert.AreEqual("http://internet.example", shared.Tools.InternetSpeedTestUrl);
+        Assert.AreEqual(1, services.Core.RecreateHttpClientCount, "超时变化应重建 HttpClient");
+        Assert.AreEqual("设置已保存", viewModel.StatusTitle);
+        Assert.IsFalse(viewModel.StatusIsError);
+    }
+
+    [TestMethod]
+    public void ReloadConfig_WhenLoadFails_KeepsBoundFieldsAndShowsError()
+    {
+        // 磁盘配置损坏时重新加载必须失败且不改动运行配置或表单字段，只展示失败体检与错误状态
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService { DirectoryPath = dir.Path };
+        var services = CreateServices(dir, settings);
+        var viewModel = new SettingsViewModel(services, services, services);
+        viewModel.AuthHost = "10.0.0.7";
+        viewModel.AuthPort = 8123;
+        viewModel.HttpTimeoutSeconds = "17";
+        AppOptions shared = services.Options;
+        var failureReport = new ConfigCheckReport(new[]
+        {
+            new ConfigIssue("auth.yaml", "load", "读取配置文件失败：解析失败", ConfigIssueSeverity.Error),
+        });
+        settings.Options = ExternallyEditedOptions();
+        settings.LoadFailed = true;
+        settings.LoadErrorDetail = "auth.yaml：解析失败";
+        settings.LastLoadReport = failureReport;
+
+        viewModel.ReloadConfig();
+
+        Assert.AreEqual("10.0.0.7", viewModel.AuthHost, "加载失败时表单字段应保持原值");
+        Assert.AreEqual(8123, viewModel.AuthPort, "加载失败时表单字段应保持原值");
+        Assert.AreEqual("17", viewModel.HttpTimeoutSeconds, "加载失败时表单字段应保持原值");
+        Assert.AreSame(shared, services.Options, "加载失败时运行配置应保持原样");
+        Assert.AreEqual("10.17.8.18", shared.Auth.Host, "加载失败时运行配置应保持原样");
+        Assert.AreSame(failureReport, services.ConfigCheck, "体检结果应更新为失败报告");
+        StringAssert.Contains(viewModel.ConfigCheckText, "读取配置文件失败");
+        Assert.AreEqual("重新加载配置失败", viewModel.StatusTitle);
+        Assert.IsTrue(viewModel.StatusIsError);
+        Assert.IsTrue(((RecordingLogService)services.Log).Contains("重新加载配置失败", LogLevel.Error), "加载失败应记 Error 日志");
+    }
+
+    [TestMethod]
+    public void ResetToDefaults_WhenReloadFails_ShowsErrorAndKeepsRuntimeOptions()
+    {
+        // 默认值已写盘但重新加载失败时，本次运行仍使用原配置，界面不能假装已经生效
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService { DirectoryPath = dir.Path };
+        var services = CreateServices(dir, settings);
+        var viewModel = new SettingsViewModel(services, services, services);
+        AppOptions shared = services.Options;
+        settings.LoadFailed = true;
+        settings.LoadErrorDetail = "auth.yaml：解析失败";
+
+        viewModel.ResetToDefaults();
+
+        Assert.AreSame(shared, services.Options, "重新加载失败时运行配置应保持原样");
+        Assert.AreEqual("恢复默认配置后重新加载失败", viewModel.StatusTitle);
+        Assert.IsTrue(viewModel.StatusIsError);
+    }
+
+    [TestMethod]
+    public async Task DownloadInstall_WhenConfirmed_RequestsShutdownWithInstallerPath()
+    {
+        // 确认安装后应把已下载的安装包路径交给界面服务，由它在退出清理完成后启动安装器
+        using var dir = new TempDirectory();
+        var settings = new FakeSettingsService { DirectoryPath = dir.Path };
+        var services = CreateServices(dir, settings);
+        string installerPath = dir.File("AutoLoginNet-9.9.9.msi");
+        services.UpdateChecker = new FakeUpdateChecker
+        {
+            Result = UpdateCheckResult.Available(
+                "9.9.9", "1.0.0", "https://example.invalid/AutoLoginNet-9.9.9.msi", "AutoLoginNet-9.9.9.msi", 1024),
+        };
+        services.UpdateDownloader = new FakeUpdateDownloader
+        {
+            Result = new UpdateDownloadResult(true, installerPath, "下载完成"),
+        };
+        var viewModel = new SettingsViewModel(services, services, services);
+
+        await viewModel.CheckUpdateAsync();
+        await viewModel.DownloadInstallCommand.ExecuteAsync(null);
+
+        Assert.AreEqual(1, services.Ui.ShutdownForUpdateCount, "确认安装后应请求退出并启动安装器");
+        Assert.AreEqual(installerPath, services.Ui.UpdateInstallerPath, "安装请求应带上已下载的安装包路径");
     }
 
     /// <summary>外部编辑器改过的一份配置：与默认值在界面上可见的几个字段都不同。</summary>

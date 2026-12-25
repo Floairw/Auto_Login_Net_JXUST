@@ -2,6 +2,7 @@ using AutoLoginNet.App.UiSupport;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace AutoLoginNet.App.Infrastructure;
 
@@ -88,6 +89,44 @@ public static class ShellHelper
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 启动已下载的安装程序；启动失败时记录错误并用原生 MessageBox 提示用户手动安装。
+    /// <para>退出阶段窗口已关闭，不能再用 WinUI 对话框，所以这里走 Win32 弹窗。</para>
+    /// </summary>
+    /// <param name="installerPath">安装包路径。</param>
+    public static void RunInstallerOrReport(string installerPath)
+    {
+        if (RunFile(installerPath))
+        {
+            return;
+        }
+
+        string message = $"无法启动安装程序：\n{installerPath}\n\n请手动双击该安装包完成安装。";
+        try
+        {
+            App.Services?.Log.Error(message, "更新");
+        }
+        catch
+        {
+            // 日志服务不可用时仍要弹窗提示用户
+        }
+
+        ShowNativeMessageBox("无法启动安装程序", message);
+    }
+
+    /// <summary>原生错误提示框：不依赖 WinUI 窗口，退出阶段也能显示。</summary>
+    private static void ShowNativeMessageBox(string title, string message)
+    {
+        try
+        {
+            MessageBoxW(IntPtr.Zero, message, title, MbIconError | MbSetForeground);
+        }
+        catch
+        {
+            // 弹窗失败不影响退出流程
         }
     }
 
@@ -202,5 +241,12 @@ public static class ShellHelper
             // 日志还没就绪（极早期启动）时忽略
         }
     }
+
+    private const uint MbIconError = 0x00000010;
+
+    private const uint MbSetForeground = 0x00010000;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
 }

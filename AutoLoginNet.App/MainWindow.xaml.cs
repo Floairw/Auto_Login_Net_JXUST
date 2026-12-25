@@ -481,7 +481,7 @@ public sealed partial class MainWindow : Window, ITrayShellHost
         // 直接放行会立刻销毁窗口并结束进程，异步清理来不及执行。
         args.Cancel = true;
         _exiting = true;
-        _ = ExitAsync();
+        _ = ExitAsync(installerPath: null);
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args) => DisposeTray();
@@ -543,7 +543,7 @@ public sealed partial class MainWindow : Window, ITrayShellHost
         => AsyncEventHandler.Fire("托盘退出失败", "退出", ExitForUpdateAsync);
 
     /// <summary>
-    /// 供「下载安装更新」调用的退出：与托盘退出走同一条清理路径。
+    /// 普通退出（托盘退出等）：完成清理后直接结束进程。
     /// <para>
     /// 不能直接 <c>Close()</c>：开启「关闭主窗口时最小化到托盘」后那次关闭只会把窗口收进托盘，
     /// 进程继续运行会占着安装目录，安装向导升级时撞文件占用。
@@ -558,7 +558,24 @@ public sealed partial class MainWindow : Window, ITrayShellHost
 
         _exiting = true;
         DisposeTray();
-        await ExitAsync();
+        await ExitAsync(installerPath: null);
+    }
+
+    /// <summary>
+    /// 退出并完成升级安装：与托盘退出走同一条清理路径，清理完成后再启动安装程序并结束进程。
+    /// <para>安装器必须等本进程释放文件后再启动，否则安装向导升级时会撞文件占用。</para>
+    /// </summary>
+    /// <param name="installerPath">已下载的 MSI 安装包路径。</param>
+    public async Task ShutdownForUpdateAsync(string installerPath)
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        _exiting = true;
+        DisposeTray();
+        await ExitAsync(installerPath);
     }
 
     /// <summary>退出前清理的最长等待时间；超时则跳过清理直接退出，避免程序永远关不掉。</summary>
@@ -571,7 +588,7 @@ public sealed partial class MainWindow : Window, ITrayShellHost
     /// 强杀、崩溃或退出超时都会留下托管块（例如指向 127.0.0.2:443 的域名），相关域名在下次启动前不可用。
     /// </para>
     /// </summary>
-    private async Task ExitAsync()
+    private async Task ExitAsync(string? installerPath)
     {
         // 守卫必须先于 hosts 清理停下：它只要还活着，一次连通性刷新就可能触发 ResumeAsync
         // 重新写入校内托管块并拉起代理，与下面的清理交错，程序退出后托管块会残留在系统 hosts 里。
@@ -612,6 +629,12 @@ public sealed partial class MainWindow : Window, ITrayShellHost
         // 先释放后台监听、SNI 服务与连接池，再结束进程：
         // 只靠进程退出回收会让「退出到重新启动」之间的文件句柄与监听残留
         App.Services?.Dispose();
+
+        // 升级安装：等清理全部完成后再启动安装器；启动失败也会提示手动安装并继续退出
+        if (installerPath is not null)
+        {
+            ShellHelper.RunInstallerOrReport(installerPath);
+        }
 
         Environment.Exit(0);
     }

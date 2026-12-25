@@ -32,6 +32,19 @@ public sealed class AppOptions
     public SniFixOptions SniFix { get; set; } = new();
 
     /// <summary>
+    /// 创建一份独立的深拷贝：嵌套对象、列表、字典与条目都不与当前实例共享引用。
+    /// <para>保存设置前在副本上编辑，保存失败时不会污染正在运行的配置。</para>
+    /// </summary>
+    public AppOptions Clone() => AppOptionsCopier.Clone(this);
+
+    /// <summary>
+    /// 用另一份配置覆盖当前实例的全部内容，同时保留当前实例及其嵌套配置对象的引用，
+    /// 让已经持有它们的服务立即读到新值。列表整体替换而不是原地修改。
+    /// </summary>
+    /// <param name="source">来源配置。</param>
+    public void CopyFrom(AppOptions source) => AppOptionsCopier.CopyInto(source, this);
+
+    /// <summary>
     /// 登录接口的绝对地址（不含查询串）。
     /// </summary>
     public Uri BuildLoginUri()

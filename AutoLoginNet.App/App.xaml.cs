@@ -1,5 +1,6 @@
 using AutoLoginNet.App.Infrastructure;
 using AutoLoginNet.Hosts;
+using AutoLoginNet.Presentation.Cli;
 using Microsoft.UI.Xaml;
 
 namespace AutoLoginNet.App;
@@ -92,9 +93,16 @@ public partial class App : Application
         //（退出时会移除托管块，重启后必须重新对齐，否则开关是开的却不生效）
         _ = Services.SniFix.ReconcileHostsAsync(Services.HostsFile);
 
-        MainWindow = new MainWindow();
-        MainWindow.Activate();
-        FlushPendingForegroundRequest();
+        try
+        {
+            MainWindow = new MainWindow();
+            MainWindow.Activate();
+            FlushPendingForegroundRequest();
+        }
+        catch (Exception ex)
+        {
+            FailMainWindow(ex);
+        }
     }
 
     /// <summary>
@@ -197,6 +205,29 @@ public partial class App : Application
     }
 
     /// <summary>
+    /// 主窗口创建、激活或首次置前失败：记录日志、弹出原生提示并终止进程。
+    /// <para>
+    /// 这几步位于 <c>async void OnLaunched</c> 中，异常若无兜底会直接逸出，
+    /// 进程不能带着半成品窗口继续运行。
+    /// </para>
+    /// </summary>
+    private void FailMainWindow(Exception ex)
+    {
+        try
+        {
+            Services?.Log.Error($"创建主窗口失败：{ex}", "应用");
+        }
+        catch
+        {
+            // 日志服务不可用时仍要提示用户并退出
+        }
+
+        BootstrapFailure.ReportInteractive(ex, "创建主窗口");
+        Exit();
+        Environment.Exit(1);
+    }
+
+    /// <summary>
     /// 开机自启路径：先静默完成登录，再按设置决定界面形态。
     /// <para>
     /// 登录完成后进程<b>常驻</b>（旧版是闪一下窗口就退出）：勾选了
@@ -233,14 +264,22 @@ public partial class App : Application
 
         bool startHidden = Services.UiSettings.Current.StartMinimizedToTray;
 
-        MainWindow = new MainWindow(enableTray: true, startHidden: startHidden);
-        if (!startHidden)
+        try
         {
-            MainWindow.Activate();
-            MainWindow.BringToForeground();
-        }
+            MainWindow = new MainWindow(enableTray: true, startHidden: startHidden);
+            if (!startHidden)
+            {
+                MainWindow.Activate();
+                MainWindow.BringToForeground();
+            }
 
-        FlushPendingForegroundRequest();
+            FlushPendingForegroundRequest();
+        }
+        catch (Exception ex)
+        {
+            // 自启路径同样兜底：窗口建不起来就结束进程，不能带着异常继续常驻
+            FailMainWindow(ex);
+        }
     }
 
     /// <summary>

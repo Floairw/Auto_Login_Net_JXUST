@@ -22,6 +22,10 @@ public interface IUiServices
 
     IBusyIndicator Busy { get; }
 
-    /// <summary>请求正常退出（升级安装前需要先关闭本程序）。</summary>
-    void Shutdown();
+    /// <summary>
+    /// 退出并完成升级安装：先完成退出清理（hosts 托管块、窗口与服务），
+    /// 再启动安装程序并结束进程。
+    /// </summary>
+    /// <param name="installerPath">已下载的安装包路径。</param>
+    Task ShutdownForUpdateAsync(string installerPath);
 }

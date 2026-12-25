@@ -61,5 +61,6 @@ public interface ICoreServices
     /// <summary>保存配置并抑制「外部修改」误报。</summary>
     SettingsSaveResult SaveSettings(AppOptions options);
 
-    void ReloadOptions();
+    /// <summary>重新加载配置并应用到现有服务；读取失败时保持当前配置不变并返回失败原因。</summary>
+    ReloadOptionsResult ReloadOptions();
 }

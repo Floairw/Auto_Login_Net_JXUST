@@ -454,55 +454,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    /// <summary>保存认证与工具配置。</summary>
-    private void SaveCore()
-    {
-        if (!int.TryParse(HttpTimeoutSeconds, out int timeout) || timeout is < 1 or > 120)
-        {
-            ShowStatus("超时时间无效", "HTTP 超时请填写 1–120 之间的整数（秒）。", isError: true);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(AuthHost))
-        {
-            ShowStatus("服务器地址无效", "认证服务器地址不能为空。", isError: true);
-            return;
-        }
-
-        AppOptions options = _core.Options;
-        bool timeoutChanged = options.Auth.HttpTimeoutSeconds != timeout;
-
-        options.Auth.Host = AuthHost.Trim();
-        options.Auth.Port = Math.Clamp(AuthPort, 1, 65535);
-        options.Auth.LoginPath = LoginPath.Trim();
-        options.Auth.HttpTimeoutSeconds = timeout;
-        options.Tools.CampusSpeedTestUrl = CampusSpeedTestUrl.Trim();
-        options.Tools.InternetSpeedTestUrl = InternetSpeedTestUrl.Trim();
-        options.Normalize();
-
-        SettingsSaveResult result = _core.SaveSettings(options);
-
-        if (timeoutChanged)
-        {
-            // HttpClient 的超时无法在实例创建后修改，需要重建
-            _core.RecreateHttpClient();
-        }
-
-        if (!result.Succeeded)
-        {
-            ShowStatus(
-                "设置保存失败",
-                $"{result.ErrorMessage}。其余已写入的文件不受影响，配置目录：{_core.Settings.DirectoryPath}",
-                isError: true);
-            return;
-        }
-
-        ShowStatus(
-            "设置已保存",
-            $"配置已写入 {_core.Settings.DirectoryPath}{(timeoutChanged ? "，HTTP 超时已生效。" : "。")}",
-            isError: false);
-    }
-
     /// <summary>导出诊断包。</summary>
     /// <remarks>日志尾、脱敏后的配置、网络快照与版本信息打成 zip，便于回传排查。</remarks>
     [RelayCommand]
@@ -530,40 +481,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// 把内存配置回填到绑定字段并通知界面。
-    /// <para>
-    /// 构造、「重新加载配置」、「恢复默认配置」三条路径共用：任何一条只刷新内存配置而不回填界面，
-    /// 下一次「保存设置」就会把界面上的旧值原样写回磁盘，把刚生效的外部修改或默认值覆盖掉。
-    /// </para>
-    /// </summary>
-    // 字段在声明处已初始化为空串；回填后由 OnPropertiesChanged 通知界面，无需 MemberNotNull
-    private void LoadFromOptions()
-    {
-        AppOptions options = _core.Options;
-#pragma warning disable MVVMTK0034 // 初始化/回填时直写字段，避免触发保存钩子
-        _authHost = options.Auth.Host;
-        _authPort = options.Auth.Port;
-        _loginPath = options.Auth.LoginPath;
-        _httpTimeoutSeconds = options.Auth.HttpTimeoutSeconds.ToString();
-        _developerLog = options.Logging.DeveloperLog;
-        _campusSpeedTestUrl = options.Tools.CampusSpeedTestUrl;
-        _internetSpeedTestUrl = options.Tools.InternetSpeedTestUrl;
-        // 直接写字段：走属性会触发一次保存，而这里的值已经来自磁盘
-        _updateChannelIndex = options.Update.Channel == UpdateChannel.Beta ? 1 : 0;
-#pragma warning restore MVVMTK0034
-
-        OnPropertiesChanged(
-            nameof(AuthHost),
-            nameof(AuthPort),
-            nameof(LoginPath),
-            nameof(HttpTimeoutSeconds),
-            nameof(DeveloperLog),
-            nameof(CampusSpeedTestUrl),
-            nameof(InternetSpeedTestUrl),
-            nameof(UpdateChannelIndex));
-    }
-
     /// <summary>重新加载配置文件。</summary>
     /// <remarks>重新加载配置文件并刷新体检结果。</remarks>
     [RelayCommand]
@@ -571,10 +488,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         try
         {
-            _core.ReloadOptions();
-            LoadFromOptions();
+            ReloadOptionsResult result = _core.ReloadOptions();
             UpdateConfigCheckText();
 
+            if (!result.Succeeded)
+            {
+                // 读取失败时保留当前表单字段：运行配置没有改动，界面不能显示回退后的默认值
+                ShowStatus(
+                    "重新加载配置失败",
+                    $"{result.ErrorMessage}。当前生效的配置未改动。",
+                    isError: true);
+                return;
+            }
+
+            LoadFromOptions();
             ShowStatus(
                 "配置已重新加载",
                 "认证服务器、网络探测、DNS 与更新通道设置已生效；SNI 修复与 hosts 需重新开关一次。",
@@ -635,7 +562,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             bool confirmed = await _ui.Dialog.ConfirmAsync(
                 "下载完成",
-                "是否立即启动安装程序？\n\n安装向导启动后本程序会退出（升级安装需要先卸载旧版），请按向导提示完成安装。",
+                "是否立即启动安装程序？\n\n程序会先完成退出清理并结束进程，再打开安装向导（升级安装会先卸载旧版），请按向导提示完成安装。",
                 "立即安装");
 
             if (!confirmed)
@@ -646,67 +573,13 @@ public sealed partial class SettingsViewModel : ObservableObject
                 return;
             }
 
-            if (!_ui.Shell.TryRunFile(installerPath))
-            {
-                await _ui.Dialog.ShowMessageAsync(
-                    "无法启动安装程序",
-                    $"安装包已下载到：\n{installerPath}\n\n请手动双击运行。");
-                return;
-            }
-
-            _ui.Shutdown();
+            // 退出清理完成后再由主窗口启动安装器，避免安装向导早于本进程退出而撞文件占用
+            await _ui.ShutdownForUpdateAsync(installerPath);
         }
         catch (Exception ex)
         {
             _core.Log.Error($"下载安装包时出错：{ex}", "更新");
         }
-    }
-
-    private void UpdateConfigCheckText()
-    {
-        ConfigCheckReport report = _core.ConfigCheck;
-        if (!report.HasIssues)
-        {
-            ConfigCheckText = "配置体检：未发现问题。";
-            return;
-        }
-
-        string details = string.Join(
-            "；",
-            report.Issues.Take(3).Select(issue => $"{issue.FileName} {issue.Field}：{issue.Message}"));
-
-        ConfigCheckText = report.Issues.Count > 3
-            ? $"配置体检：{report.Summary}。{details} 等共 {report.Issues.Count} 项。"
-            : $"配置体检：{report.Summary}。{details}。";
-    }
-
-    /// <summary>恢复默认配置（不含已保存的凭据）。</summary>
-    public void ResetToDefaults()
-    {
-        SettingsSaveResult result = _core.Settings.ResetToDefaults(new AppOptions());
-        _core.ConfigWatcher.NotifySelfWrite();
-
-        if (!result.Succeeded)
-        {
-            // 磁盘没被完整重置：内存配置与界面都保持原样，否则下一次保存会把默认值写回，
-            // 覆盖掉磁盘上仍然完好的用户配置。
-            ShowStatus(
-                "恢复默认配置失败",
-                $"{result.ErrorMessage}。重启后可能不会保留默认值；已保存的凭据未被删除。",
-                isError: true);
-            return;
-        }
-
-        // 必须回读：只回填界面字段的话，内存里 DNS/hosts/SNI 等没有绑定到界面的配置小节
-        // 仍是旧值，之后任意一次保存都会把它们原样写回磁盘，把这次重置抵消掉。
-        _core.ReloadOptions();
-        LoadFromOptions();
-        UpdateConfigCheckText();
-
-        ShowStatus(
-            "已恢复默认配置",
-            "默认值已生效；SNI 修复与 hosts 需重新开关一次。已保存的凭据未被删除。",
-            isError: false);
     }
 
     private void ShowStatus(string title, string message, bool isError)
