@@ -54,21 +54,6 @@ public sealed class SessionStatusTrackerTests
     }
 
     [TestMethod]
-    public void MarkNetworkOffline_GoesOfflineWithoutLogoutTime()
-    {
-        var tracker = new SessionStatusTracker();
-        tracker.MarkLoginSucceeded("2024001", OperatorKind.Campus, "10.17.8.18");
-
-        tracker.MarkNetworkOffline();
-        SessionSnapshot snapshot = tracker.Snapshot(DateTimeOffset.Now.AddMinutes(30));
-
-        Assert.IsFalse(snapshot.IsOnline);
-        Assert.IsNull(snapshot.LastLogoutAt, "掉线不等于主动注销");
-        Assert.IsNotNull(snapshot.StartedAt, "账号与登录时间应保留，便于界面提示");
-        Assert.AreEqual("20***1", snapshot.AccountDisplay);
-    }
-
-    [TestMethod]
     public void MarkLoginSucceeded_MasksAccountDisplay()
     {
         var tracker = new SessionStatusTracker();
@@ -111,16 +96,13 @@ public sealed class SessionStatusTrackerTests
         {
             try
             {
-                switch (i % 3)
+                switch (i % 2)
                 {
                     case 0:
                         tracker.MarkLoginSucceeded($"2024{i:0000}", OperatorKind.Mobile, "10.17.8.18");
                         break;
-                    case 1:
-                        tracker.MarkLoggedOut();
-                        break;
                     default:
-                        tracker.MarkNetworkOffline();
+                        tracker.MarkLoggedOut();
                         break;
                 }
 

@@ -59,7 +59,6 @@ public sealed class SniFixSelfCheckTests
 
         SniCheckReport report = await check.RunAsync();
 
-        Assert.IsFalse(report.HasErrors);
         Assert.AreEqual(5, report.Items.Count);
         Assert.IsTrue(report.Items.All(item => item.Status == SniCheckStatus.Ok));
         Assert.AreEqual("5 项通过", report.Summary);
@@ -79,7 +78,6 @@ public sealed class SniFixSelfCheckTests
         SniCheckItem proxy = Item(report, SniFixSelfCheck.ProxyCheckName);
         Assert.AreEqual(SniCheckStatus.Error, proxy.Status);
         Assert.IsTrue(proxy.Detail.Contains("未运行", StringComparison.Ordinal));
-        Assert.IsTrue(report.HasErrors);
     }
 
     [TestMethod]
@@ -111,7 +109,7 @@ public sealed class SniFixSelfCheckTests
 
         SniCheckItem hosts = Item(report, SniFixSelfCheck.HostsCheckName);
         Assert.AreEqual(SniCheckStatus.Warning, hosts.Status);
-        Assert.IsFalse(report.HasErrors, "条目数不一致只应给出警告");
+        Assert.IsFalse(report.Items.Any(item => item.Status == SniCheckStatus.Error), "条目数不一致只应给出警告");
     }
 
     [TestMethod]
@@ -142,7 +140,6 @@ public sealed class SniFixSelfCheckTests
 
         SniCheckReport report = await check.RunAsync();
 
-        Assert.IsFalse(report.HasErrors);
         Assert.AreEqual(SniCheckStatus.Ok, Item(report, SniFixSelfCheck.ConfigCheckName).Status);
         Assert.IsTrue(
             report.Items.All(item => item.Status == SniCheckStatus.Ok),
@@ -164,7 +161,6 @@ public sealed class SniFixSelfCheckTests
         SniCheckItem driver = Item(report, SniFixSelfCheck.DriverCheckName);
         Assert.AreEqual(SniCheckStatus.Error, driver.Status);
         Assert.IsTrue(driver.Detail.Contains("WinDivert64.sys", StringComparison.Ordinal));
-        Assert.IsTrue(report.HasErrors);
     }
 
     [TestMethod]
@@ -180,7 +176,6 @@ public sealed class SniFixSelfCheckTests
         SniCheckReport report = await check.RunAsync();
 
         Assert.AreEqual(5, report.Items.Count);
-        Assert.IsFalse(report.HasErrors);
         Assert.IsTrue(
             report.Items.All(item => item.Status == SniCheckStatus.Ok),
             "总开关关闭时每一项都应是 Ok：" + report.Summary);
@@ -203,7 +198,7 @@ public sealed class SniFixSelfCheckTests
         SniCheckItem hosts = Item(report, SniFixSelfCheck.HostsCheckName);
         Assert.AreEqual(SniCheckStatus.Warning, hosts.Status);
         Assert.IsTrue(hosts.Detail.Contains("残留", StringComparison.Ordinal));
-        Assert.IsFalse(report.HasErrors);
+        Assert.IsFalse(report.Items.Any(item => item.Status == SniCheckStatus.Error));
     }
 
     [TestMethod]
@@ -224,6 +219,5 @@ public sealed class SniFixSelfCheckTests
         SniCheckItem driver = Item(report, SniFixSelfCheck.DriverCheckName);
         Assert.AreEqual(SniCheckStatus.Error, driver.Status);
         Assert.IsTrue(driver.Detail.Contains("安全软件", StringComparison.Ordinal));
-        Assert.IsTrue(report.HasErrors);
     }
 }

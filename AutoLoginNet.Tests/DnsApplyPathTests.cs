@@ -1,76 +1,29 @@
 using AutoLoginNet.Diagnostics;
 using AutoLoginNet.Network;
 using AutoLoginNet.Processes;
-using AutoLoginNet.Windows;
 using System.Net;
 
 namespace AutoLoginNet.Tests;
 
 /// <summary>
-/// <see cref="WindowsDnsService"/> 的可注入逻辑测试。
-/// 进程调用（netsh / PowerShell）无法注入，因此这里只覆盖构造、网卡解析委托、
-/// 候选列表与「命令必然失败」时的结果判定；不依赖真实网卡状态。
+/// <see cref="WindowsDnsService"/> 的构造校验、候选列表与失败路径测试。
+/// 进程调用使用不存在的网卡名，只覆盖「命令必然失败」时的结果判定，不依赖真实网卡状态。
 /// </summary>
 [TestClass]
 public sealed class WindowsDnsServiceInjectableTests
 {
     [TestMethod]
-    public void Constructor_NullResolver_Throws()
-    {
-        var ex = Assert.ThrowsExactly<ArgumentNullException>(
-            () => new WindowsDnsService(null!, "1.1.1.1", new RecordingLogService()));
-        Assert.AreEqual("resolver", ex.ParamName);
-    }
-
-    [TestMethod]
     public void Constructor_NullLog_Throws()
     {
         var ex = Assert.ThrowsExactly<ArgumentNullException>(
-            () => new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", null!));
+            () => new WindowsDnsService(null!));
         Assert.AreEqual("log", ex.ParamName);
-    }
-
-    [TestMethod]
-    [DataRow("")]
-    [DataRow("   ")]
-    public void GetActiveAdapterAsync_BlankCampusTarget_FallsBackToPublicDns(string campusTarget)
-    {
-        var adapter = new AdapterInfo(7, "以太网", "10.22.0.5");
-        var resolver = new StubAdapterResolver(adapter);
-        var service = new WindowsDnsService(resolver, campusTarget, new RecordingLogService());
-
-        _ = service.GetActiveAdapterAsync().GetAwaiter().GetResult();
-
-        Assert.AreEqual("1.1.1.1", resolver.LastTarget, "空白探测目标应回退到 1.1.1.1，否则解析网卡会失败");
-    }
-
-    [TestMethod]
-    public void GetActiveAdapterAsync_ForwardsTargetAndCancellationToken()
-    {
-        var adapter = new AdapterInfo(7, "以太网", "10.22.0.5");
-        var resolver = new StubAdapterResolver(adapter);
-        var service = new WindowsDnsService(resolver, "10.22.187.75", new RecordingLogService());
-        using var cts = new CancellationTokenSource();
-
-        AdapterInfo? resolved = service.GetActiveAdapterAsync(cts.Token).GetAwaiter().GetResult();
-
-        Assert.AreEqual(adapter, resolved, "应原样返回解析器选出的网卡");
-        Assert.AreEqual("10.22.187.75", resolver.LastTarget, "校园网探测目标应透传给解析器");
-        Assert.AreEqual(cts.Token, resolver.LastToken, "取消令牌应透传，便于提权等场景提前放弃");
-    }
-
-    [TestMethod]
-    public void GetActiveAdapterAsync_WhenResolverFindsNothing_ReturnsNull()
-    {
-        var service = new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", new RecordingLogService());
-
-        Assert.IsNull(service.GetActiveAdapterAsync().GetAwaiter().GetResult());
     }
 
     [TestMethod]
     public void Providers_ExposeFiveDistinctPublicDnsPairs()
     {
-        var service = new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", new RecordingLogService());
+        var service = new WindowsDnsService(new RecordingLogService());
 
         Assert.AreEqual(5, service.Providers.Count, "内置候选应为 5 个公共 DNS 提供商");
 
@@ -94,8 +47,7 @@ public sealed class WindowsDnsServiceInjectableTests
             new("自定义 DNS", "9.9.9.9", "9.9.9.10"),
             new("自定义 DNS 2", "9.9.9.11", "9.9.9.12"),
         };
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", new RecordingLogService(), injected);
+        var service = new WindowsDnsService(new RecordingLogService(), injected);
 
         Assert.AreEqual(2, service.Providers.Count, "应使用注入的候选列表，而不是内置的 5 个");
         CollectionAssert.AreEqual(
@@ -111,7 +63,7 @@ public sealed class WindowsDnsServiceInjectableTests
     public void ApplyAsync_BlankPrimary_ReturnsFalseWithoutTouchingSystem(string primary)
     {
         var log = new RecordingLogService();
-        var service = new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", log);
+        var service = new WindowsDnsService(log);
         var adapter = new AdapterInfo(7, "以太网", "10.22.0.5");
 
         bool ok = service.ApplyAsync(adapter, new DnsPair(primary, "8.8.8.8")).GetAwaiter().GetResult();
@@ -124,7 +76,7 @@ public sealed class WindowsDnsServiceInjectableTests
     public void GetCurrentDnsAsync_ForNonexistentAdapter_ReturnsNullAndWarns()
     {
         var log = new RecordingLogService();
-        var service = new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", log);
+        var service = new WindowsDnsService(log);
         var missing = new AdapterInfo(-1, "ALN_Test_" + Guid.NewGuid().ToString("N"), "10.0.0.1");
 
         DnsPair? dns = service.GetCurrentDnsAsync(missing).GetAwaiter().GetResult();
@@ -137,7 +89,7 @@ public sealed class WindowsDnsServiceInjectableTests
     public void ApplyAsync_WhenCurrentDnsCannotBeRead_RefusesToWrite()
     {
         var log = new RecordingLogService();
-        var service = new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", log);
+        var service = new WindowsDnsService(log);
         // Index<=0 会让 PowerShell 兜底路径直接放弃，因此这里只依赖 netsh 对不存在网卡的失败
         var missing = new AdapterInfo(-1, "ALN_Test_" + Guid.NewGuid().ToString("N"), "10.0.0.1");
 
@@ -153,7 +105,7 @@ public sealed class WindowsDnsServiceInjectableTests
     public void ResetToAutomaticAsync_ForNonexistentAdapter_ReturnsFalseAndLogsError()
     {
         var log = new RecordingLogService();
-        var service = new WindowsDnsService(new StubAdapterResolver(null), "1.1.1.1", log);
+        var service = new WindowsDnsService(log);
         var missing = new AdapterInfo(-1, "ALN_Test_" + Guid.NewGuid().ToString("N"), "10.0.0.1");
 
         bool ok = service.ResetToAutomaticAsync(missing).GetAwaiter().GetResult();
@@ -161,28 +113,6 @@ public sealed class WindowsDnsServiceInjectableTests
         Assert.IsFalse(ok, "改回自动获取失败时应返回 false");
         Assert.IsTrue(log.Contains("改为自动获取失败", LogLevel.Error), "失败应记 Error 供界面提示");
     }
-}
-
-/// <summary>测试用网卡解析器：记录调用参数，返回预置网卡。</summary>
-internal sealed class StubAdapterResolver : INetworkAdapterResolver
-{
-    private readonly AdapterInfo? _adapter;
-
-    public StubAdapterResolver(AdapterInfo? adapter) => _adapter = adapter;
-
-    public string? LastTarget { get; private set; }
-
-    public CancellationToken LastToken { get; private set; }
-
-    public Task<AdapterInfo?> ResolveAsync(string? target = null, CancellationToken cancellationToken = default)
-    {
-        LastTarget = target;
-        LastToken = cancellationToken;
-        return Task.FromResult(_adapter);
-    }
-
-    public IReadOnlyList<AdapterInfo> ListAdapters()
-        => _adapter is null ? Array.Empty<AdapterInfo>() : new[] { _adapter.Value };
 }
 
 /// <summary>
@@ -216,8 +146,7 @@ public sealed class WindowsDnsServiceRollbackTests
             fake.StaticSetIgnored = address => address == "223.5.5.5";
         }
 
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
 
@@ -248,8 +177,7 @@ public sealed class WindowsDnsServiceRollbackTests
             release.Wait(TimeSpan.FromSeconds(10));
         };
 
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         // 放到后台线程：闸门内的阻塞若落在测试线程上，entered 就永远等不到
         Task<bool> inFlight = Task.Run(() => service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty)));
@@ -279,8 +207,7 @@ public sealed class WindowsDnsServiceRollbackTests
         }
 
         fake.StaticSetFails = _ => true;
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", string.Empty));
 
@@ -300,8 +227,7 @@ public sealed class WindowsDnsServiceRollbackTests
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
         // netsh 退出码 0，但静态配置没被清掉：只信退出码会向用户报告假成功
         fake.DhcpResetIgnored = true;
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ResetToAutomaticAsync(Adapter);
 
@@ -315,8 +241,7 @@ public sealed class WindowsDnsServiceRollbackTests
     {
         var log = new RecordingLogService();
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ResetToAutomaticAsync(Adapter);
 
@@ -336,8 +261,7 @@ public sealed class WindowsDnsServiceRollbackTests
     {
         var log = new RecordingLogService();
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", newBackup));
 
@@ -383,8 +307,7 @@ public sealed class WindowsDnsServiceRollbackTests
             fake.StaticSetKeepsBackup = true;
         }
 
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(
             Adapter,
@@ -405,8 +328,7 @@ public sealed class WindowsDnsServiceRollbackTests
         // 地址会拼进 PowerShell 命令行，非 IP 字面量必须在执行前拦掉
         var log = new RecordingLogService();
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("1.1.1.1');calc;('", string.Empty));
 
@@ -423,8 +345,7 @@ public sealed class WindowsDnsServiceRollbackTests
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115");
         // 只取消「写入新地址」，恢复写回原值必须成功，否则测不到恢复分支
         fake.CancelOnStaticSet = address => address == "223.5.5.5";
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         await Assert.ThrowsExactlyAsync<OperationCanceledException>(
             () => service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6")));
@@ -441,8 +362,7 @@ public sealed class WindowsDnsServiceRollbackTests
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
         // 只让「写入新地址」失败：回滚写回原值必须走 netsh 成功，否则会多出一次 PowerShell 调用
         fake.StaticSetFails = address => address == "223.5.5.5";
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
 
@@ -465,8 +385,7 @@ public sealed class WindowsDnsServiceRollbackTests
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114", "114.114.115.115", "114.114.116.116");
         // 只让「写入新首选」失败，回滚写回原列表必须成功
         fake.StaticSetFails = address => address == "223.5.5.5";
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
 
@@ -486,8 +405,7 @@ public sealed class WindowsDnsServiceRollbackTests
         // 清空旧列表被忽略（退出码 0 但配置未变）：新主备之后仍残留旧的第 3 条地址
         fake.DhcpResetIgnored = true;
         fake.StaticSetKeepsBackup = true;
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ApplyAsync(Adapter, new DnsPair("223.5.5.5", "223.6.6.6"));
 
@@ -507,8 +425,7 @@ public sealed class WindowsDnsServiceRollbackTests
         var fake = new FakeDnsCommandRunner().WithStatic("114.114.114.114");
         // 复位命令本身成功清掉静态配置，但随后回读命令失败：读取失败不能当作自动获取成功
         fake.ShowFails = true;
-        var service = new WindowsDnsService(
-            new StubAdapterResolver(null), "1.1.1.1", log, fake.RunNetshAsync, fake.RunPowerShellAsync);
+        var service = new WindowsDnsService(log, fake.RunNetshAsync, fake.RunPowerShellAsync);
 
         bool ok = await service.ResetToAutomaticAsync(Adapter);
 

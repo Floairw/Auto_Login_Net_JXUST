@@ -108,10 +108,6 @@ public sealed class ShellLauncher : IShellLauncher
     public void OpenFolder(string path) => ShellHelper.OpenFolder(path);
 
     public void OpenUrl(string url) => ShellHelper.OpenUrl(url);
-
-    public bool TryRunFile(string path) => ShellHelper.RunFile(path);
-
-    public bool TryOpenFileAsAdministrator(string path) => ShellHelper.OpenFileAsAdministrator(path);
 }
 
 /// <summary>把主窗口的主题服务包装成可注入接口；窗口尚未创建时是空操作。</summary>

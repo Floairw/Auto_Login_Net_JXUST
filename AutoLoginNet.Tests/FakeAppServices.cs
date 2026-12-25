@@ -55,10 +55,6 @@ internal sealed class FakeShellLauncher : IShellLauncher
     public void OpenFolder(string path) => OpenedPaths.Add(path);
 
     public void OpenUrl(string url) => OpenedUrls.Add(url);
-
-    public bool TryRunFile(string path) => true;
-
-    public bool TryOpenFileAsAdministrator(string path) => true;
 }
 
 internal sealed class FakeThemeApplier : IThemeApplier

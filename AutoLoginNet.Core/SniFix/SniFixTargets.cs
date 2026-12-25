@@ -97,27 +97,6 @@ public static class SniFixTargets
         return null;
     }
 
-    /// <summary>解析逗号分隔的分组键名（提权子命令用）；忽略未知项与重复项。</summary>
-    public static IReadOnlyList<SniFixGroup> ParseGroups(string? value)
-    {
-        var result = new List<SniFixGroup>();
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return result;
-        }
-
-        foreach (string part in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            SniFixGroup? group = TryParseKey(part);
-            if (group is { } parsed && !result.Contains(parsed))
-            {
-                result.Add(parsed);
-            }
-        }
-
-        return result;
-    }
-
     /// <summary>
     /// 生成要注入 hosts 的映射：所有启用的域名都指向本机监听地址。
     /// 关闭全部分组时返回空集合（调用方据此移除整个托管块）。

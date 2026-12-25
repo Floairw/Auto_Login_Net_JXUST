@@ -26,16 +26,12 @@ public interface IDialogService
     Task<bool> ShowMessageAsync(string title, string message);
 }
 
-/// <summary>打开目录、网址与文件。抽成接口后视图模型不必调用静态辅助类。</summary>
+/// <summary>打开目录与网址。抽成接口后视图模型不必调用静态辅助类。</summary>
 public interface IShellLauncher
 {
     void OpenFolder(string path);
 
     void OpenUrl(string url);
-
-    bool TryRunFile(string path);
-
-    bool TryOpenFileAsAdministrator(string path);
 }
 
 /// <summary>应用主题。WinUI 实现负责把 <see cref="ThemeMode"/> 映射到具体主题资源。</summary>

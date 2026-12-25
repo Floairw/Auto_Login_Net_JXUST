@@ -123,8 +123,6 @@ public sealed class AppServices : IAppServices, IDisposable
 
         // DNS 优选候选列表来自 dns.yaml，不再硬编码在服务里
         DnsService = new WindowsDnsService(
-            AdapterResolver,
-            Options.Auth.Host,
             Log,
             Options.Dns.Providers);
 

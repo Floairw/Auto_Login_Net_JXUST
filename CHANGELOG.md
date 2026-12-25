@@ -21,6 +21,10 @@ v2.0 是一次彻底重构。
 - **安装包**：直接运行 `Export-Installer.ps1` 时把 `Setup\UiWizard.wxs` 与产品定义、组件清单一并交给 WiX 编译，并移除已不再引用的 `WixToolset.UI.wixext`，修复 `WIX0094`（找不到 `WixUI:UiWizard`）。
 - **升级安装**：主窗口响应 Restart Manager 的 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，绕过「关闭时收进托盘」执行退出清理后结束进程，避免升级时提示「安装程序无法自动关闭所有请求的应用程序」；退出路径保证清理或释放异常时也会结束进程。
 
+### 清理
+
+- **死代码**：删除无生产调用的 `IShellLauncher.TryRunFile` / `TryOpenFileAsAdministrator` 及其实现与替身、`UiOperationScope.RunExclusiveAsync` 两个重载、`SniFixService.EnsureProxyAsync`、`SessionStatusTracker.MarkNetworkOffline`、`SniFixTargets.ParseGroups`、`SniCheckReport.HasErrors`、`WindowsDnsService.GetActiveAdapterAsync` 及其构造器中不再需要的网卡解析器与探测目标参数；同步清理对应测试与替身，测试用例由 600 精简为 592。
+
 ---
 
 ## 2026-12-08

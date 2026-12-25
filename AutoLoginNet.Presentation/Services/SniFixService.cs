@@ -98,16 +98,6 @@ public sealed class SniFixService : IAsyncDisposable
     public IReadOnlyList<HostsEntry> BuildEntries(IEnumerable<SniFixGroup> groups)
         => SniFixTargets.BuildHostsEntries(_options.SniFix, groups);
 
-    /// <summary>
-    /// 让代理按给定分组运行：分组集合不变且已在运行则什么都不做，
-    /// 否则先停旧的再按新目标启动。启动失败会向上抛，由界面提示用户。
-    /// </summary>
-    public async Task EnsureProxyAsync(IReadOnlyList<SniFixGroup> groups)
-    {
-        ArgumentNullException.ThrowIfNull(groups);
-        await RunExclusiveAsync(() => EnsureProxyCoreAsync(groups)).ConfigureAwait(false);
-    }
-
     private async Task EnsureProxyCoreAsync(IReadOnlyList<SniFixGroup> groups)
     {
         if (_proxy is { IsRunning: true } && SameGroups(groups, _activeGroups))

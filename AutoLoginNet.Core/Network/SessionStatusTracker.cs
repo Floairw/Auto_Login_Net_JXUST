@@ -74,20 +74,6 @@ public sealed class SessionStatusTracker
         }
     }
 
-    /// <summary>网络不可达：会话状态转为离线，但不算注销，因此不更新注销时间。</summary>
-    public void MarkNetworkOffline()
-    {
-        DateTimeOffset now = DateTimeOffset.Now;
-        lock (_sync)
-        {
-            if (_online)
-            {
-                _endedAt = now;
-                _online = false;
-            }
-        }
-    }
-
     /// <summary>按传入时间计算当前状态；时长不会为负数。</summary>
     /// <param name="now">计算在线时长的基准时间。</param>
     public SessionSnapshot Snapshot(DateTimeOffset now)

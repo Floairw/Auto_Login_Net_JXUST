@@ -42,8 +42,6 @@ public sealed class WindowsDnsService : IDnsService
     private const string PrimaryDnsVariable = "ALN_DNS_PRIMARY";
     private const string BackupDnsVariable = "ALN_DNS_BACKUP";
 
-    private readonly INetworkAdapterResolver _resolver;
-    private readonly string _campusTarget;
     private readonly ILogService _log;
 
     /// <summary>netsh 命令执行器；抽成委托后单元测试可注入假输出，验证「写入失败怎么回滚」。</summary>
@@ -53,15 +51,14 @@ public sealed class WindowsDnsService : IDnsService
     private readonly Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>> _runPowerShellScriptAsync;
 
     /// <summary>创建使用默认命令执行器的 DNS 服务实例；候选提供商可由配置层注入。</summary>
+    /// <param name="log">日志服务；不能为 null。</param>
     /// <param name="providers">
     /// 候选 DNS 提供商；未注入时使用配置层内置列表，组合根按 dns.yaml 注入自定义列表。
     /// </param>
     public WindowsDnsService(
-        INetworkAdapterResolver resolver,
-        string campusTarget,
         ILogService log,
         IEnumerable<DnsProvider>? providers = null)
-        : this(resolver, campusTarget, log, null, null, providers)
+        : this(log, null, null, providers)
     {
     }
 
@@ -69,16 +66,18 @@ public sealed class WindowsDnsService : IDnsService
     /// 测试用构造：注入命令执行器，单元测试就能验证「写失败恢复原值、复位后回读确认」，
     /// 而不必真的改动机器网络设置。
     /// </summary>
+    /// <param name="log">日志服务；不能为 null。</param>
+    /// <param name="runNetshAsync">netsh 命令执行器；null 时使用真实进程。</param>
+    /// <param name="runPowerShellScriptAsync">PowerShell 脚本执行器；null 时使用真实进程。</param>
+    /// <param name="providers">
+    /// 候选 DNS 提供商；未注入时使用配置层内置列表。
+    /// </param>
     internal WindowsDnsService(
-        INetworkAdapterResolver resolver,
-        string campusTarget,
         ILogService log,
         Func<string, IReadOnlyList<string>, int, CancellationToken, Task<ProcessOutcome>>? runNetshAsync,
         Func<string, IReadOnlyDictionary<string, string>, int, CancellationToken, Task<string?>>? runPowerShellScriptAsync,
         IEnumerable<DnsProvider>? providers = null)
     {
-        _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
-        _campusTarget = string.IsNullOrWhiteSpace(campusTarget) ? "1.1.1.1" : campusTarget;
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _runNetshAsync = runNetshAsync ?? DefaultRunNetshAsync;
         _runPowerShellScriptAsync = runPowerShellScriptAsync ?? ProcessRunner.RunPowerShellScriptAsync;
@@ -104,9 +103,6 @@ public sealed class WindowsDnsService : IDnsService
         IReadOnlyList<DnsProvider> snapshot = providers?.ToArray() ?? Array.Empty<DnsProvider>();
         return snapshot.Count > 0 ? snapshot : DnsOptions.CreateDefaultProviders();
     }
-
-    public Task<AdapterInfo?> GetActiveAdapterAsync(CancellationToken cancellationToken = default)
-        => _resolver.ResolveAsync(_campusTarget, cancellationToken);
 
     /// <summary>
     /// 读取当前 DNS：命令是否成功、解析出的配置（<c>Value</c> 为 null 表示没有配置），

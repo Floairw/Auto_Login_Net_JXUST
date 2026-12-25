@@ -213,24 +213,6 @@ public sealed class SniFixTests
     }
 
     [TestMethod]
-    public void ParseGroups_ReturnsKnownGroupsAndIgnoresUnknownAndDuplicates()
-    {
-        IReadOnlyList<SniFixGroup> groups = SniFixTargets.ParseGroups(" uu-remote, TENCENT-httpdns ,unknown,uu-remote, uu-accelerator ");
-
-        CollectionAssert.AreEqual(
-            new[] { SniFixGroup.UuRemote, SniFixGroup.TencentHttpDns, SniFixGroup.UuAccelerator },
-            groups.ToArray());
-    }
-
-    [TestMethod]
-    public void ParseGroups_EmptyValue_ReturnsEmpty()
-    {
-        Assert.AreEqual(0, SniFixTargets.ParseGroups(null).Count);
-        Assert.AreEqual(0, SniFixTargets.ParseGroups(string.Empty).Count);
-        Assert.AreEqual(0, SniFixTargets.ParseGroups(" , ").Count);
-    }
-
-    [TestMethod]
     public void BuildHostsEntries_AllGroups_RedirectsEveryDomainToLoopback()
     {
         var options = new AppOptions();

@@ -26,9 +26,6 @@ public sealed record SniCheckItem(string Name, SniCheckStatus Status, string Det
 /// <param name="Items">按固定顺序排列的检查项。</param>
 public sealed record SniCheckReport(IReadOnlyList<SniCheckItem> Items)
 {
-    /// <summary>是否存在 Error 项。</summary>
-    public bool HasErrors => Items.Any(item => item.Status == SniCheckStatus.Error);
-
     /// <summary>摘要，例如「4 项通过，1 项警告」；全部项都通过时只输出通过数。</summary>
     public string Summary
     {
@@ -318,7 +315,7 @@ public sealed class SniFixSelfCheck
 
     private SniCheckItem CheckDriver(IReadOnlyList<SniFixGroup> groups)
     {
-        // 协议伪装只在启用 UU 加速器分组时启动，见 SniFixService.EnsureProxyAsync
+        // 协议伪装只在启用 UU 加速器分组时启动，见 SniFixService.ApplyGroupsAsync
         if (!groups.Contains(SniFixGroup.UuAccelerator))
         {
             return new SniCheckItem(DriverCheckName, SniCheckStatus.Ok, "未启用 UU 分组，跳过驱动检查");
