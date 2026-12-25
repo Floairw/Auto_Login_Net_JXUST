@@ -129,4 +129,16 @@ public sealed class UuDisguiseTests
         Assert.IsTrue(Detect(0x2001), "MF + 偏移同样是分片");
         Assert.IsFalse(UuProtocolDisguiser.IsIpv4Fragment(new byte[4]), "报文短于 IP 头时按非分片处理，不能越界读取");
     }
+
+    /// <summary>
+    /// 拆分首包中途失败时只有尚未发出任何分段才允许补发完整原包；
+    /// 已发出分段后再补发会让上游收到重复字节。
+    /// </summary>
+    [TestMethod]
+    public void ShouldSendOriginalAfterFragmentFailure_OnlyWhenNoSegmentWasSent()
+    {
+        Assert.IsTrue(UuProtocolDisguiser.ShouldSendOriginalAfterFragmentFailure(0), "尚未发出分段时应补发原包兜底");
+        Assert.IsFalse(UuProtocolDisguiser.ShouldSendOriginalAfterFragmentFailure(1), "已发出 1 段后不得再补发原包");
+        Assert.IsFalse(UuProtocolDisguiser.ShouldSendOriginalAfterFragmentFailure(2), "已发出多段后不得再补发原包");
+    }
 }

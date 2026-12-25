@@ -26,8 +26,8 @@ public sealed class ConfigHotReloadTests
         hotReload.Reloaded += (_, e) => recorder.Record(e);
 
         hotReload.Start();
-        hotReload.NotifySelfWrite();
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.3.3.3\n");
+        hotReload.NotifySelfWrite();
 
         // 等待「一旦发生就会被看见」的通知：超时说明抑制窗口内确实没有重载
         Assert.IsTrue(
@@ -45,6 +45,34 @@ public sealed class ConfigHotReloadTests
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.4.4.4\n");
 
         Assert.IsTrue(signal.Wait(WaitTimeout), "抑制窗口过后的外部修改应重新触发通知");
+    }
+
+    [TestMethod]
+    public void NotifySelfWrite_ExternalModificationWithinWindow_StillRaisesReloaded()
+    {
+        using var dir = new TempDirectory();
+        var log = new RecordingLogService();
+        var settings = new YamlSettingsService(dir.Path, log);
+        using var hotReload = new ConfigHotReloadService(settings, log, Debounce);
+
+        var recorder = new ReloadRecorder();
+        using var signal = new ManualResetEventSlim(false);
+        hotReload.Reloaded += (_, e) =>
+        {
+            recorder.Record(e);
+            signal.Set();
+        };
+
+        string path = dir.File("auth.yaml");
+        hotReload.Start();
+        File.WriteAllText(path, "auth:\n  host: 10.3.3.3\n");
+        hotReload.NotifySelfWrite();
+
+        // 仍在两倍去抖间隔的自写抑制窗口内，但内容与自写快照不一致，属于真实外部修改
+        File.WriteAllText(path, "auth:\n  host: 10.8.8.8\n");
+
+        Assert.IsTrue(signal.Wait(WaitTimeout), "自写窗口内的外部修改仍应触发重载");
+        Assert.AreEqual("10.8.8.8", recorder.Last.Options.Auth.Host);
     }
 
     [TestMethod]
@@ -260,6 +288,48 @@ public sealed class ConfigHotReloadTests
 
         File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.6.6.6\n");
         Assert.IsTrue(recovered.Wait(WaitTimeout), "读取失败后应继续监听后续变化");
+    }
+
+    [TestMethod]
+    public void Start_WhenLoadFailsOnce_RetriesAutomaticallyWithoutNewChange()
+    {
+        using var dir = new TempDirectory();
+        var log = new RecordingLogService();
+        int attempts = 0;
+
+        using var hotReload = new ConfigHotReloadService(
+            dir.Path,
+            new[] { "auth.yaml" },
+            () =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    throw new IOException("模拟读取失败");
+                }
+
+                var options = new AppOptions();
+                options.Auth.Host = "10.5.5.5";
+                return options;
+            },
+            log,
+            Debounce);
+
+        using var recovered = new ManualResetEventSlim(false);
+        hotReload.Reloaded += (_, e) =>
+        {
+            if (e.Options.Auth.Host == "10.5.5.5")
+            {
+                recovered.Set();
+            }
+        };
+
+        hotReload.Start();
+        File.WriteAllText(dir.File("auth.yaml"), "auth:\n  host: 10.1.1.1\n");
+
+        // 失败后不再写文件：待处理批次应被回补，并在下一次去抖到期时自动重试成功
+        Assert.IsTrue(recovered.Wait(WaitTimeout), "读取失败后应自动重试并成功通知，无需等待新的文件变化");
+        Assert.IsTrue(Volatile.Read(ref attempts) >= 2, "失败后应至少再尝试读取一次");
+        Assert.IsTrue(log.Contains("重新读取失败"), "首次读取失败应记入日志");
     }
 
     [TestMethod]

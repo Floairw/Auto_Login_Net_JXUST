@@ -499,6 +499,7 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
 
         uint sequence = BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(tcpOffset + 4));
         int payloadOffset = total - payloadLength;
+        int sentSegments = 0;
 
         try
         {
@@ -515,6 +516,7 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
                 BinaryPrimitives.WriteUInt32BigEndian(fragment.AsSpan(tcpOffset + 4), sequence + (uint)offset);
 
                 Send(_outHandle, fragment, (uint)fragment.Length, address);
+                sentSegments++;
 
                 if (delayMs > 0 && offset + chunkLength < payloadLength)
                 {
@@ -526,10 +528,26 @@ public sealed class UuProtocolDisguiser : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _log.Warn($"拆分 TCP 首包失败：{ex.Message}", LogCategory);
-            Send(_outHandle, packet, (uint)total, address);
+            if (ShouldSendOriginalAfterFragmentFailure(sentSegments))
+            {
+                _log.Warn($"拆分 TCP 首包失败，补发原包：{ex.Message}", LogCategory);
+                Send(_outHandle, packet, (uint)total, address);
+            }
+            else
+            {
+                _log.Warn($"拆分 TCP 首包失败，已发出 {sentSegments} 段，不再补发原包：{ex.Message}", LogCategory);
+            }
         }
     }
+
+    /// <summary>
+    /// 拆分首包中途抛异常时是否补发完整原包：只有尚未成功发出任何分段时才允许兜底；
+    /// 已经发出至少一段时再补发原包会让上游收到重复字节。
+    /// </summary>
+    /// <param name="sentSegments">异常发生前已成功发出的分段数。</param>
+    /// <returns>未发出任何分段时为 true。</returns>
+    internal static bool ShouldSendOriginalAfterFragmentFailure(int sentSegments)
+        => sentSegments == 0;
 
     /// <summary>入站循环：把出站翻转的末字节翻回来。</summary>
     private void RunInboundLoop(CancellationToken cancellationToken)
